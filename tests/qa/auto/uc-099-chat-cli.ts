@@ -58,7 +58,7 @@ const useCase: UseCase = {
   ].join("\n"),
 
   async run(ctx: QaContext) {
-    const bin = `${ctx.repoRoot}/bin/thatch`;
+    const bin = `${ctx.repoRoot}/bin/thatch.ts`;
     const run = (args: string[]) => $`bun ${bin} ${args}`.env(ctx.env).cwd(ctx.dir).quiet().nothrow();
 
     // The sandbox XDG state tree doubles as the open-tab fixture root: the
@@ -127,7 +127,7 @@ const useCase: UseCase = {
 
     const list = await run(["chat", "list"]);
     if (list.exitCode !== 0) {
-      console.log(`  FAIL: chat list exited ${list.exitCode}`);
+      console.log(`  FAIL: chat list exited ${list.exitCode}\n  STDERR: ${list.stderr.toString().slice(0, 600)}\n  STDOUT: ${list.stdout.toString().slice(0, 300)}`);
       return "FAIL";
     }
     const listText = list.stdout.toString();

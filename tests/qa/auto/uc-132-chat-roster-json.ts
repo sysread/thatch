@@ -43,7 +43,7 @@ const useCase: UseCase = {
   ].join("\n"),
 
   async run(ctx: QaContext) {
-    const bin = `${ctx.repoRoot}/bin/thatch`;
+    const bin = `${ctx.repoRoot}/bin/thatch.ts`;
     const run = (args: string[]) => $`bun ${bin} ${args}`.env(ctx.env).cwd(ctx.dir).quiet().nothrow();
     const failures: string[] = [];
 

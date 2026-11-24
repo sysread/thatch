@@ -56,7 +56,7 @@ const useCase: UseCase = {
   ].join("\n"),
 
   async run(ctx: QaContext) {
-    const bin = `${ctx.repoRoot}/bin/thatch`;
+    const bin = `${ctx.repoRoot}/bin/thatch.ts`;
 
     // Deterministic sender identity: the CLI derives its sender name from
     // `git config user.name` (falling back to $USER); a scratch config

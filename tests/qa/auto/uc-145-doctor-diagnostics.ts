@@ -37,7 +37,7 @@ const useCase: UseCase = {
   spawnsOpencode: false,
 
   async run(ctx: QaContext) {
-    const bin = `${ctx.repoRoot}/bin/thatch`;
+    const bin = `${ctx.repoRoot}/bin/thatch.ts`;
     const run = () => $`bun ${bin} doctor`.env(ctx.env).cwd(ctx.dir).quiet().nothrow();
 
     // --- Step 1: the clean fixture - exit 0, coverage lines, no alarms ---
