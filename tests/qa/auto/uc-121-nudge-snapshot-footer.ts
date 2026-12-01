@@ -29,6 +29,7 @@ const useCase: UseCase = {
     "- Step 1: The footer names `thatch_prediction_query` (opencode spelling).",
     "- Step 2: The footer names `thatch_behavior_list` (opencode spelling).",
     "- Step 3: The footers name `mcp__thatch__prediction_query` and `mcp__thatch__behavior_list`.",
+    "- Steps 1-3: The line just before each footer tells the agent to handle the block on this turn and never add it to the task list or report it as remaining work. It names no tool, so it carries no host spelling.",
   ].join("\n"),
 
   async run() {
@@ -93,6 +94,17 @@ const useCase: UseCase = {
     if (predMcp.includes("with thatch_") || behaviorMcp.includes("with thatch_")) {
       console.log(`  FAIL: MCP footer leaked the bare opencode spelling: ${predMcp} ${behaviorMcp}`);
       return "FAIL";
+    }
+
+    // The handle-now line sits directly above the footer on both hosts, so
+    // the footer stays the block's last line.
+    for (const block of [predBlock, behaviorBlock, predMcp, behaviorMcp]) {
+      const lines = block.split("\n");
+      const handleNow = lines.at(-2) ?? "";
+      if (!lines.at(-1)?.startsWith("Snapshot:") || !handleNow.includes("this turn") || !handleNow.includes("task list") || !handleNow.includes("remaining work")) {
+        console.log(`  FAIL: handle-now line missing or not directly above the footer: ${block}`);
+        return "FAIL";
+      }
     }
 
     // The default spellings are the opencode ones (the opencode plugin path

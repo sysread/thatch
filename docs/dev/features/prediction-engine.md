@@ -191,6 +191,9 @@ later — land below that floor and accumulate. The dedup pass finds them:
   "you tend to".
 - The block ends with a snapshot footer (see the block example below): the
   labels are a submission-time snapshot, not a live view.
+- The line above the footer tells the agent to weigh the predictions on this
+  turn, and not to add them to its task list or report them as remaining
+  work. See [nudge-pipeline.md](nudge-pipeline.md#handle-now-never-park).
 - Independent try/catch — a prediction failure does not block recall or
   behavior.
 - Toast: `💭 N of M predictions surfaced` (the fraction only when the
@@ -213,6 +216,8 @@ The auto-fire block looks like:
 [thatch] User decision model
 - [0.72 conf, 4 tests] When {matcher}: you tend to {prediction}
 - [0.61 conf, 2 tests] When {matcher2}: you may prefer {prediction2}
+Weigh these on this turn. Do not add them to your task list or report them
+as remaining work.
 Snapshot: these labels reflect the prediction store as of this message's
 submission. Predictions updated after submission (including during this
 turn) do not refresh it; re-check with thatch_prediction_query before

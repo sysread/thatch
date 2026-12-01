@@ -519,6 +519,41 @@ this session - conventions, architectural decisions, and prior knowledge
 retrieved from memory. This ensures continuity after compaction.`;
 }
 
+/**
+ * The second half of every handle-now line in the nudges. Sessions used to
+ * read a nudge, add it to their task list, and report it as remaining work
+ * instead of handling it. Each nudge pairs its own "do it on this turn"
+ * sentence with this one shared refusal so the wording cannot drift between
+ * nudges.
+ */
+export function notTaskListWork(obj: "it" | "them"): string {
+  return `Do not add ${obj} to your task list or report ${obj} as remaining work.`;
+}
+
+/**
+ * The hygiene instructions appended to the session-start reminder. One
+ * function serves the opencode and MCP-host reminders so their wording
+ * cannot drift; only the tool spelling differs, through the ToolNamer.
+ *
+ * Timing: the agent tends the store right after the user's request, or
+ * hands it to a sub-agent when the user's work runs longer, so the findings
+ * never pile up as parked task-list entries. A sub-agent cannot ask the
+ * user before forgetting a memory (the /thatch/hygiene command's
+ * hygieneCore can), so the directive sets the conservative rule instead:
+ * keep anything that is not clearly obsolete.
+ */
+export function hygieneNudgeDirective(tool: ToolNamer): string {
+  return `Tend the store right after you address the user's request. ` +
+    `If the user's work will take more than this turn, dispatch a sub-agent that has the thatch tools to tend the store now, in the background if your host supports it, and pass it this hygiene report. ` +
+    `${notTaskListWork("it")} ` +
+    `To tend the store: run ${tool("find_duplicates")} and consolidate clusters, ` +
+    `list prediction duplicate pairs with ${tool("prediction_find_duplicates")} and resolve them, ` +
+    `review stale memories with ${tool("memory_show")} and update or forget them, ` +
+    `and for memories scoped to deleted branches, consolidate them into an archived ` +
+    `historical record before forgetting the originals. ` +
+    `Forget a memory only when it is clearly obsolete; when unsure, keep it.`;
+}
+
 export function sessionStartReminder(repo: string, hygiene?: string | null): string {
   const base = `[thatch] Before responding, use thatch to recall:
 (1) user preferences and personality,
@@ -531,7 +566,7 @@ Use thatch_store_list then thatch_memory_list to see what's available, then that
   return `${base}
 
 [thatch hygiene] ${hygiene}
-When convenient this session (not before addressing the user's request), tend the store: run thatch_find_duplicates and consolidate clusters, review stale memories with thatch_memory_show and update or forget them, and for memories scoped to deleted branches, consolidate them into an archived historical record before forgetting the originals. Do not defer this to the end of the session. If the user signals the session is wrapping up, tend these findings before closing.`;
+${hygieneNudgeDirective(opencodeToolName)}`;
 }
 
 /**
@@ -908,7 +943,7 @@ Use store_list then memory_list to see what's available, then memory_recall as n
   return `${base}
 
 [thatch hygiene] ${hygiene}
-When convenient this session (not before addressing the user's request), tend the store: run find_duplicates and consolidate clusters, review stale memories with memory_show and update or forget them, and for memories scoped to deleted branches, consolidate them into an archived historical record before forgetting the originals. Do not defer this to the end of the session. If the user signals the session is wrapping up, tend these findings before closing.`;
+${hygieneNudgeDirective(bareToolName)}`;
 }
 
 /**
@@ -1072,6 +1107,7 @@ function buildExtractionNudge(
   sessionID: string,
 ): string {
   const acknowledge = `After dispatching, call ${drainTool} to acknowledge.`;
+  const handleNow = `Dispatch the sub-agent on this turn. ${notTaskListWork("it")}`;
   const sessionIdArg = ` with session_id "${sessionID}"`;
   const subAgentPrompt = extractionCore(fetchTool, drainTool, sessionIdArg);
 
@@ -1084,18 +1120,18 @@ function buildExtractionNudge(
       `${count} TOOL INTERACTION${plural.toUpperCase()} ARE QUEUED AND YOU HAVE NOT PROCESSED ANY OF THEM. ` +
       `THE USER INSTALLED THIS PLUGIN FOR A REASON. ` +
       `${dispatch.toUpperCase()} NOW WITH THIS PROMPT: "${subAgentPrompt}" ` +
-      `${acknowledge}`;
+      `${acknowledge} ${handleNow}`;
   }
   if (escalationLevel(missedCount) === 1) {
     return `[thatch] YOU HAVE NOT PROCESSED YOUR PREVIOUS EXTRACTION PAYLOAD${plural.toUpperCase()}. ` +
       `${count} more tool interaction${plural} are now queued. ` +
       `${dispatch} with this prompt: "${subAgentPrompt}" ` +
-      `${acknowledge}`;
+      `${acknowledge} ${handleNow}`;
   }
   return `[thatch] ${dispatch} to run the thatch-fact-extractor skill ` +
     `on ${count} queued tool interaction${plural}. ` +
     `Sub-agent prompt: "${subAgentPrompt}" ` +
-    `${acknowledge} ` +
+    `${acknowledge} ${handleNow} ` +
     `This is a system nudge, not user input. After dispatching and acknowledging, ` +
     `stop: do not advance pending work on this nudge's account. If you are ` +
     `waiting for the user to respond, continue waiting.`;
@@ -1155,6 +1191,7 @@ export function claudeInlineExtraction(
     ? `Then call ${toolNamer("extraction_done")} when finished - no session id needed, the host resolves your session automatically - even if nothing was worth saving. `
     : `Then call ${toolNamer("extraction_done")} with session_id "${sessionID}", even if nothing was worth saving. `;
   const process = `Process the queued tool interaction${plural} inline: run the thatch-fact-extractor skill on ${payload === null ? "the payload" : "the payload below"}. ` +
+    `Do this on this turn. ${notTaskListWork("it")} ` +
     `Save durable facts with ${toolNamer("memory_remember")} (save first, then verify - tool work done after saving is picked up by the next nudge). ` +
     ack +
     where;
@@ -1257,7 +1294,8 @@ function formatRecallNudge(matches: NudgeMatch[], toolName: string, total?: numb
   return (
     `[thatch] ${count} (${labels}${etc}). ` +
     `Use ${toolName}({ query: "..." }) before responding - the argument is ` +
-    `a single object with a "query" key, never a bare positional string.`
+    `a single object with a "query" key, never a bare positional string. ` +
+    `Run the recall on this turn. ${notTaskListWork("it")}`
   );
 }
 
@@ -1265,7 +1303,9 @@ function formatRecallNudge(matches: NudgeMatch[], toolName: string, total?: numb
 // Prediction nudge: auto-injected when matchers fire for the user's prompt.
 // Descriptive, not directive: the system prompt instructions govern how to
 // act on the scored predictions (follow strong, surface weak/competing,
-// update on user response).
+// update on user response). The block adds one handle-now line before the
+// footer: weigh the predictions on this turn instead of parking them in the
+// task list. It says when to act, not how.
 // ---------------------------------------------------------------------------
 
 // Shared tail of the prediction and behavior nudges. The re-check tool name
@@ -1329,6 +1369,7 @@ export function predictionNudge(items: PredictionNudgeItem[], tool: ToolNamer = 
   // tool calls, or a concurrent session) do not refresh it - the labels
   // below can lag the store. Point the consumer at the live tool instead
   // of implying a per-round refresh.
+  lines.push(`Weigh these on this turn. ${notTaskListWork("them")}`);
   const footer = snapshotFooter("prediction", tool("prediction_query"));
   return `[thatch] User decision model\n${lines.join("\n")}\n${footer}`;
 }
@@ -1337,6 +1378,8 @@ export function predictionNudge(items: PredictionNudgeItem[], tool: ToolNamer = 
 // Behavior nudge: auto-injected when behavior matchers fire for the user's
 // prompt. Descriptive, not directive: the system prompt instructions govern
 // how to act (follow relevant rules, ham/spam each match via behavior_feedback).
+// Like the prediction block, it adds one handle-now line before the footer
+// that says when to act, not how.
 // ---------------------------------------------------------------------------
 
 export function behaviorNudge(items: BehaviorNudgeItem[], tool: ToolNamer = opencodeToolName, truncation?: NudgeTruncation): string {
@@ -1352,6 +1395,7 @@ export function behaviorNudge(items: BehaviorNudgeItem[], tool: ToolNamer = open
   if (disclosure) lines.push(disclosure);
   // Same snapshot basis as the prediction nudge: computed at submission,
   // not refreshed by mid-turn behavior feedback.
+  lines.push(`Evaluate these on this turn and send feedback now. ${notTaskListWork("them")}`);
   const footer = snapshotFooter("behavior", tool("behavior_list"));
   return `[thatch] Situational behaviors\n${lines.join("\n")}\n${footer}`;
 }

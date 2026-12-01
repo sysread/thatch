@@ -59,6 +59,10 @@ The two hosts deliver it differently:
   `thatch_get_extraction_payload`, then calls `thatch_extraction_done` to
   acknowledge.
 
+On both hosts the nudge tells the agent to handle extraction on the turn it
+arrives. The agent must not add it to its task list or report it as
+remaining work.
+
 On these MCP hosts the session id from the nudge is still passed along
 with the acknowledgment: their hook processes have no way to know which
 session is calling, so the id itself is the signal that drains the queue.

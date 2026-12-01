@@ -13,6 +13,13 @@ import {
   extractionNudge,
   extractionDirectPrompt,
   chatNotificationNudge,
+  claudeInlineExtraction,
+  predictionNudge,
+  behaviorNudge,
+  hygieneNudgeDirective,
+  opencodeToolName,
+  bareToolName,
+  mcpToolName,
   type NudgeMatch,
 } from "../src/prompts";
 
@@ -282,5 +289,83 @@ describe("extractionDirectPrompt", () => {
   test("plural form for multiple interactions", () => {
     const prompt = extractionDirectPrompt(5);
     expect(prompt).toContain("5 queued tool interactions");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Handle-now directive: every task-like nudge says to handle it on the turn
+// it arrives and never to park it in the task list or report it as
+// remaining work (sessions were doing exactly that, 2026-12-01).
+// ---------------------------------------------------------------------------
+
+describe("nudges say handle now, never park in the task list", () => {
+  const hygiene = 'Store "x": 2 duplicate-candidate pairs pending review.';
+  const item = { confidence: 0.6, evidence_count: 2, matcher_description: "When committing", statement: "run the gate" };
+
+  function expectHandleNow(text: string, timing = "this turn"): void {
+    expect(text).toContain(timing);
+    expect(text).toContain("task list");
+    expect(text).toContain("remaining work");
+  }
+
+  test("both session-start reminders carry the one shared hygiene directive", () => {
+    const opencode = sessionStartReminder("o/r", hygiene);
+    const claude = claudeSessionStartReminder("o/r", hygiene);
+    expect(opencode).toContain(hygieneNudgeDirective(opencodeToolName));
+    expect(claude).toContain(hygieneNudgeDirective(bareToolName));
+    for (const text of [opencode, claude]) {
+      expectHandleNow(text, "right after you address the user's request");
+      expect(text).toContain("sub-agent");
+      expect(text).toContain("in the background if your host supports it");
+      expect(text).toContain("pass it this hygiene report");
+      expect(text).toContain("when unsure, keep it");
+      expect(text).not.toContain("When convenient");
+    }
+    expect(opencode).toContain("thatch_prediction_find_duplicates");
+    expect(claude).toContain("prediction_find_duplicates");
+    expect(claude).not.toContain("thatch_prediction_find_duplicates");
+  });
+
+  test("dispatched extraction nudge: every tier, and tier 0 still ends on the stop-and-wait rule", () => {
+    for (const missed of [0, 2, 3]) {
+      expectHandleNow(extractionNudge(3, missed, "sess-1"));
+    }
+    const tier0 = extractionNudge(3, 0, "sess-1");
+    expect(tier0.endsWith("continue waiting.")).toBe(true);
+    expect(tier0.indexOf("task list")).toBeLessThan(tier0.indexOf("This is a system nudge"));
+  });
+
+  test("inline extraction nudge: every tier and the over-cap form, ahead of the save-first sentence", () => {
+    for (const level of [0, 1, 2] as const) {
+      for (const payload of ["{\"x\":1}", null]) {
+        const text = claudeInlineExtraction(2, "sess-1", payload, "/tmp/q.jsonl", level);
+        expectHandleNow(text);
+        expect(text).toContain("save first, then verify");
+        expect(text.indexOf("task list")).toBeLessThan(text.indexOf("Save durable facts"));
+        expect(text).not.toContain("Spawn a background sub-agent");
+        if (payload === null) expect(text).toContain("Read that file first");
+      }
+    }
+    const tier0 = claudeInlineExtraction(2, "sess-1", "PAYLOAD", "/tmp/q.jsonl", 0);
+    expect(tier0.endsWith("continue waiting.\n\nPAYLOAD")).toBe(true);
+  });
+
+  test("recall nudge on both hosts", () => {
+    const matches: NudgeMatch[] = [{ label: "Architecture", score: 0.7 }];
+    expectHandleNow(recallNudge(matches));
+    expectHandleNow(claudeRecallNudge(matches));
+  });
+
+  test("prediction and behavior nudges carry the line before the snapshot footer", () => {
+    for (const tool of [opencodeToolName, mcpToolName]) {
+      for (const text of [predictionNudge([item], tool), behaviorNudge([item], tool)]) {
+        expectHandleNow(text);
+        const lines = text.split("\n");
+        expect(lines.at(-1)?.startsWith("Snapshot:")).toBe(true);
+        expect(lines.at(-2)).toContain("task list");
+      }
+    }
+    expect(predictionNudge([item])).toContain("Weigh these on this turn");
+    expect(behaviorNudge([item])).toContain("send feedback now");
   });
 });

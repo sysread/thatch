@@ -1,8 +1,10 @@
 # Hygiene
 
 Thatch checks your memory store for maintenance issues at the start of
-every session. The agent sees the report and can tend the store when
-convenient. Thatch never deletes memories on its own.
+every session. The agent sees the report and tends the store right after
+your request. If your work will take longer, the agent hands the job to a
+sub-agent right away (in the background where the host supports it). Thatch
+never deletes memories on its own.
 
 ## How it works
 
@@ -60,8 +62,10 @@ hooks) also includes the hygiene report when any signal is non-zero.
 ## What you see
 
 You do not see the hygiene report directly. The agent sees it in the
-session-start reminder and may mention it: "Your store has 3 duplicate
-candidates and 2 stale memories. Want me to clean those up?"
+session-start reminder and tends the store without being asked: right after
+your request, or through a sub-agent if your work runs longer. It never
+parks the job in its task list or reports it as remaining work. It forgets a
+memory only when the memory is clearly obsolete; when unsure, it keeps it.
 
 On opencode, the reminder is a synthetic prompt injected at session
 start. On Claude Code and Cursor, it is printed by the SessionStart

@@ -77,8 +77,15 @@ project store (the global store has no branch scoping).
 ### Report format
 
 Only non-zero signals are reported. A healthy store produces no output
-(silent). The report is appended to the session-start reminder with
-instructions for the agent to tend the store when convenient.
+(silent). The report is appended to the session-start reminder, followed
+by `hygieneNudgeDirective(tool)` from `src/prompts.ts`. One function serves
+the opencode and MCP-host reminders; only the tool spelling differs. It tells
+the agent to tend the store right after the user's request. When the user's
+work runs longer, the agent dispatches a sub-agent now (in the background
+where the host supports it) and passes it the report. The agent never parks
+the job in its task list. Because a sub-agent cannot ask the user, the
+directive says to forget a memory only when it is clearly obsolete. See
+[nudge-pipeline.md](nudge-pipeline.md#handle-now-never-park).
 
 ### Shared implementation
 

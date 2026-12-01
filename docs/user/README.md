@@ -240,8 +240,10 @@ Beyond the tools, thatch hooks into opencode itself:
 - **Hygiene heartbeat.** The session-start reminder also reports store
   maintenance signals when there are any: duplicate candidates pending review,
   memories neither updated nor recalled in 60+ days, and memories scoped to
-  git branches that no longer exist. The agent is asked to tend the store when
-  convenient. Thatch never deletes memories on its own.
+  git branches that no longer exist. The agent is told to tend the store right
+  after your request, or to hand it to a sub-agent right away (in the
+  background where the host supports it) if your work runs longer. Thatch
+  never deletes memories on its own.
 - **Write-time similarity warning.** Saving a memory that closely resembles an
   existing one succeeds, but the response warns the agent and lists the
   similar entries so it can merge them or record that they're distinct.

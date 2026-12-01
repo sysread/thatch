@@ -40,6 +40,8 @@ const useCase: UseCase = {
   expected: [
     "**MCP hosts (Claude Code, Cursor) — tone ladder (both hosts, from escalationLevel)**",
     "- Step 2: the nudge is polite, referencing the queued tool interactions.",
+    "- Every tier tells the agent to handle the extraction on this turn and never",
+    "  add it to the task list or report it as remaining work.",
     "- Step 4: after 2 consecutive misses (missedCount=2), the nudge is insistent",
     "  (directive tone).",
     "- Step 5: after 3+ consecutive misses (missedCount>=3), the nudge is ALL-CAPS.",

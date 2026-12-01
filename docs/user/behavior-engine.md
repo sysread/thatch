@@ -26,6 +26,8 @@ the agent's context. The block looks like:
   committing. Never commit code that fails the quality gate.
 Top 5 of 9 matching behaviors shown (4 matchers fired); use
 thatch_behavior_list for the full inventory.
+Evaluate these on this turn and send feedback now. Do not add them to your
+task list or report them as remaining work.
 Snapshot: these labels reflect the behavior store as of this message's
 submission. Behaviors updated after submission (including during this
 turn) do not refresh it; re-check with thatch_behavior_list before

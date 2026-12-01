@@ -118,6 +118,10 @@ Parameters: `behavior` (statement, semantic match at cosine >= 0.85),
 - 0-evidence behaviors use "consider"; behaviors with evidence use "do".
 - The block ends with a snapshot footer (same as the prediction nudge): the
   labels are a submission-time snapshot, not a live view.
+- The line above the footer tells the agent to evaluate the behaviors and
+  send feedback on this turn, and not to add them to its task list or report
+  them as remaining work. See
+  [nudge-pipeline.md](nudge-pipeline.md#handle-now-never-park).
 - Independent try/catch — a behavior failure does not block recall or
   prediction.
 - Toast: `💭 N of M behaviors surfaced` (the fraction only when the cap cut the set; a plain count otherwise).

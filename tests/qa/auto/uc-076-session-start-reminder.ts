@@ -25,7 +25,7 @@ const useCase: UseCase = {
     "1. Simulate a session.created event with no parentID (top-level session).",
     "2. Verify the reminder delivery carries noReply (turn-free): client.session.prompt with noReply: true on v1; session.synthetic({ resume: false }) on v2.",
     "3. Verify the prompt text includes the store name and recall instructions.",
-    "4. With non-zero hygiene signals, verify the hygiene heartbeat block is appended.",
+    "4. With non-zero hygiene signals, verify the hygiene heartbeat block is appended, with the handle-now directive.",
     "5. With all-zero hygiene signals, verify the hygiene block is omitted.",
     "6. Simulate a session.created event with a parentID (child session).",
     "7. Verify no reminder delivery for the child.",
@@ -34,6 +34,7 @@ const useCase: UseCase = {
     "- Top-level sessions receive the session-start reminder as a turn-free noReply delivery (v1: client.session.prompt; v2: session.synthetic({ resume: false })).",
     "- The reminder includes the store name and recall instructions.",
     "- The hygiene heartbeat is appended only when at least one signal is non-zero.",
+    "- The hygiene block tells the agent to tend the store right after the user's request, or to dispatch a sub-agent now when the user's work runs longer, and never to add it to the task list or report it as remaining work.",
     "- Child sessions (with parentID) do not receive the reminder.",
     "- The noReply routing is turn-free on both hosts (no model turn).",
   ].join("\n"),
@@ -83,6 +84,12 @@ const useCase: UseCase = {
       if (!reminderWithHygiene.includes("duplicate-candidate")) {
         console.log("  FAIL: reminder should contain the hygiene signal text");
         return "FAIL";
+      }
+      for (const phrase of ["right after you address the user's request", "sub-agent", "task list", "remaining work"]) {
+        if (!reminderWithHygiene.includes(phrase)) {
+          console.log(`  FAIL: hygiene block missing handle-now phrase "${phrase}": ${reminderWithHygiene}`);
+          return "FAIL";
+        }
       }
 
       // Step 5: all-zero hygiene signals — hygiene block omitted

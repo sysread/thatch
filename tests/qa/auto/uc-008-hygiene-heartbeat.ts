@@ -38,7 +38,7 @@ const useCase: UseCase = {
     "- Outside a git repo, the orphaned-branch check is **skipped** — a missing branch list would otherwise make everything look orphaned; stale and dup signals still report.",
     "- A fully-archived branch (every entry archived) is **not** named in the orphaned signal: the branch enumeration excludes archived entries, matching the count, which also excludes them.",
     "- A branch that exists only as a remote-tracking ref (pushed, PR open, no local checkout) is **not** flagged: the orphan check reads refs/heads AND refs/remotes, with the remote name stripped.",
-    "- Signals are advisory: thatch never deletes or merges memories itself. The agent acts on the nudge to fix the store, by the same `memory_forget` / `dedup_mark_checked` tools as UC-002.",
+    "- Signals are advisory: thatch never deletes or merges memories itself. The agent acts on the nudge to fix the store, by the same `memory_forget` / `dedup_mark_checked` tools as UC-002: right after the user's request, or through a sub-agent dispatched at once when the user's work runs longer, never as a parked task-list entry.",
   ].join("\n"),
 
   async run(ctx: QaContext) {

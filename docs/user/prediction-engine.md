@@ -48,6 +48,8 @@ like:
   integration tests over unit tests
 Top 5 of 31 matching predictions shown (12 matchers fired); use
 thatch_prediction_query to see more.
+Weigh these on this turn. Do not add them to your task list or report them
+as remaining work.
 Snapshot: these labels reflect the prediction store as of this message's
 submission. Predictions updated after submission (including during this
 turn) do not refresh it; re-check with thatch_prediction_query before
@@ -55,8 +57,9 @@ relying on them.
 ```
 
 The "Top 5 of 31" line only appears when more predictions matched than the
-block shows; with a small store you get just the prediction lines and the
-snapshot footer.
+block shows; with a small store you get just the prediction lines, the
+handle-now line, and the snapshot footer. The handle-now line tells the
+agent to weigh the predictions right away instead of saving them for later.
 
 The agent reads this and decides whether to follow the prediction,
 surface it to you, or ignore it. You never see the nudge directly. The

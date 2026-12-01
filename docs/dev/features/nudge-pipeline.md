@@ -34,6 +34,35 @@ On every user message, thatch runs through the priority tiers:
 Tiers 2--4 fire independently and share one embedding computation. Tier 1
 (extraction) exists only on the MCP path.
 
+### Handle now, never park
+
+Sessions used to read a nudge, add it to their task list, and report it as
+remaining work instead of handling it. Every task-like nudge now says when to
+act and forbids parking:
+
+- Each tier above ends its instructions with a *handle-now line*: act on
+  this turn, and do not add it to your task list or report it as remaining
+  work. The shared refusal comes from `notTaskListWork` in
+  `src/prompts.ts`, so the wording cannot drift between nudges.
+- The hygiene report is not a per-message tier. It rides the session-start
+  reminder, and its instructions (`hygieneNudgeDirective`) say to tend the
+  store right after the user's request. When the user's work runs longer,
+  the agent dispatches a sub-agent now (in the background where the host
+  supports it) and passes it the report.
+- The Cursor extraction nudge already dispatches a sub-agent; its
+  handle-now line says to dispatch on this turn. The Claude Code inline
+  nudge never offers a sub-agent, because processing inline is what ended
+  the dispatch loop (GitHub issue #22).
+- In the extraction nudge's polite tier, the handle-now line sits before
+  the "system nudge, not user input" ending, which stays last. In the
+  prediction and behavior blocks, it sits directly above the snapshot
+  footer, which stays last.
+
+The write nudge, the version warning, chat wake notifications, and watcher
+notifications carry no handle-now line. The write nudge is already an
+"after responding" check on the current turn. The others are events or
+messages to relay, not work to park.
+
 ## How it works
 
 Two host paths deliver the tiers through different mechanisms. The opencode
