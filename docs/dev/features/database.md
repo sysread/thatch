@@ -17,6 +17,7 @@ The tables fall into these groups:
 | Memory | `stores`, `entries`, `dedup_pairs`, `memory_tombstones` | Core memory CRUD + dedup verdicts + deletion guards |
 | Prediction engine | `prediction_matchers`, `predictions`, `prediction_edges`, `prediction_provenance` | User decision model |
 | Behavior engine | `behavior_matchers`, `behaviors`, `behavior_edges`, `behavior_provenance` | LLM self-discipline rules |
+| Locutus engine | `locutus_matchers`, `locutus_rules`, `locutus_edges`, `locutus_provenance` | User drafting voice (all rows pinned to the global store) |
 | Cross-session chat | `chat_sessions`, `chat_messages` | Session directory + message inbox (shared across opencode processes) |
 | Repo identity | `repo_paths` | Worktree-to-main-checkout cache for identity recovery after deletion |
 
@@ -243,6 +244,13 @@ behavior_provenance(
 ```
 
 - `signal`: "confirm" (ham), "disconfirm" (spam), or "codify".
+
+### locutus_matchers / locutus_rules / locutus_edges / locutus_provenance
+
+Same four-table shape as the prediction and behavior engines (see
+[locutus-engine.md](locutus-engine.md) for the full SQL and the global
+store pinning). `signal` values: "confirm" (draft accepted as written),
+"disconfirm" (user rewrote it), "soft", "create".
 
 ## Cross-session chat tables
 

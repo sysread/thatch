@@ -21,6 +21,7 @@ Every subcommand is a `Subcommand` object (`src/cli/types.ts`: name, one-line su
 | `remember <content> [flags]` | content words (or stdin) | `--label`, `--store`, `--branch`, `--confidence`, `--overwrite` | content text | Save a memory through the memory_remember tool's execute(); prints `[saved] <store> :: <label>`, exit 1 on failure |
 | `tombstones [store]` | optional store | none | none | List deleted-memory guards (label, forgotten date, hash prefix) |
 | `tombstones --clear <label> [store]` | label (after `--clear`), optional store | `--clear` | none | Remove the guard for a label (all its content generations; entries untouched); prints `[tombstone-cleared]`, exit 1 on a missing label without `--clear` usage errors |
+| `config [<key>] [<value>] [--unset]` | dotted key, optional value (joined argv remainder) | `--unset` | none | Read/set config values with schema validation (did-you-mean on unknown keys, acceptable values listed on bad enums); field-level merge with section echo; `--unset` deletes the field; logic in `src/config-cli.ts`, registered in the CLI registry |
 | `mcp` | none | none | none | Start the stdio MCP server (for Claude Code, Cursor) |
 | `embed-daemon` | none | none | none | Run the shared embedding daemon (one per DB path); MCP servers spawn it automatically. Locking, idle exit, and dispose rules: [memory-store.md](memory-store.md#the-shared-embedding-daemon-mcp-paths) |
 | `reminder [--json]` | none | `--json` | none | Print session-start reminder + hygiene report |

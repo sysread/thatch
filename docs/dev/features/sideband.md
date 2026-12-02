@@ -37,7 +37,7 @@ Newline-delimited JSON. One request per connection, one response.
 Request:
 
 ```json
-{"method":"match|predictions|behaviors","text":"...","stores":[...],"threshold":N,"limit":N}
+{"method":"match|predictions|behaviors|locutus","text":"...","stores":[...],"threshold":N,"limit":N}
 ```
 
 Response (success):
@@ -52,6 +52,10 @@ Response (success):
 
 ```json
 {"ok":true,"behaviors":[...],"matchersFired":4,"itemsTotal":9}
+```
+
+```json
+{"ok":true,"locutus":[...],"matchersFired":2,"itemsTotal":3}
 ```
 
 Response (failure):
@@ -95,6 +99,7 @@ If the socket isn't available (MCP server not running, old version, stale socket
 - Multi-host ([multi-host.md](multi-host.md)): only MCP hosts (Claude Code, Cursor) use the sideband; opencode has the model in-process
 - Prediction engine ([prediction-engine.md](prediction-engine.md)): predictions method
 - Behavior engine ([behavior-engine.md](behavior-engine.md)): behaviors method
+- Locutus engine ([locutus-engine.md](locutus-engine.md)): locutus method (hooks-regime callers pass only ["global"] - the drafting voice is the user's, not a repo's)
 - Memory store ([memory-store.md](memory-store.md)): match method uses `db.searchWithTotal`
 
 ## Source files

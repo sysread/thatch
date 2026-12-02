@@ -305,6 +305,27 @@ thatch setup --commands-only <dir>              # install command files to any d
 thatch setup --mcp-json                         # print the MCP server config as JSON
 ```
 
+## Reading and setting config
+
+`thatch config` is a validated key-value surface over the whole config
+file:
+
+```bash
+thatch config                          # list every section + env knobs
+thatch config locutus                  # print one section
+thatch config locutus.enabled          # print one value
+thatch config locutus.enabled false    # set one field (echoes the section)
+thatch config alerts.done.mode voice   # nested keys are dotted
+thatch config locutus.enabled --unset  # delete the field; the default applies
+```
+
+Every key and value is validated against the config schema: a typo'd key
+gets a did-you-mean, a bad enum value lists the acceptable ones. Sets
+merge at the field level (other fields keep their values) and echo the
+resulting section. The environment section is read-only (export knobs in
+your shell). The agent-facing `thatch_config_get`/`thatch_config_set`
+tools reach the same file.
+
 ## Infrastructure commands
 
 These commands are called by hooks installed by `thatch setup`. You

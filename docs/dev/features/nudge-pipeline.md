@@ -30,8 +30,13 @@ On every user message, thatch runs through the priority tiers:
    the current situation.
 4. **Behavior nudge**---surface LLM self-discipline rules relevant to the
    current situation.
+5. **Locutus nudge**---surface the user's drafting-voice rules when the
+   prompt looks like a drafting request. Scans only the global store (the
+   drafting voice is the user's, not a repo's) and renders the capped
+   locutus.profile preamble ahead of the rules. See
+   [locutus-engine.md](locutus-engine.md).
 
-Tiers 2--4 fire independently and share one embedding computation. Tier 1
+Tiers 2--5 fire independently and share one embedding computation. Tier 1
 (extraction) exists only on the MCP path.
 
 ### Handle now, never park
@@ -66,11 +71,12 @@ messages to relay, not work to park.
 ## How it works
 
 Two host paths deliver the tiers through different mechanisms. The opencode
-path runs in-process with direct event hooks and has THREE tiers (recall,
-prediction, behavior - extraction is plugin-driven at session idle, not
-nudged). The MCP path runs via external CLI hook processes that communicate
-with the long-lived MCP server through the sideband socket and keeps all
-four.
+path runs in-process with direct event hooks and has FOUR tiers (recall,
+prediction, behavior, locutus - extraction is plugin-driven at session
+idle, not nudged). The MCP path runs via external CLI hook processes that
+communicate with the long-lived MCP server through the sideband socket and
+keeps all five; the Claude Code plugin regime delivers the same tiers
+in-process through computePluginStage (src/flush.ts) instead.
 
 ### opencode path (`src/runtime.ts`, `onChatMessage` - the `session.hook("prompt")` registration)
 

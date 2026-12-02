@@ -18,6 +18,7 @@ This README is the overview. Each feature has its own guide:
 - [notifications.md](notifications.md): banner and voice notifications, automatic LLM alerts (pause / done / error), user config, and the delivery journal (`thatch notifications`)
 - [prediction-engine.md](prediction-engine.md): user decision model
 - [behavior-engine.md](behavior-engine.md): agent self-discipline rules
+- [locutus-engine.md](locutus-engine.md): your drafting voice, applied when the agent writes for you
 - [default-behaviors.md](default-behaviors.md): what ships automatically
 - [hygiene.md](hygiene.md): store maintenance signals
 - [deduplication.md](deduplication.md): duplicate detection and resolution
@@ -162,6 +163,15 @@ Stores are created automatically. No setup required.
 | `thatch_behavior_feedback` | Record ham/spam feedback on a surfaced behavior. `relevant: true` (ham) confirms the rule applies; `relevant: false` (spam) disconfirms. Trains the classifier. |
 | `thatch_behavior_list` | List all codified behaviors with matchers, confidence, and provenance. |
 | `thatch_behavior_delete` | Delete a behavior by semantic match. Edges and provenance are cascade-deleted. |
+
+### Locutus tools
+
+| Tool | What it does |
+|------|-------------|
+| `thatch_locutus_update` | Mint or reinforce a drafting-voice rule from your corrections and phrasing patterns. Rules live in the global store: they apply in every project. |
+| `thatch_locutus_list` | List all drafting-voice rules with matchers, confidence, and ids. |
+| `thatch_locutus_delete` | Delete a rule by exact id (preferred) or semantic match. |
+| `thatch_locutus_query` | Look up your rules for a drafting surface before the agent drafts on your behalf. |
 
 ### Config tools
 
