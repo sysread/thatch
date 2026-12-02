@@ -1,11 +1,12 @@
 # Slash commands
 
 Thatch ships `/thatch/*` commands you run yourself, on top of the nudges the
-plugin fires on its own schedule. The nudge-backed commands (`defrag`,
-`extract`, `hygiene`, `reflect`) share their instruction text with the
-nudges, so a behavior works the same whether it fires automatically or you
-invoke it. The remaining commands (`refine`, `self-review`, `peer-review`,
-`whois`, `bug-intake`) stand alone.
+plugin fires on its own schedule. The commands own their instruction text:
+only `/thatch/extract` shares its core with the extraction nudge, and the
+hygiene command asks you before forgetting where the session-start hygiene
+nudge conservatively keeps anything not clearly obsolete. The standalone
+commands (`refine`, `self-review`, `peer-review`, `whois`, `bug-intake`)
+have no nudge counterpart at all.
 
 ## Commands
 

@@ -3,10 +3,11 @@
 Thatch's `/thatch/*` commands come in two families:
 
 - **Actions** (`defrag`, `extract`, `hygiene`, `peer-review`, `bug-intake`,
-  `refine`, `reflect`, `self-review`, `whois`) — user-invoked commands. The
-  nudge-backed ones (`defrag`, `extract`, `hygiene`, `reflect`) wrap
-  behaviors the nudges otherwise run on their own schedule; the rest
-  are self-contained, with no nudge counterpart.
+  `refine`, `reflect`, `self-review`, `whois`) — user-invoked commands. Only
+  `extract` shares its instruction body with a nudge (the extraction
+  nudge's dispatched-extractor prompt uses `extractionCore`); `defrag`,
+  `hygiene`, and `reflect` own their bodies outright, and the rest are
+  self-contained, with no nudge counterpart.
 - **Wrap-ups** (`compact`, `exit`) — greenlight-gated pre-compaction and
   pre-exit checklists. They need a plugin runtime to arm the greenlight and
   fire the host action: opencode's adapter and the Claude Code plugin
@@ -18,14 +19,17 @@ User-facing guide: [../../user/commands.md](../../user/commands.md).
 
 ## Prompt cores
 
-The nudge-backed action bodies are **prompt cores**: constants in
-`src/prompts.ts` (`defragCore`, `hygieneCore`, `reflectCore`,
-`extractionCore`) that hold the host-agnostic instruction text for one
-behavior. The nudge envelopes wrap the same cores with escalation tiers
-and the stop-and-wait ending; command and prompt renderers wrap them with
-frontmatter and a user-message section.
-The point is drift-proofing: a wording change lands in the nudge and the
-command at once, and a test asserts each rendered file contains its core
+The action bodies are **prompt cores**: constants in `src/prompts.ts`
+(`defragCore`, `hygieneCore`, `reflectCore`, `extractionCore`) that hold
+the host-agnostic instruction text for one behavior. The command and MCP
+prompt renderers wrap them with frontmatter and a user-message section.
+Only `extractionCore` is shared with a nudge: the extraction nudge's
+dispatched-extractor prompt uses it too. `hygieneNudgeDirective` (the
+session-start hygiene reminder) is deliberately separate from
+`hygieneCore`: the command asks the user before forgetting, the nudge
+cannot, so it keeps anything not clearly obsolete.
+The point is drift-proofing: a wording change lands everywhere a core is
+used at once, and a test asserts each rendered file contains its core
 verbatim.
 
 The stop-and-wait ending ("do not advance pending work on this nudge's
@@ -81,8 +85,8 @@ in the package), as templates with `${...}` placeholders:
   (`thatch_memory_recall` on opencode, `mcp__thatch__memory_recall` on
   Claude Code and Cursor).
 - `${CORE:name}` (own line) - splices the prompt core from src/prompts.ts
-  for the nudge-backed actions (defrag, extract, hygiene, reflect), so a
-  wording change lands in the nudge and the command at once.
+  for the actions (defrag, extract, hygiene, reflect), so a wording change
+  lands in the file command and the MCP prompt at once.
 - `${COUCHING:target|pipeline}` (own line) - splices the text shared by the
   two review-mode commands, so their procedure cannot drift apart.
 - `${CHECKLIST}` (own line) - the wrap-up persistence checklist. The

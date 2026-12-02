@@ -974,12 +974,16 @@ export function skewWarningText(onDisk: string, running: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Prompt cores - behavior instruction bodies shared by nudges and /thatch
-// command files (src/commands.ts). A core is the host-agnostic instruction
-// body for one behavior. The nudge envelope adds escalation tiers and the
-// stop-and-wait ending; the command envelope adds frontmatter and the
-// user-message section. The stop-and-wait ending is nudge-only: a /thatch
-// command IS user input, so it must not inherit it.
+// Prompt cores - behavior instruction bodies for the /thatch command files
+// (src/commands.ts) and the MCP prompts. A core is the host-agnostic
+// instruction body for one behavior; the command envelope adds frontmatter
+// and the user-message section. The extraction nudge's dispatched-extractor
+// prompt reuses extractionCore; the other cores are command-owned (the
+// session-start hygiene reminder uses hygieneNudgeDirective, not
+// hygieneCore: the command asks the user before forgetting, the nudge
+// cannot, so it keeps anything not clearly obsolete). The extraction
+// nudge's stop-and-wait ending is nudge-only: a /thatch command IS user
+// input, so it must not inherit it.
 //
 // Cores take a ToolNamer because tool spellings differ per host
 // (thatch_find_duplicates on opencode, mcp__thatch__find_duplicates on MCP

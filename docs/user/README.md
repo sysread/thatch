@@ -285,9 +285,10 @@ Beyond the tools, thatch hooks into opencode itself:
   after the command reaches the agent first, labeled as a `User Message`
   section ahead of the checklist (say goodbye or hand off context:
   `/thatch/exit Good work - see you tomorrow`). Alongside the wrap-ups,
-  on-demand actions cover the memory-maintenance behaviors (`/thatch/defrag`,
+  on-demand actions run the memory-maintenance flows (`/thatch/defrag`,
   `/thatch/extract`, `/thatch/hygiene`, `/thatch/reflect`) whenever you
-  want, not just when a nudge fires, plus the standalone commands: plan
+  want (the session-start hygiene nudge tends the store separately, with
+  more conservative rules), plus the standalone commands: plan
   refinement (`/thatch/refine`), the review modes (`/thatch/self-review`,
   `/thatch/peer-review`), the bug-intake coordinator (`/thatch/bug-intake`),
   and the chat identity report (`/thatch/whois`)

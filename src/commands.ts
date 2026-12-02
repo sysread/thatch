@@ -32,7 +32,8 @@ import {
  *
  * A few bodies carry ${...} placeholders that resolve at load, for text that
  * must not be copied: ${CORE:name} (own line) splices the prompt core from
- * src/prompts.ts so nudge and command wording cannot drift;
+ * src/prompts.ts so the file command and the MCP prompt of an action
+ * cannot drift;
  * ${COUCHING:target|pipeline} (own line) splices the text shared by the two
  * review-mode commands; ${CHECKLIST} (own line) splices the wrap-up
  * persistence checklist. The wrap-ups greenlight with a zero-arg tool call
@@ -105,7 +106,7 @@ const lineSplices: Record<string, string> = {
 };
 
 /**
- * The prompt cores for the nudge-backed actions, resolved for ${CORE:name}.
+ * The prompt cores for the actions, resolved for ${CORE:name}.
  * The cores live in src/prompts.ts; extract's core is opencode-only (it
  * names the opencode-spelled session tools inside the dispatched sub-agent's
  * prompt), so its tool names are literal.
