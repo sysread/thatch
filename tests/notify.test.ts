@@ -755,8 +755,13 @@ describe("config and notify tool execute functions", () => {
 });
 
 describe("defaultSpawner", () => {
+  // Real spawn, not a mock: ~10-50ms expected, but bun's 5s default was
+  // ~x250 headroom and still lost under fleet/load contention (the
+  // 2026-12-02 gate flake). 60s scales the headroom to load, matching the
+  // flake-hardening pass (0a80f9c). The file's mock tests keep the 5s
+  // default as a hang canary.
   test("captures exit code and stderr of a real command", async () => {
     const result = await defaultSpawner(["/usr/bin/false"]);
     expect(result.exitCode).not.toBe(0);
-  });
+  }, 60_000);
 });
