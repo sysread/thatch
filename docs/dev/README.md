@@ -43,6 +43,8 @@ Shared core
   ├── scoring-engine.ts → generic four-table scoring base (shared by prediction + behavior engines)
   ├── prediction.ts   → prediction engine wrapper (thin layer over ScoringEngine)
   ├── behavior.ts     → behavior engine wrapper (thin layer over ScoringEngine)
+  ├── locutus.ts      → locutus engine wrapper: the user's drafting voice (thin layer over ScoringEngine)
+  ├── config-cli.ts   → `thatch config` subcommand logic (validated key-value config surface)
   ├── seed-behaviors.ts → default behavior seeding on first run
   ├── session-db.ts   → read-only opencode.db access: session timeline, full parts,
   │                     decoded-content search, OpenAI transcript builder (backs the
@@ -151,6 +153,8 @@ bin/thatch.ts          → CLI: stores|list|show|forget|search|tombstones|rememb
 | `scoring-engine.ts` | Generic four-table scoring engine with Bayesian confidence. Shared base for prediction and behavior engines — each wraps it with table-specific names. |
 | `prediction.ts` | Thin wrapper around `ScoringEngine` with prediction-specific table names. |
 | `behavior.ts` | Thin wrapper around `ScoringEngine` with behavior-specific table names. |
+| `locutus.ts` | Thin wrapper around `ScoringEngine` with locutus table names: the user's drafting-voice rules, all rows pinned to the global store. See [features/locutus-engine.md](features/locutus-engine.md). |
+| `config-cli.ts` | The `thatch config` subcommand's logic: dotted key-path resolution and value validation derived from the config zod schemas, so the CLI cannot drift from what the file accepts. See [features/cli.md](features/cli.md). |
 | `seed-behaviors.ts` | Default behavior seeding on first run. Populates starter self-discipline rules. |
 | `vector-math.ts` | `blobToVector` and `cosineSimilarity` helpers used across the codebase. |
 | `debug.ts` | Opt-in diagnostic logging (`THATCH_DEBUG`) to `debug.log` beside the database, never to the host's stdout/stderr (invisible inside the TUI; would leak into the quality gate from tests). Lines are `<iso> [feature:aspect] msg`; the env var is `1`/`all`/`*` for everything or a comma-separated list of tag filters matching a whole tag or its feature part. Add a tagged line wherever a live harness might need to answer "what did the plugin actually see here?" - the first consumer is `chat:startup`, which records the resolved `-s` session and every registration guard. |

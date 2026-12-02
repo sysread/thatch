@@ -751,3 +751,22 @@ instead of throwing "Cannot use a closed database". Two rules keep this intact:
   comments can legitimately carry the root. See
   [features/memory-store.md](features/memory-store.md).
   (2026-12-02, external PR #29)
+
+## In-process tool calls in QA use cases read the DEV config, not the sandbox
+
+A QA use case's `ctx.env` sandbox values (THATCH_DB_PATH, XDG dirs) are
+handed to the use case, not installed into `process.env` - the runner
+runs use cases concurrently in one process, so mutating the process env
+would race. Any tool whose execute calls `loadConfig()` with no argument
+(the locutus enabled-gate, anything else reading the config through
+configFilePath()) therefore resolves the file beside the PROCESS's
+THATCH_DB_PATH - under `mise`, the dev repo's thatch.db - and reads the
+developer's real config while the use case's own saveConfig writes went
+to the sandbox path beside `ctx.env.THATCH_DB_PATH`. Symptom (uc-154,
+2026-12-02): a tool executed with the sandbox db sailed past a
+`locutus.enabled: false` written one line earlier. Fix: run the
+env-sensitive tool assertions in a subprocess with `ctx.env` passed
+explicitly (`spawnSync("bun", ["-e", script], { env: ctx.env })`, the
+runner's own host-leg pattern). Unit tests see the same split and set
+`process.env.THATCH_DB_PATH` per test instead (notify.test.ts's config
+round-trip pattern) - safe there because unit files run sequentially.
