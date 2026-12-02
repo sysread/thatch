@@ -9,6 +9,7 @@
  * failures and keep going) or by throwing when not (unit tests).
  */
 import { dirname } from "node:path";
+import { dropUndefinedEnv } from "./env";
 
 export interface StdioJsonRpcClient {
   proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
@@ -23,7 +24,10 @@ export interface StdioJsonRpcClient {
  * the same capability hermeticity the product launcher owes (the
  * poisoned-PATH regression case in tests/mcp-boot.test.ts). */
 function hermeticEnv(env: Record<string, string>): Record<string, string> {
-  return { ...env, PATH: `${dirname(process.execPath)}:${env.PATH ?? process.env.PATH ?? ""}` };
+  // dropUndefinedEnv first: an env object carrying a JS undefined value
+  // (a spread of a partially-populated record) would reach Bun.spawn and
+  // be stringified to the literal "undefined" - Node drops, Bun keeps.
+  return dropUndefinedEnv({ ...env, PATH: `${dirname(process.execPath)}:${env.PATH ?? process.env.PATH ?? ""}` });
 }
 
 export function bootStdioJsonRpcClient(

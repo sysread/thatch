@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { registerUseCase, type UseCase, type QaContext } from "../runner";
 import { setup as setupV2 } from "../../../src/opencode/v2";
@@ -59,7 +60,16 @@ const useCase: UseCase = {
       const harness = makeV2Harness(ctx.dir, options);
       let dispose: (() => Promise<void>) | undefined;
       const prevDb = process.env.THATCH_DB_PATH;
+      const prevXdg = process.env.XDG_CONFIG_HOME;
+      const prevData = process.env.XDG_DATA_HOME;
       process.env.THATCH_DB_PATH = ctx.env.THATCH_DB_PATH;
+      // The boot's config roots come from ctx.env, never the ambient env:
+      // createRuntime installs skills under XDG_CONFIG_HOME/opencode/skills
+      // and the strand sweep reads XDG_DATA_HOME, so an ambient value here
+      // (polluted to the literal "undefined" by an unguarded restore in
+      // another uc, or simply the real ~/.config) would be written to.
+      process.env.XDG_CONFIG_HOME = ctx.env.XDG_CONFIG_HOME;
+      process.env.XDG_DATA_HOME = ctx.env.XDG_DATA_HOME;
       try {
         dispose = (await setupV2(harness.context as any)) as () => Promise<void>;
         const tool = harness.addedTools.find((t) => t.name === "thatch_session_tab_open");
@@ -74,6 +84,10 @@ const useCase: UseCase = {
         if (dispose) await dispose();
         if (prevDb === undefined) delete process.env.THATCH_DB_PATH;
         else process.env.THATCH_DB_PATH = prevDb;
+        if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+        else process.env.XDG_CONFIG_HOME = prevXdg;
+        if (prevData === undefined) delete process.env.XDG_DATA_HOME;
+        else process.env.XDG_DATA_HOME = prevData;
       }
     };
 
@@ -95,14 +109,32 @@ const useCase: UseCase = {
       console.log("  FAIL: the seeded roster row did not resolve a chat name");
       return "FAIL";
     }
-    const { result: happyResult, emitted: happyEmitted } = await runLeg({
+    // Regression pin for the undefined-env debris class: an unguarded
+    // `process.env.X = prev` restore in another use case leaves the literal
+    // string "undefined" as this shared test process's XDG_CONFIG_HOME.
+    // Deliberately pollute the ambient value around each boot: the legs'
+    // boots must take their config roots from ctx.env, so nothing may read
+    // this - a regression writes skills to undefined/opencode/skills at
+    // the suite cwd, which the check after the legs fails on.
+    const withPollutedXdg = async <T>(fn: () => Promise<T>): Promise<T> => {
+      const prev = process.env.XDG_CONFIG_HOME;
+      process.env.XDG_CONFIG_HOME = "undefined";
+      try {
+        return await fn();
+      } finally {
+        if (prev === undefined) delete process.env.XDG_CONFIG_HOME;
+        else process.env.XDG_CONFIG_HOME = prev;
+      }
+    };
+
+    const { result: happyResult, emitted: happyEmitted } = await withPollutedXdg(() => runLeg({
       get: async (input: any) =>
         input?.sessionID === "ses_qa_141_alive"
           ? { title: "QA-141 worker", location: { directory: ctx.dir } }
           : undefined,
       arg: chatName,
       callerSessionID: "ses_qa_141_coordinator",
-    });
+    }));
     if (!happyResult.includes("Tab open requested")) {
       console.log(`  FAIL: happy path did not report the request:\n${happyResult}`);
       return "FAIL";
@@ -128,11 +160,18 @@ const useCase: UseCase = {
 
     // Step 4: the dead-directory guard.
     const deadDir = join(ctx.dir, "deleted-worktree");
-    const { result: deadResult, emitted: deadEmitted } = await runLeg({
+    const { result: deadResult, emitted: deadEmitted } = await withPollutedXdg(() => runLeg({
       get: async () => ({ title: "Ghost", location: { directory: deadDir } }),
       arg: "ses_qa_141_ghost",
       callerSessionID: "ses_qa_141_coordinator",
-    });
+    }));
+    // The pin's assertion: neither boot may have written the undefined/
+    // debris tree at the suite cwd (the ambient XDG above must never have
+    // reached createRuntime's skill install).
+    if (existsSync(join(process.cwd(), "undefined", "opencode", "skills"))) {
+      console.log("  FAIL: the runtime boot wrote the undefined/ debris tree at the suite cwd");
+      return "FAIL";
+    }
     // Step 5: the refusal names the path and emits nothing.
     if (!deadResult.includes("no longer exists") || !deadResult.includes(deadDir)) {
       console.log(`  FAIL: the dead-directory guard must refuse with the path:\n${deadResult}`);

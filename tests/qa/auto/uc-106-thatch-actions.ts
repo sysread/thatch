@@ -58,8 +58,10 @@ const useCase: UseCase = {
     try {
       dispose = (await setupV2(harness.context as any)) as () => Promise<void>;
     } finally {
-      process.env.XDG_CONFIG_HOME = prevXdg;
-      process.env.THATCH_DB_PATH = prevDb;
+      if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = prevXdg;
+      if (prevDb === undefined) delete process.env.THATCH_DB_PATH;
+      else process.env.THATCH_DB_PATH = prevDb;
     }
     try {
       // Step 1: action command files synced at adapter load; no wrap-ups.

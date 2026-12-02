@@ -43,7 +43,8 @@ export function installSetupHarness(): void {
   });
 
   afterEach(() => {
-    process.env.HOME = originalHome;
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
     if (originalConfigDir === undefined) {
       delete process.env.CLAUDE_CONFIG_DIR;
     } else {

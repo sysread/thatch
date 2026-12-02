@@ -747,6 +747,8 @@ const SERVE_PASSWORD = "thatch-qa-password";
  */
 const spawnedChildren = new Set<{ pid: number; kill: (signal?: number) => void }>();
 
+import { dropUndefinedEnv } from "../helpers/env";
+
 // Every runner spawn pipes both streams (the two call sites read them);
 // pinning the option shape keeps the returned Subprocess's stderr typed as
 // the ReadableStream the callers construct Response() from.
@@ -758,7 +760,10 @@ type PipeSpawnOptions = {
 };
 
 function spawnWatched(args: string[], opts: PipeSpawnOptions): Bun.Subprocess<"ignore", "pipe", "pipe"> {
-  const proc = Bun.spawn(args, { ...opts, stdin: "ignore" });
+  // Undefined env values must not reach the spawn: Bun stringifies them
+  // to the literal "undefined" (Node drops them), and a child that reads
+  // XDG_CONFIG_HOME="undefined" derives relative junk paths from it.
+  const proc = Bun.spawn(args, { ...opts, env: dropUndefinedEnv(opts.env), stdin: "ignore" });
   spawnedChildren.add(proc);
   const watchdog = Bun.spawn(
     [

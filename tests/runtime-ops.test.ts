@@ -117,7 +117,8 @@ function withPath<T>(dir: string, fn: () => T): T {
   try {
     return fn();
   } finally {
-    process.env.PATH = prev;
+    if (prev === undefined) delete process.env.PATH;
+    else process.env.PATH = prev;
   }
 }
 

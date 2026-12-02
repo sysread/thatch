@@ -86,9 +86,12 @@ const useCase: UseCase = {
         }
         return true;
       } finally {
-        process.env.XDG_CONFIG_HOME = prevXdg;
-        process.env.XDG_DATA_HOME = prevData;
-        process.env.THATCH_DB_PATH = prevDb;
+        if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+        else process.env.XDG_CONFIG_HOME = prevXdg;
+        if (prevData === undefined) delete process.env.XDG_DATA_HOME;
+        else process.env.XDG_DATA_HOME = prevData;
+        if (prevDb === undefined) delete process.env.THATCH_DB_PATH;
+        else process.env.THATCH_DB_PATH = prevDb;
         await dispose?.();
       }
     };
