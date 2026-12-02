@@ -730,3 +730,24 @@ instead of throwing "Cannot use a closed database". Two rules keep this intact:
   readonly-IOERR race; UC-102/104 for this CANTOPEN shape). Readonly is
   only safe while some live connection holds the sidecars open.
   (2026-12-02, qa hook-identity use cases)
+
+## bun build turns __dirname into the build machine's path
+
+- **Symptom**: the shipped node dist crashes or silently degrades on
+  machines that are not the build machine. One shipped release's dist
+  looked for `artifacts/` on the CI runner and died at startup.
+- **Cause**: bun build replaces `__dirname` and `__filename` with string
+  literals of the BUILD machine's paths, so any module-relative path
+  built from them only works where the bundle was built. The sibling
+  failure mode: `new URL(import.meta.url).pathname` percent-encodes
+  (a space becomes `%20`), so the read fails on install paths with
+  special characters - `readOnDiskVersion` swallowed the error and
+  version-skew detection silently degraded (fixed December 2026).
+- **Rule**: source code resolves module-relative files from
+  `import.meta.url` via `fileURLToPath`, never `__dirname`/`__filename`
+  or `URL.pathname`. The guard: `bundleNodeDist` (src/packaging.ts)
+  refuses to ship bundled output that embeds the build root as a quoted
+  string - quoted only, because bun's `// path/to/source.ts` build
+  comments can legitimately carry the root. See
+  [features/memory-store.md](features/memory-store.md).
+  (2026-12-02, external PR #29)

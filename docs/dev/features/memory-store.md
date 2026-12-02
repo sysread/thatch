@@ -24,7 +24,8 @@ shim picks the runtime at each invocation - a probed node (its
 must exist), then bun on PATH. The bundle step refuses output that
 embeds the build machine's path: bun build turns `__dirname` and
 `__filename` into string literals, so source code finds its files with
-`import.meta.url` instead. Bun's runtime globals were ported to
+`import.meta.url` instead (the full failure modes and the rule are in
+[gotchas.md](../gotchas.md)). Bun's runtime globals were ported to
 node APIs in `src/runtime-ops.ts` (spawn,
 spawnSync, sha256, which, sleep, stdin); the only bun-specific step left
 is setup's mod bundling (`Bun.build`), which fails with a named error

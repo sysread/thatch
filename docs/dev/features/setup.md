@@ -169,7 +169,9 @@ calls the SAME generator as setup
 `${CLAUDE_PLUGIN_ROOT}/bin/mcp mcp --bundled`, the installed copy's
 launcher script (it delegates to bin/thatch, which probes node for the
 bundled dist and falls back to a bun on PATH), never a PATH `thatch` or a
-pack-time project pin. `scripts/postpack.ts` removes the generated
+pack-time project pin. The bundled dist itself and the artifacts-resolution
+convention it depends on are described in
+[memory-store.md](memory-store.md). `scripts/postpack.ts` removes the generated
 files from the checkout after the tarball is built; the committed
 `marketplace.json` survives every pack.
 
