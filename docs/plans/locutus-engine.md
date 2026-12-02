@@ -465,6 +465,21 @@ type names) over raw line numbers.
    extract the tier-2 block into a testable function beside the src/
    flush.ts helpers) BEFORE adding the locutus arm. Until then, an edit
    that breaks the existing three sideband calls fails no test.
+11. The writing skills reference the engine (Jeff, 2026-12-02, scope
+    addition): thatch-clear-writing gains a "The user's drafting voice"
+    section after its dedicated-skills precedence paragraph, and
+    thatch-pr-description and thatch-ticket-description gain the same
+    section before their Prose style sections - consistent wording
+    across all three: if thatch_locutus_query is available and enabled,
+    query it with the drafting surface as context before drafting and
+    apply surfaced rules over the skill's generic sentence style
+    (structure still governs; empty or [disabled] means the skill
+    governs as written). The prompt Clear-writing floor is deliberately
+    NOT touched: the locutus formation section is the floor-level
+    carrier, the skills carry the loaded-skill case, and the floor
+    already points at the skill. Skill bodies are pinned only by
+    toContain phrases (no counts), so no test changes; the employer
+    sweep covers the shipped bodies.
 9. src/env-knobs.ts: THATCH_LOCUTUS_THRESHOLD entry (same commit as step
    6's constant). The registry description states the dual use - also
    the locutus_query matcher floor - mirroring the prediction knob's entry
