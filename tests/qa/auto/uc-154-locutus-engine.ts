@@ -119,9 +119,13 @@ console.log("ALL_TOOL_STEPS_OK");
       }
 
       // Step 4 (in-process): the toggle semantics, read and written with
-      // the explicit sandbox path (hermetic without a subprocess).
-      const cfg = loadConfig(ctx.env.THATCH_DB_PATH).config;
-      if (locutusEnabled(cfg) !== false) throw new Error("explicit false must read as disabled");
+      // the explicit sandbox path (hermetic without a subprocess). The
+      // subprocess re-enabled the engine for the delete guards, so this
+      // step writes each state fresh before asserting it.
+      await saveConfig({ locutus: { enabled: false } }, ctx.env.THATCH_DB_PATH);
+      if (locutusEnabled(loadConfig(ctx.env.THATCH_DB_PATH).config) !== false) {
+        throw new Error("explicit false must read as disabled");
+      }
       await saveConfig({ locutus: { profile: "x" } }, ctx.env.THATCH_DB_PATH);
       if (locutusEnabled(loadConfig(ctx.env.THATCH_DB_PATH).config) !== true) {
         throw new Error("unset enabled must read as on (default)");
