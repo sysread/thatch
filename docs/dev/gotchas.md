@@ -205,6 +205,25 @@ runs no settings hooks: the mod delivers in-process (the stage replaces
   `appendFileSync` for step-by-step results. If you restructure the run body
   to throw instead, the runner reports the same bare `FAIL`. (2026-10-15,
   uc-124 custom-dir skills)
+- **Restoring a captured env var must be guarded, never a bare
+  `process.env.X = prev`.** Both runtimes stringify the assignment: when
+  the capture was `undefined` (the var was unset in the suite's
+  environment), the restore writes the literal string `"undefined"`, and
+  the next in-process adapter boot reads it as a config root -
+  `createRuntime` installed skills to the relative `undefined/opencode/
+  skills` at the suite cwd (the untracked debris tree a full bare
+  `bun test` left in fresh worktrees). Use the `if (prev === undefined)
+  delete ... else assign` idiom (see `tests/qa/auto/uc-120` or
+  `state-persistence.test.ts`). The same asymmetry exists at spawn time:
+  Bun stringifies `undefined` env VALUES where Node drops them, so env
+  objects built by spreading partial records go through
+  `dropUndefinedEnv` (`tests/helpers/env.ts`) before `Bun.spawn` - the
+  qa runner's `spawnWatched` and `tests/helpers/stdio-client.ts`
+  `hermeticEnv` already do. And a boot that reads the AMBIENT
+  `XDG_CONFIG_HOME` rather than its fixture's value is a bug twice over:
+  with the pollution it writes the debris tree; without it, it writes
+  skills into the developer's real `~/.config/opencode/skills`.
+  (2026-12-02, uc-141 session-tab-open)
 
 ## Config and notifications
 
