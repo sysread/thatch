@@ -707,3 +707,26 @@ instead of throwing "Cannot use a closed database". Two rules keep this intact:
   socket with `new Socket()`, attach the `error`/`connect` handlers, THEN
   call `socket.connect(path)`. Every connect site in `src/embed-daemon/`
   follows this. (2026-11-19, embed daemon)
+
+## A readonly open of a closed WAL db fails with SQLITE_CANTOPEN
+
+- **Symptom**: a test (or any tool) opens a thatch db
+  `{ readonly: true }` after the writer process has exited, and the first
+  query dies with `SQLiteError: unable to open database file` (errno 14,
+  `SQLITE_CANTOPEN`) - even though the file exists and a read-write open
+  of the same path works. Burned three debugging sessions as an
+  "in-suite-only" mystery before a standalone repro landed (UC-102/104,
+  December 2026).
+- **Cause**: `ThatchDB` sets `PRAGMA journal_mode = WAL` (src/db.ts).
+  The writer's clean close checkpoints the WAL and DELETES the
+  `-wal`/`-shm` sidecar files, but the file header keeps the WAL format.
+  A `SQLITE_OPEN_READONLY` connection cannot create the `-shm` a WAL
+  database needs, so opening a sidecar-less WAL db readonly fails at
+  first prepare. The in-suite-only illusion came from probes that
+  happened to keep a live writer connection (sidecars present) or were
+  rebuilt with one.
+- **Fix shape**: open the fixture db read-write - the standard remedy in
+  this repo's tests (UC-100's poller, b7cedae, for the related
+  readonly-IOERR race; UC-102/104 for this CANTOPEN shape). Readonly is
+  only safe while some live connection holds the sidecars open.
+  (2026-12-02, qa hook-identity use cases)
