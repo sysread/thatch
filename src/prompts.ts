@@ -1,4 +1,5 @@
 import type { PredictionNudgeItem, BehaviorNudgeItem } from "./db";
+import type { LocutusNudgeItem } from "./locutus";
 
 /**
  * The review specialist roster, in the coordinator's dispatch order. This is
@@ -211,6 +212,8 @@ Argument shapes (one object argument, never a bare positional string):
 - thatch_prediction_query({ context }) - the situation to match; the key is context, NOT query (the memory search tools use query; this one does not)
 - thatch_prediction_update({ matcher, prediction, signal, rationale }) - ALL FOUR required; signal is the enum "confirm" | "disconfirm" | "soft" | "create", never prose
 - thatch_behavior_feedback({ behavior, relevant, context }) - relevant is the boolean ham/spam verdict (true = the behavior applies here)
+- thatch_locutus_update({ matcher, rule, signal, rationale }) - ALL FOUR required; signal is the enum "confirm" | "disconfirm" | "soft" | "create" (create = new observation)
+- thatch_locutus_query({ context }) - the drafting surface to match; the key is context, NOT query
 
 ## Stores
 
@@ -455,6 +458,26 @@ ${classLessonBehaviorSection}
 Do not codify rules that make you lazier or less thorough. Rules should encode
 discipline, not shortcuts.
 
+## Locutus (Drafting Voice)
+
+A model of the user's drafting voice is maintained by the locutus engine.
+Scored rules may appear above as "Drafting voice" context; they describe
+how the user writes, learned from their corrections and the patterns in
+their phrasing.
+
+When drafting any message on the user's behalf:
+1. Call thatch_locutus_query with the drafting surface as the context (the
+   auto-fired block matches the user's message, so an agent-initiated
+   draft mid-task never triggers it on its own)
+2. Apply the surfaced rules to the draft; the loaded writing skill's
+   structure still governs, the voice rules govern how the sentences read
+
+When the user corrects a draft, states a style preference, or a pattern
+in their phrasing becomes clear across turns, mint or reinforce with
+thatch_locutus_update. Confirm means the user accepted a draft as written; disconfirm
+means they rewrote it; mint what the rewrite teaches. Do not put surfaced
+rules on the task list.
+
 ## Notifications
 
 Use thatch_notify_user for terminal-event outcomes the user should hear about
@@ -680,6 +703,8 @@ Argument shapes (one JSON object argument, never a bare positional string):
 - \`prediction_query\` with \`{"context": "..."}\` - the situation to match; the key is context, NOT query (the memory search tools use query; this one does not)
 - \`prediction_update\` with \`{"matcher": "...", "prediction": "...", "signal": "...", "rationale": "..."}\` - ALL FOUR required; signal is "confirm" | "disconfirm" | "soft" | "create", never prose
 - \`behavior_feedback\` with \`{"behavior": "...", "relevant": true|false, "context": "..."}\` - relevant is the boolean ham/spam verdict
+- \`locutus_update\` with \`{"matcher": "...", "rule": "...", "signal": "...", "rationale": "..."}\` - ALL FOUR required; signal is "confirm" | "disconfirm" | "soft" | "create"
+- \`locutus_query\` with \`{"context": "..."}\` - the drafting surface to match; the key is context, NOT query
 
 ## Stores
 
@@ -865,6 +890,26 @@ ${classLessonBehaviorSection}
 
 Do not codify rules that make you lazier or less thorough. Rules should encode
 discipline, not shortcuts.
+
+## Locutus (Drafting Voice)
+
+A model of the user's drafting voice is maintained by the locutus engine.
+Scored rules may appear above as "Drafting voice" context; they describe
+how the user writes, learned from their corrections and the patterns in
+their phrasing.
+
+When drafting any message on the user's behalf:
+1. Call locutus_query with the drafting surface as the context (the
+   auto-fired block matches the user's message, so an agent-initiated
+   draft mid-task never triggers it on its own)
+2. Apply the surfaced rules to the draft; the loaded writing skill's
+   structure still governs, the voice rules govern how the sentences read
+
+When the user corrects a draft, states a style preference, or a pattern
+in their phrasing becomes clear across turns, mint or reinforce with
+locutus_update. Confirm means the user accepted a draft as written; disconfirm
+means they rewrote it; mint what the rewrite teaches. Do not put surfaced
+rules on the task list.
 
 ## Notifications
 
@@ -1459,6 +1504,46 @@ export function behaviorNudge(items: BehaviorNudgeItem[], tool: ToolNamer = open
   lines.push(`Evaluate these on this turn and send feedback now. ${notTaskListWork("them")}`);
   const footer = snapshotFooter("behavior", tool("behavior_list"));
   return `[thatch] Situational behaviors\n${lines.join("\n")}\n${footer}`;
+}
+
+
+// ---------------------------------------------------------------------------
+// Locutus nudge: auto-injected when locutus matchers fire for the user's
+// prompt. Carries the capped profile preamble (the universal style facts
+// from the locutus.profile config field) ahead of the matched rules - the
+// profile is the only unbounded component of an otherwise bounded nudge
+// pipeline, so it truncates at render time with a disclosure pointing at
+// config_get for the full text. Same snapshot-footer and handle-now
+// conventions as the sibling nudges.
+// ---------------------------------------------------------------------------
+
+export function locutusNudge(
+  items: LocutusNudgeItem[],
+  tool: ToolNamer = opencodeToolName,
+  truncation?: NudgeTruncation,
+  profile?: string,
+): string {
+  const lines: string[] = [];
+  if (profile && profile.length > 0) {
+    const PROFILE_CAP = 2000;
+    lines.push(
+      profile.length > PROFILE_CAP
+        ? profile.slice(0, PROFILE_CAP) +
+          `\n(profile truncated at ${PROFILE_CAP} characters - use ${tool("config_get")} section "locutus" for the full text)`
+        : profile,
+    );
+    lines.push("");
+  }
+  for (const r of items) {
+    lines.push(`- ${formatWhenLine(r.confidence, r.evidence_count, r.matcher_description, r.statement, locutusVerb(r.evidence_count))}`);
+  }
+  const disclosure = disclosureLine("locutus rules", items.length, truncation, `use ${tool("locutus_query")} to see more`);
+  if (disclosure) lines.push(disclosure);
+  // Same snapshot basis as the sibling nudges: computed at submission,
+  // not refreshed by mid-turn locutus feedback.
+  lines.push(`Apply these while drafting on this turn. ${notTaskListWork("them")}`);
+  const footer = snapshotFooter("locutus", tool("locutus_query"));
+  return `[thatch] Drafting voice\n${lines.join("\n")}\n${footer}`;
 }
 
 /**

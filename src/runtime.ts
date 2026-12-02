@@ -13,7 +13,7 @@ import {
   recallNudge,
   extractionDirectPrompt,
   predictionNudge,
-  behaviorNudge,
+  behaviorNudge, locutusNudge,
   opencodeToolName,
   versionWarningNudge,
   skewWarningText,
@@ -39,7 +39,7 @@ import { startVersionChecker, stopVersionChecker, getVersionChecker, readOnDiskV
 import { WatcherRegistry, ghApiRun, ghAvailable, runWatchedCommand, watcherTarget, withCwdFallback, type Watcher, type WatcherEvent } from "./watchers";
 import { watcherNotificationNudge, watcherRearmNotice, watcherDeathNotice, chatNotificationNudge, chatEchoText } from "./prompts";
 import { ChatPoller, createWakeGate, EXTRACTION_CHILD_TITLE, hostedSessionIds, isDefaultSessionTitle, isMachinerySessionTitle, nowIso, unexpiredGraceRehosts } from "./chat";
-import { chatEnabled, chatAutoRegister, loadConfig, notificationDefaults } from "./config";
+import { chatEnabled, chatAutoRegister, loadConfig, locutusEnabled, notificationDefaults } from "./config";
 import { sendNotification, defaultSpawner } from "./notify";
 import { osProcessArgs, startupSessionId, continuesLastSessionFromArgv, continuesLastSessionId } from "./os-args";
 import { type HostCapabilities, DeliverySkippedError } from "./capabilities";
@@ -101,6 +101,11 @@ const PREDICTION_THRESHOLD = parseFloat(process.env.THATCH_PREDICTION_THRESHOLD 
 // self-discipline rule is disruptive and should only fire when the
 // situation genuinely matches.
 const BEHAVIOR_THRESHOLD = parseFloat(process.env.THATCH_BEHAVIOR_THRESHOLD ?? "0.60");
+
+// Locutus auto-fire threshold: the user's drafting-voice rules. Same env
+// knob as the locutus_query matcher floor (tool-defs.ts) so the tool's
+// promises match what the nudge surfaces at any setting.
+const LOCUTUS_THRESHOLD = parseFloat(process.env.THATCH_LOCUTUS_THRESHOLD ?? "0.60");
 
 // Wrap-up command registry: command name as opencode derives it from the
 // installed file path (~/.config/opencode/command/thatch/<name>.md), and
@@ -2617,6 +2622,41 @@ export async function createRuntime(input: {
           }
         } catch (err) {
           console.error(`[thatch] behavior nudge failed: ${err}`);
+        }
+
+        // Locutus fire: the user's drafting-voice rules. Same embedding,
+        // one more cosine scan - against locutus_matchers only, and
+        // scanning just the global store (the drafting voice belongs to
+        // the person, not the repo; locutus_update's write-dedup scan
+        // matches this set). The toggle is read per message so a flip
+        // takes effect on the next prompt without a restart.
+        try {
+          if (locutusEnabled(loadConfig().config)) {
+            const { items: locutusItems, matchersFired, itemsTotal } = db.scoreLocutusNudge(["global"], embedding, LOCUTUS_THRESHOLD);
+            if (locutusItems.length > 0) {
+              output.parts.push({
+                id: `prt_thatch_${Math.random().toString(36).slice(2)}`,
+                sessionID: input.sessionID,
+                messageID: input.messageID ?? output.message.id,
+                type: "text",
+                text: locutusNudge(locutusItems, opencodeToolName, { matchersFired, itemsTotal }, loadConfig().config.locutus?.profile),
+                synthetic: true,
+              });
+              try {
+                await caps.showToast({
+                  message: itemsTotal > locutusItems.length
+                    ? `💭 ${locutusItems.length} of ${itemsTotal} drafting-voice rules surfaced`
+                    : `💭 ${locutusItems.length} ${locutusItems.length === 1 ? "drafting-voice rule" : "drafting-voice rules"} surfaced`,
+                  variant: "info",
+                  duration: 3000,
+                });
+              } catch {
+                // TUI may not be connected. Best-effort.
+              }
+            }
+          }
+        } catch (err) {
+          console.error(`[thatch] locutus nudge failed: ${err}`);
         }
       } catch (err) {
         console.error(`[thatch] nudge hook failed: ${err}`);

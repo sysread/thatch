@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:net";
 import { ThatchDB } from "../src/db";
 import { MockEmbeddingModel } from "./mocks/embeddings";
 import {
@@ -9,6 +10,7 @@ import {
   sidebandMatch,
   sidebandPredictions,
   sidebandBehaviors,
+  sidebandLocutus,
   sidebandSocketPath,
 } from "../src/sideband";
 
@@ -255,5 +257,58 @@ describe("SidebandServer path and stop", () => {
     // Re-create for afterEach cleanup.
     server = new SidebandServer(sockPath, model, db);
     server.start();
+  });
+});
+
+describe("SidebandServer + sidebandLocutus", () => {
+  test("round-trip: returns matching locutus rules above threshold", async () => {
+    const matcherEmbed = await model.passageEmbed("drafting a Slack post for the user");
+    const ruleEmbed = await model.passageEmbed("short declarative sentences");
+    db.createLocutusMatcher("global", "drafting a Slack post for the user", matcherEmbed, "mock");
+    const ruleId = db.createLocutusRule("global", "short declarative sentences", "user correction", ruleEmbed, "mock");
+    db.createLocutusEdge(db.findLocutusMatchers(["global"], matcherEmbed)[0].id, ruleId, 1.0);
+
+    const rules = await sidebandLocutus(sockPath, "drafting a Slack post for the user", ["global"], 0.0, 5);
+    expect(rules).not.toBeNull();
+    expect(rules!.items.length).toBeGreaterThanOrEqual(1);
+    expect(rules!.items[0].statement).toBe("short declarative sentences");
+    expect(rules!.items[0].matcher_description).toBe("drafting a Slack post for the user");
+  });
+
+  test("returns empty array when no drafting surface matches", async () => {
+    const rules = await sidebandLocutus(sockPath, "unrelated context", ["global"], 0.0, 5);
+    expect(rules).not.toBeNull();
+    expect(rules!.items).toEqual([]);
+  });
+
+  test("version skew: an old server's unknown-method answer resolves to null, not a crash", async () => {
+    // A pre-locutus sideband server answers ok:false "Unknown method" for
+    // the locutus method; the client's unwrapNudge turns an absent items
+    // key into null, so the caller skips the nudge instead of crashing.
+    // Stub the old server on a throwaway socket and drive the real client.
+    const skewDir = mkdtempSync(join(tmpdir(), "thatch-sideband-skew-"));
+    const stubPath = join(skewDir, "skew.sock");
+    const stub = createServer((socket) => {
+      let replied = false;
+      socket.on("data", () => {
+        if (replied) return;
+        replied = true;
+        socket.end(JSON.stringify({ ok: false, error: "Unknown method: locutus" }) + "\n");
+      });
+    });
+    await new Promise<void>((resolve) => stub.listen(stubPath, resolve));
+    try {
+      const rules = await sidebandLocutus(stubPath, "any text", ["global"], 0.6, 5);
+      expect(rules).toBeNull();
+    } finally {
+      stub.close();
+      rmSync(skewDir, { recursive: true, force: true });
+    }
+  });
+
+  test("returns null when server is not running", async () => {
+    server.stop();
+    const rules = await sidebandLocutus(sockPath, "test", ["global"], 0.0, 5);
+    expect(rules).toBeNull();
   });
 });

@@ -9,6 +9,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, setDefaultTimeout } from "bun:test";
 import { setup } from "../src/opencode/v2";
+import { saveConfig } from "../src/config";
 import {
   addedTools,
   compactionHook,
@@ -282,5 +283,50 @@ describe("compaction guard on v2", () => {
     // The stale flag was cleared because this is not a compaction message.
     // Nudges should fire (prediction nudge from seeded matcher).
     expect(injections.find((p) => p.text?.includes("User decision model"))).toBeDefined();
+  });
+});
+// Seed a locutus rule via the adapter's own tool (same embedding
+// discipline as the prediction/behavior seeders above; no store argument
+// - every locutus row is pinned to global).
+const seedLocutus = async (surface: string, rule: string) => {
+  const update = addedTools.find((t) => t.name === "thatch_locutus_update")!;
+  await update.execute({ matcher: surface, rule, signal: "create", rationale: "seeded by test" }, toolCtx("ses_seeder"));
+};
+
+describe("locutus auto-fire via the prompt hook", () => {
+  test("surfaces a drafting-voice nudge with the profile preamble when a surface matches", async () => {
+    cleanup = (await setup(makeContext() as any)) as () => Promise<void>;
+    const surface = "drafting a Slack post for the user";
+    await seedLocutus(surface, "short declarative sentences, never cute");
+    // A profile set in the sandboxed config renders as the preamble
+    // (setupTestEnv points THATCH_DB_PATH at the harness tempdir, so this
+    // write never reaches the developer's real config).
+    await saveConfig({ locutus: { profile: "plain ASCII; lead with the answer" } }, process.env.THATCH_DB_PATH!);
+
+    const injections = await runTurn("ses_locutus_1", surface);
+    const locutusPart = injections.find((p) => p.text?.includes("Drafting voice"));
+    expect(locutusPart).toBeDefined();
+    expect(locutusPart!.text).toContain("plain ASCII; lead with the answer");
+    expect(locutusPart!.text).toContain("short declarative sentences");
+    expect(locutusPart!.text).toContain("try"); // 0-evidence verb
+    // The snapshot footer names the live re-check tool.
+    expect(locutusPart!.text).toContain("locutus_query");
+  });
+
+  test("no locutus nudge when the prompt matches no drafting surface", async () => {
+    cleanup = (await setup(makeContext() as any)) as () => Promise<void>;
+    await seedLocutus("drafting a Slack post for the user", "short declarative sentences");
+    const injections = await runTurn("ses_locutus_2", "completely unrelated topic about pasta shapes");
+    expect(injections.find((p) => p.text?.includes("Drafting voice"))).toBeUndefined();
+  });
+
+  test("no locutus nudge when the engine is disabled in config", async () => {
+    cleanup = (await setup(makeContext() as any)) as () => Promise<void>;
+    const surface = "drafting a review comment for the user";
+    await seedLocutus(surface, "lead with the problem, then the evidence");
+    await saveConfig({ locutus: { enabled: false } }, process.env.THATCH_DB_PATH!);
+
+    const injections = await runTurn("ses_locutus_3", surface);
+    expect(injections.find((p) => p.text?.includes("Drafting voice"))).toBeUndefined();
   });
 });

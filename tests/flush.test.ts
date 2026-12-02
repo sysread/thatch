@@ -2,9 +2,12 @@ import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { detectFlushHost, buildExtractionStage, type FlushPayload } from "../src/flush";
+import { detectFlushHost, buildExtractionStage, computePluginStage, type FlushPayload } from "../src/flush";
 import { pluginToolName } from "../src/prompts";
 import type { ToolInteraction } from "../src/extraction";
+import { ThatchDB } from "../src/db";
+import { MockEmbeddingModel } from "./mocks/embeddings";
+import { saveConfig } from "../src/config";
 
 let dir: string;
 let originalQueueDir: string | undefined;
@@ -149,5 +152,60 @@ describe("rehydrateOwnWatchers (the hijack fix)", () => {
     expect(touched).toEqual(["rearm:own-session", "hydrate:own-session"]);
     // The foreign rows' shapes are never even parsed - the filter is the
     // session id alone.
+  });
+});
+
+describe("computePluginStage locutus tier", () => {
+  // The stage's locutus tier reads the config beside THATCH_DB_PATH for
+  // the toggle and the profile; point it at this file's tempdir (never
+  // the developer's real config) and restore after.
+  let prevDbPath: string | undefined;
+
+  afterEach(() => {
+    if (prevDbPath === undefined) delete process.env.THATCH_DB_PATH;
+    else process.env.THATCH_DB_PATH = prevDbPath;
+    prevDbPath = undefined;
+  });
+
+  test("a matching drafting surface surfaces the drafting-voice nudge", async () => {
+    const stageDbPath = join(dir, "thatch.db");
+    prevDbPath = process.env.THATCH_DB_PATH;
+    process.env.THATCH_DB_PATH = stageDbPath;
+    const stageDb = new ThatchDB(stageDbPath);
+    const stageModel = new MockEmbeddingModel();
+    try {
+      const matcherEmbed = await stageModel.passageEmbed("drafting a PR description");
+      const ruleEmbed = await stageModel.passageEmbed("short declarative sentences");
+      const matcherId = stageDb.createLocutusMatcher("global", "drafting a PR description", matcherEmbed, "mock");
+      const ruleId = stageDb.createLocutusRule("global", "short declarative sentences", "correction", ruleEmbed, "mock");
+      stageDb.createLocutusEdge(matcherId, ruleId, 1.0);
+
+      const stage = await computePluginStage({ db: stageDb, model: stageModel, repo: "test", dbPath: stageDbPath }, "drafting a PR description", "ses_stage_1");
+      expect(stage).toContain("Drafting voice");
+      expect(stage).toContain("short declarative sentences");
+    } finally {
+      stageDb.close();
+    }
+  });
+
+  test("the toggle gates the tier: a disabled engine surfaces no drafting voice", async () => {
+    const stageDbPath = join(dir, "thatch.db");
+    prevDbPath = process.env.THATCH_DB_PATH;
+    process.env.THATCH_DB_PATH = stageDbPath;
+    const stageDb = new ThatchDB(stageDbPath);
+    const stageModel = new MockEmbeddingModel();
+    try {
+      const matcherEmbed = await stageModel.passageEmbed("drafting a PR description");
+      const ruleEmbed = await stageModel.passageEmbed("short declarative sentences");
+      const matcherId = stageDb.createLocutusMatcher("global", "drafting a PR description", matcherEmbed, "mock");
+      const ruleId = stageDb.createLocutusRule("global", "short declarative sentences", "correction", ruleEmbed, "mock");
+      stageDb.createLocutusEdge(matcherId, ruleId, 1.0);
+      await saveConfig({ locutus: { enabled: false } }, stageDbPath);
+
+      const stage = await computePluginStage({ db: stageDb, model: stageModel, repo: "test", dbPath: stageDbPath }, "drafting a PR description", "ses_stage_2");
+      expect(stage).not.toContain("Drafting voice");
+    } finally {
+      stageDb.close();
+    }
   });
 });

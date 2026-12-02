@@ -1,7 +1,8 @@
 import { buildExtractionPayload, type ToolInteraction } from "./extraction";
 import { peekQueue, getMissedCount, incrementMissedCount, queueFilePath } from "./extract-queue";
 import { stampModLiveness } from "./version-check";
-import { escalationLevel, extractionNudge, claudeInlineExtraction, claudeWriteNudge, claudeRecallNudge, predictionNudge, behaviorNudge, mcpToolName, chatNotificationNudge, type ToolNamer } from "./prompts";
+import { escalationLevel, extractionNudge, claudeInlineExtraction, claudeWriteNudge, claudeRecallNudge, predictionNudge, behaviorNudge, locutusNudge, mcpToolName, chatNotificationNudge, type ToolNamer } from "./prompts";
+import { loadConfig, locutusEnabled } from "./config";
 import { mcpChatHookLine, mcpSessionID, isoMinutesAgo, renderChatParticipant, CHAT_CLI_SENDER, CHAT_RENUDGE_MINUTES } from "./chat";
 import type { ThatchDB } from "./db";
 
@@ -183,6 +184,21 @@ export async function computePluginStage(
           if (behaviors.length > 0) parts.push(behaviorNudge(behaviors, deps.toolNamer ?? mcpToolName, { matchersFired, itemsTotal }));
         } catch (err) {
         console.error(`[thatch] behavior tier failed: ${err}`);
+      }
+
+        try {
+          // The locutus tier scans only the global store (the drafting
+          // voice belongs to the person, not the repo - the sibling tiers'
+          // [deps.repo, "global"] would violate the engine's pinned
+          // scoping) and reads its threshold inline like its siblings.
+          // The toggle gates the whole tier per prompt.
+          if (locutusEnabled(loadConfig().config)) {
+            const threshold = parseFloat(process.env.THATCH_LOCUTUS_THRESHOLD ?? "0.60");
+            const { items: locutusItems, matchersFired, itemsTotal } = deps.db.scoreLocutusNudge(["global"], embedding, threshold, 5);
+            if (locutusItems.length > 0) parts.push(locutusNudge(locutusItems, deps.toolNamer ?? mcpToolName, { matchersFired, itemsTotal }, loadConfig().config.locutus?.profile));
+          }
+        } catch (err) {
+        console.error(`[thatch] locutus tier failed: ${err}`);
       }
         if (parts.length > 0) stageText = parts.join("\n\n");
       } catch (err) {

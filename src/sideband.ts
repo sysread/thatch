@@ -3,7 +3,7 @@ import { unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, Socket, type Server } from "node:net";
-import type { ThatchDB, PredictionNudgeItem, BehaviorNudgeItem } from "./db";
+import type { ThatchDB, PredictionNudgeItem, BehaviorNudgeItem, LocutusNudgeItem } from "./db";
 import type { ScoredNudge } from "./scoring-engine";
 import type { EmbeddingModel } from "./embeddings";
 
@@ -25,7 +25,7 @@ export interface SidebandMatch {
 }
 
 interface MatchRequest {
-  method: "match" | "predictions" | "behaviors";
+  method: "match" | "predictions" | "behaviors" | "locutus";
   text: string;
   stores: string[];
   threshold: number;
@@ -37,6 +37,7 @@ interface MatchResponse {
   matches?: SidebandMatch[];
   predictions?: PredictionNudgeItem[];
   behaviors?: BehaviorNudgeItem[];
+  locutus?: LocutusNudgeItem[];
   // Truncation stats: totals across all matchers/items, comparable against
   // the arrays' own (capped) lengths. Old servers (version skew) omit
   // them; the client then substitutes the shown length, which suppresses
@@ -129,7 +130,7 @@ export class SidebandServer {
       return;
     }
 
-    if (req.method !== "match" && req.method !== "predictions" && req.method !== "behaviors") {
+    if (req.method !== "match" && req.method !== "predictions" && req.method !== "behaviors" && req.method !== "locutus") {
       this.#respond(socket, { ok: false, error: `Unknown method: ${req.method}` });
       return;
     }
@@ -145,6 +146,19 @@ export class SidebandServer {
         return;
       }
 
+      if (req.method === "locutus") {
+        // The caller decides the store set; locutus callers pass only
+        // ["global"] (the drafting voice belongs to the person, not the
+        // repo), and the server does not add stores on its own.
+        const { items: locutus, matchersFired, itemsTotal } = this.#db.scoreLocutusNudge(
+          req.stores,
+          embedding,
+          req.threshold,
+          req.limit,
+        );
+        this.#respond(socket, { ok: true, locutus, matchersFired, itemsTotal });
+        return;
+      }
       if (req.method === "behaviors") {
         const { items: behaviors, matchersFired, itemsTotal } = this.#db.scoreBehaviorNudge(
           req.stores, embedding, req.threshold, req.limit,
@@ -201,7 +215,7 @@ export function sidebandMatch(
  */
 function unwrapNudge<T>(
   res: MatchResponse | null,
-  key: "predictions" | "behaviors",
+  key: "predictions" | "behaviors" | "locutus",
 ): ScoredNudge<T> | null {
   if (!res) return null;
   const items = res[key] as T[] | undefined;
@@ -244,9 +258,24 @@ export function sidebandBehaviors(
   return sidebandRequest("behaviors", socketPath, text, stores, threshold, limit, timeoutMs)
     .then((res) => unwrapNudge<BehaviorNudgeItem>(res, "behaviors"));
 }
+/**
+ * Connect to the sideband server and request scored locutus rules for a prompt.
+ * Returns null on any failure; callers treat null as "skip the behavior nudge."
+ */
+export function sidebandLocutus(
+  socketPath: string,
+  text: string,
+  stores: string[],
+  threshold: number,
+  limit: number,
+  timeoutMs = 2000,
+): Promise<ScoredNudge<LocutusNudgeItem> | null> {
+  return sidebandRequest("locutus", socketPath, text, stores, threshold, limit, timeoutMs)
+    .then((res) => unwrapNudge<LocutusNudgeItem>(res, "locutus"));
+}
 
 function sidebandRequest(
-  method: "match" | "predictions" | "behaviors",
+  method: "match" | "predictions" | "behaviors" | "locutus",
   socketPath: string,
   text: string,
   stores: string[],

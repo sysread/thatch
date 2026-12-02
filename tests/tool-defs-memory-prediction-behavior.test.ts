@@ -6,6 +6,7 @@ import { TOOL_DEFS, formatAge, MEMORY_SAVED_MARKER, MEMORY_FORGOTTEN_MARKER } fr
 import { MEMORY_DISPLAY_STAMP } from "../src/extraction";
 import { MEMORY_HELD_MARKER } from "../src/db";
 import { compileTools } from "../src/mcp";
+import { saveConfig } from "../src/config";
 import { setupToolDefsHarness, ctx, db, model, dbPath, defaultStore } from "./mocks/tool-defs-harness";
 
 setupToolDefsHarness();
@@ -1111,5 +1112,120 @@ describe("behavior tool execute functions", () => {
     expect(list).toContain("provenance:");
     expect(list).toContain("codify:");
     expect(list).toContain("separation of concerns");
+  });
+});
+describe("locutus tool execute functions", () => {
+  const findTool = (name: string) => TOOL_DEFS.find((t) => t.name === name)!;
+
+  test("locutus_update creates a rule pinned to the global store", async () => {
+    const result = await findTool("locutus_update").execute({
+      matcher: "drafting a PR description",
+      rule: "short declarative sentences",
+      signal: "create",
+      rationale: "user corrected a draft",
+    }, ctx);
+    expect(result).toContain("[created]");
+    expect(result).toContain("global");
+    // Global pinning: the rule lives in global, never the project store.
+    expect(db.listLocutusRules(defaultStore)).toEqual([]);
+    expect(db.listLocutusRules("global").some((r) => r.statement === "short declarative sentences")).toBe(true);
+  });
+
+  test("locutus_update refuses a signal value as the rule", async () => {
+    const result = await findTool("locutus_update").execute({
+      matcher: "drafting a Slack post",
+      rule: "confirm",
+      signal: "create",
+      rationale: "guard test",
+    }, ctx);
+    expect(result).toContain("not the signal value");
+    expect(result).toContain('"confirm"');
+  });
+
+  test("locutus_update confirm on an existing rule adjusts confidence", async () => {
+    await findTool("locutus_update").execute({
+      matcher: "drafting a ticket description",
+      rule: "lead with the answer",
+      signal: "create",
+      rationale: "seed",
+    }, ctx);
+    const result = await findTool("locutus_update").execute({
+      matcher: "drafting a ticket description",
+      rule: "lead with the answer",
+      signal: "confirm",
+      rationale: "draft accepted as written",
+    }, ctx);
+    expect(result).toContain("[confirm]");
+    const rule = db.listLocutusRules("global").find((r) => r.statement === "lead with the answer")!;
+    expect(rule.confidence).toBeGreaterThan(0.5);
+  });
+
+  test("locutus_query without context teaches the key", async () => {
+    const result = await findTool("locutus_query").execute({}, ctx);
+    expect(result).toContain("No context provided");
+    expect(result).toContain("context, not query");
+  });
+
+  test("locutus_query with a matching surface returns rules", async () => {
+    await findTool("locutus_update").execute({
+      matcher: "drafting an email for the user",
+      rule: "no exclamation marks",
+      signal: "create",
+      rationale: "seed",
+    }, ctx);
+    const result = await findTool("locutus_query").execute({ context: "drafting an email for the user" }, ctx);
+    expect(result).toContain("no exclamation marks");
+  });
+
+  test("locutus_list shows ids", async () => {
+    await findTool("locutus_update").execute({
+      matcher: "drafting release notes",
+      rule: "name the user-visible changes",
+      signal: "create",
+      rationale: "seed",
+    }, ctx);
+    const result = await findTool("locutus_list").execute({}, ctx);
+    expect(result).toContain("name the user-visible changes");
+    expect(result).toContain("(id:");
+  });
+
+  test("locutus_delete by id removes exactly one rule", async () => {
+    await findTool("locutus_update").execute({
+      matcher: "drafting a changelog",
+      rule: "group changes by subsystem not by file",
+      signal: "create",
+      rationale: "seed",
+    }, ctx);
+    const id = db.listLocutusRules("global").find((r) => r.statement === "group changes by subsystem not by file")!.id;
+    const result = await findTool("locutus_delete").execute({ id }, ctx);
+    expect(result).toContain("[deleted]");
+    expect(db.getLocutusRule(id)).toBeNull();
+  });
+
+  test("locutus_delete refuses short rule text", async () => {
+    const result = await findTool("locutus_delete").execute({ rule: "be terse" }, ctx);
+    expect(result).toContain("under three words");
+  });
+
+  test("every locutus tool refuses when the engine is disabled", async () => {
+    // The enabled gate reads the config beside THATCH_DB_PATH; point that
+    // at the harness tempdir so the write lands in the sandbox (the
+    // notify.test.ts config round-trip pattern), never the real file.
+    const prevDbPath = process.env.THATCH_DB_PATH;
+    process.env.THATCH_DB_PATH = dbPath;
+    try {
+      await saveConfig({ locutus: { enabled: false } }, dbPath);
+      for (const name of ["locutus_update", "locutus_list", "locutus_delete", "locutus_query"]) {
+        const args = name === "locutus_update"
+          ? { matcher: "x", rule: "y", signal: "create" as const, rationale: "z" }
+          : {};
+        const result = await findTool(name).execute(args, ctx);
+        expect(result).toContain("[disabled]");
+        expect(result).toContain("locutus.enabled: false");
+      }
+    } finally {
+      if (prevDbPath === undefined) delete process.env.THATCH_DB_PATH;
+      else process.env.THATCH_DB_PATH = prevDbPath;
+    }
   });
 });

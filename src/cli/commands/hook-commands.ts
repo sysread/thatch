@@ -14,7 +14,7 @@ import {
   renderChatParticipant,
   isoMinutesAgo,
 } from "../../chat";
-import { chatEnabled, loadConfig } from "../../config";
+import { chatEnabled, loadConfig, locutusEnabled } from "../../config";
 import { chatNotificationNudge } from "../../prompts";
 import { createHookHelpers } from "../hooks";
 import { stdinText } from "../../runtime-ops";
@@ -127,7 +127,7 @@ export const flushTools: Subcommand = {
 
       const { peekQueue, getMissedCount, incrementMissedCount } = await import("../../extract-queue");
       const { detectFlushHost, buildExtractionStage } = await import("../../flush");
-      const { claudeWriteNudge, claudeRecallNudge, predictionNudge, behaviorNudge, mcpToolName } = await import("../../prompts");
+      const { claudeWriteNudge, claudeRecallNudge, predictionNudge, behaviorNudge, locutusNudge, mcpToolName } = await import("../../prompts");
       const { detectSkew, readNpmCacheForUpdate } = await import("../../version-check");
 
       // The flush payload identifies the host (session_id = Claude Code,
@@ -216,16 +216,24 @@ export const flushTools: Subcommand = {
       // Both recall and predictions share the same sideband round-trip.
       const promptText = data.prompt ?? data.message ?? data.text ?? data.user_input ?? data.input;
       if (promptText && promptText.length >= 10) {
-        const { sidebandMatch, sidebandPredictions, sidebandBehaviors, sidebandSocketPath } = await import("../../sideband");
+        const { sidebandMatch, sidebandPredictions, sidebandBehaviors, sidebandLocutus, sidebandSocketPath } = await import("../../sideband");
         const sockPath = sidebandSocketPath(ctx.dbPath);
         const recallThreshold = parseFloat(process.env.THATCH_RECALL_THRESHOLD ?? "0.55");
         const predThreshold = parseFloat(process.env.THATCH_PREDICTION_THRESHOLD ?? "0.60");
         const behaviorThreshold = parseFloat(process.env.THATCH_BEHAVIOR_THRESHOLD ?? "0.60");
+        const locutusThreshold = parseFloat(process.env.THATCH_LOCUTUS_THRESHOLD ?? "0.60");
 
-        const [matches, predictions, behaviors] = await Promise.all([
+        const [matches, predictions, behaviors, locutusRules] = await Promise.all([
           sidebandMatch(sockPath, promptText, [repo, "global"], recallThreshold, 5),
           sidebandPredictions(sockPath, promptText, [repo, "global"], predThreshold, 5),
           sidebandBehaviors(sockPath, promptText, [repo, "global"], behaviorThreshold, 5),
+          // The locutus arm joins the parallel batch but scans only the
+          // global store (the drafting voice belongs to the person, not
+          // the repo) and is gated per call: a disabled engine skips the
+          // socket round trip entirely.
+          locutusEnabled(loadConfig().config)
+            ? sidebandLocutus(sockPath, promptText, ["global"], locutusThreshold, 5)
+            : Promise.resolve(null),
         ]);
 
         const parts: string[] = [];
@@ -237,6 +245,9 @@ export const flushTools: Subcommand = {
         }
         if (behaviors && behaviors.items.length > 0) {
           parts.push(behaviorNudge(behaviors.items, mcpToolName, behaviors));
+        }
+        if (locutusRules && locutusRules.items.length > 0) {
+          parts.push(locutusNudge(locutusRules.items, mcpToolName, locutusRules, loadConfig().config.locutus?.profile));
         }
 
         if (parts.length > 0) {
