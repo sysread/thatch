@@ -1,6 +1,6 @@
 import { $ } from "bun";
 import { appendFileSync, cpSync, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 
 /**
@@ -436,7 +436,12 @@ export async function createFixture(name: string): Promise<QaContext> {
       // ignores both the env var and the header.
       OPENCODE_SERVER_PASSWORD: SERVE_PASSWORD,
       VENICE_API_KEY: process.env.VENICE_API_KEY ?? "",
-      PATH: process.env.PATH ?? "",
+      // The runner's runtime directory leads the child PATH, so spawned
+      // subprocesses (hook CLIs, opencode, a literal `bun`) resolve the
+      // same runtime this suite runs under instead of whatever ambient
+      // shim the invoking shell has first. The ambient PATH follows for
+      // everything else (opencode itself, git, docker).
+      PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
     },
   };
 }
