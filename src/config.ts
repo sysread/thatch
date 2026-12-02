@@ -39,11 +39,25 @@ export const embedDaemonPrefsSchema = z.strictObject({
   idleExitMinutes: z.number().positive().optional(),
 });
 
+/**
+ * The locutus engine: the user's drafting-voice rules. enabled false
+ * turns the feature entirely dark (tools refuse, nudges never fire,
+ * the formation prompt section is omitted); unset means on. profile is
+ * the universal style block - stats and rules that hold on every
+ * drafting surface - rendered as a capped preamble whenever the locutus
+ * nudge fires. Hand-editable here and agent-editable through config_set.
+ */
+export const locutusPrefsSchema = z.strictObject({
+  enabled: z.boolean().optional(),
+  profile: z.string().optional(),
+});
+
 export const configSchema = z.strictObject({
   notifications: notificationPrefsSchema.optional(),
   chat: chatPrefsSchema.optional(),
   alerts: alertsPrefsSchema.optional(),
   embedDaemon: embedDaemonPrefsSchema.optional(),
+  locutus: locutusPrefsSchema.optional(),
 });
 
 export type NotificationPrefs = z.infer<typeof notificationPrefsSchema>;
@@ -51,6 +65,7 @@ export type ChatPrefs = z.infer<typeof chatPrefsSchema>;
 export type AlertEventPrefs = z.infer<typeof alertEventPrefsSchema>;
 export type AlertsPrefs = z.infer<typeof alertsPrefsSchema>;
 export type EmbedDaemonPrefs = z.infer<typeof embedDaemonPrefsSchema>;
+export type LocutusPrefs = z.infer<typeof locutusPrefsSchema>;
 export type Config = z.infer<typeof configSchema>;
 
 /** The automatic alert events, in the order config_get renders them. */
@@ -74,7 +89,7 @@ export type AlertsPrefsPatch = {
 /** File sections in presentation order. config_get iterates this plus the
  *  presentation-only "environment" section (which reads no file);
  *  config_set iterates exactly this and refuses "environment". */
-export const CONFIG_SECTIONS = ["notifications", "chat", "alerts", "embedDaemon"] as const;
+export const CONFIG_SECTIONS = ["notifications", "chat", "alerts", "embedDaemon", "locutus"] as const;
 export type ConfigSection = (typeof CONFIG_SECTIONS)[number];
 
 /**
@@ -206,6 +221,11 @@ export function mergeAlertsPrefs(
 }
 
 /** Field-level merge for one section; null deletes the field (see mergeSection). */
+export function mergeLocutusPrefs(current: LocutusPrefs | undefined, patch: SectionPatch<LocutusPrefs>): LocutusPrefs {
+  return mergeSection(current, patch);
+}
+
+/** Field-level merge for one section; null deletes the field (see mergeSection). */
 export function mergeEmbedDaemonPrefs(
   current: EmbedDaemonPrefs | undefined,
   patch: SectionPatch<EmbedDaemonPrefs>,
@@ -221,6 +241,18 @@ export function mergeEmbedDaemonPrefs(
  */
 export function chatEnabled(config: Config): boolean {
   return config.chat?.enabled !== false;
+}
+
+/**
+ * Whether the locutus engine is on. Unset means on - the engine is
+ * inert until rules are minted (no matchers, no nudge), so the default
+ * costs nothing at runtime; the toggle exists for users who do not want
+ * their voice modeled at all: every locutus tool refuses with a
+ * [disabled] reply, the nudge never fires on any host, and the prompt's
+ * formation section is omitted at the next startup.
+ */
+export function locutusEnabled(config: Config): boolean {
+  return config.locutus?.enabled !== false;
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   PredictionEngine,
 } from "./prediction";
 import { BehaviorEngine } from "./behavior";
+import { LocutusEngine } from "./locutus";
 import { ChatStore, type ChatHostKind, type ChatWorktreeKind, type LeaveTombstoneReason } from "./chat";
 import { PREDICTION_K, PREDICTION_P0, PREDICTION_W_SOFT } from "./scoring-engine";
 import type { RepoPathCache, RepoPathRow } from "./git";
@@ -15,6 +16,7 @@ import type { NotifyChannel, NotifyJournalEntry, NotifyJournalRow } from "./noti
 export { cosineSimilarity } from "./vector-math";
 export type { PredictionNudgeItem, MatcherRow, PredictionRow, ScoredPrediction, PredictionDedupCandidate } from "./prediction";
 export type { BehaviorNudgeItem, BehaviorRow, ScoredBehavior } from "./behavior";
+export type { LocutusNudgeItem, LocutusRow, ScoredLocutus } from "./locutus";
 export type { ChatSessionRow, ChatInboxItem, ChatNotificationRow, ChatWorktreeKind, LeaveTombstoneReason } from "./chat";
 
 /**
@@ -136,6 +138,7 @@ export class ThatchDB {
   #handle: Database | null = null;
   #predictionsStore!: PredictionEngine;
   #behaviorsStore!: BehaviorEngine;
+  #locutusStore!: LocutusEngine;
   #chatStore!: ChatStore;
   // The open-tab provider for broadcast targeting (roster OPEN-vs-RECENT).
   // Optional: unwired (tests, callers with no tab reader) means no tab
@@ -201,6 +204,11 @@ export class ThatchDB {
     return this.#behaviorsStore;
   }
 
+  get #locutus(): LocutusEngine {
+    if (this.#handle === null) this.#open();
+    return this.#locutusStore;
+  }
+
   get #chat(): ChatStore {
     if (this.#handle === null) this.#open();
     return this.#chatStore;
@@ -231,6 +239,7 @@ export class ThatchDB {
     // reconstruction is lossless.
     this.#predictionsStore = new PredictionEngine(db);
     this.#behaviorsStore = new BehaviorEngine(db);
+    this.#locutusStore = new LocutusEngine(db);
     this.#chatStore = new ChatStore(db, { resumableSessions: this.#chatResumableSessions });
     this.#initSchema();
   }
@@ -411,6 +420,64 @@ export class ThatchDB {
         detail       TEXT,
         created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
         FOREIGN KEY (behavior_id) REFERENCES behaviors(id) ON DELETE CASCADE
+      )
+    `);
+
+    // Locutus engine: the user's drafting-voice rules. Same shape as the
+    // prediction and behavior engines (matchers, rules, edges,
+    // provenance) but separate tables because the semantics differ:
+    // locutus rows describe how the user writes so prose drafted on
+    // their behalf can match their voice. Every row is pinned to the
+    // global store at the call sites - the drafting voice belongs to
+    // the person, not the repo.
+    this.#db.run(`
+      CREATE TABLE IF NOT EXISTS locutus_matchers (
+        id          TEXT PRIMARY KEY,
+        store       TEXT NOT NULL REFERENCES stores(name),
+        description TEXT NOT NULL,
+        embedding   BLOB,
+        model       TEXT,
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+      )
+    `);
+
+    this.#db.run(`
+      CREATE TABLE IF NOT EXISTS locutus_rules (
+        id              TEXT PRIMARY KEY,
+        store           TEXT NOT NULL REFERENCES stores(name),
+        statement       TEXT NOT NULL,
+        rationale       TEXT,
+        embedding       BLOB,
+        model           TEXT,
+        confidence      REAL NOT NULL DEFAULT 0.5,
+        confirm_count   REAL NOT NULL DEFAULT 0,
+        disconfirm_count REAL NOT NULL DEFAULT 0,
+        created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+      )
+    `);
+
+    this.#db.run(`
+      CREATE TABLE IF NOT EXISTS locutus_edges (
+        matcher_id    TEXT NOT NULL,
+        locutus_rule_id TEXT NOT NULL,
+        weight        REAL NOT NULL DEFAULT 1.0,
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        PRIMARY KEY (matcher_id, locutus_rule_id),
+        FOREIGN KEY (matcher_id) REFERENCES locutus_matchers(id) ON DELETE CASCADE,
+        FOREIGN KEY (locutus_rule_id) REFERENCES locutus_rules(id) ON DELETE CASCADE
+      )
+    `);
+
+    this.#db.run(`
+      CREATE TABLE IF NOT EXISTS locutus_provenance (
+        id            TEXT PRIMARY KEY,
+        locutus_rule_id TEXT NOT NULL,
+        signal        TEXT NOT NULL,
+        detail        TEXT,
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+        FOREIGN KEY (locutus_rule_id) REFERENCES locutus_rules(id) ON DELETE CASCADE
       )
     `);
 
@@ -1556,6 +1623,66 @@ export class ThatchDB {
 
   listBehaviors(store: string) {
     return this.#behaviors.listBehaviors(store);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Locutus engine: delegates to LocutusEngine
+  // ---------------------------------------------------------------------------
+
+  findLocutusMatchers(stores: string[], queryEmbedding: Float32Array, opts?: { limit?: number; threshold?: number }) {
+    return this.#locutus.findLocutusMatchers(stores, queryEmbedding, opts);
+  }
+
+  scoreLocutusRules(matchers: { id: string; description: string; score: number }[]) {
+    return this.#locutus.scoreLocutusRules(matchers);
+  }
+
+  scoreLocutusNudge(stores: string[], embedding: Float32Array, threshold: number, limit = 5) {
+    return this.#locutus.scoreLocutusNudge(stores, embedding, threshold, limit);
+  }
+
+  findNearestLocutusMatcher(store: string, embedding: Float32Array, threshold: number) {
+    return this.#locutus.findNearestLocutusMatcher(store, embedding, threshold);
+  }
+
+  createLocutusMatcher(store: string, description: string, embedding: Float32Array, model: string) {
+    return this.#locutus.createLocutusMatcher(store, description, embedding, model);
+  }
+
+  findNearestLocutusRule(store: string | string[], embedding: Float32Array, threshold: number) {
+    return this.#locutus.findNearestLocutusRule(store, embedding, threshold);
+  }
+
+  createLocutusRule(store: string, statement: string, rationale: string, embedding: Float32Array, model: string) {
+    return this.#locutus.createLocutusRule(store, statement, rationale, embedding, model);
+  }
+
+  createLocutusEdge(matcherId: string, ruleId: string, weight: number) {
+    return this.#locutus.createLocutusEdge(matcherId, ruleId, weight);
+  }
+
+  adjustLocutusConfidence(ruleId: string, signal: "confirm" | "disconfirm" | "soft") {
+    return this.#locutus.adjustLocutusConfidence(ruleId, signal);
+  }
+
+  getLocutusRule(ruleId: string) {
+    return this.#locutus.getLocutusRule(ruleId);
+  }
+
+  addLocutusProvenance(ruleId: string, signal: string, detail: string) {
+    return this.#locutus.addLocutusProvenance(ruleId, signal, detail);
+  }
+
+  getLocutusProvenance(ruleId: string) {
+    return this.#locutus.getLocutusProvenance(ruleId);
+  }
+
+  deleteLocutusRule(ruleId: string) {
+    return this.#locutus.deleteLocutusRule(ruleId);
+  }
+
+  listLocutusRules(store: string) {
+    return this.#locutus.listLocutusRules(store);
   }
 
   // ---------------------------------------------------------------------------
