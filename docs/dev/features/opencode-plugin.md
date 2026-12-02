@@ -177,6 +177,24 @@ coexisting dies with `duplicate instance plugin ids: thatch` before any
 plugin code runs (the duplicate check is in activation, so nothing inside
 the plugin can self-heal it).
 
+## Version nudges
+
+The plugin emits two version warnings on chat.message (src/runtime.ts),
+with install-appropriate remedies rendered by the shared helpers in
+src/prompts.ts (`updateRemedyText`, `restartRemedyText`):
+
+- Update available: `opencode plugin update`, then restart opencode. npm
+  never sees a plugin-cache install, so an npm command would be wrong.
+- Version skew (the package was upgraded but this session still runs the
+  old module): restart opencode.
+
+The standalone MCP path (src/mcp.ts) and the flush-tools hook
+(src/cli/commands/hook-commands.ts) render npm remedies through the same
+helpers: the server derives global vs project-local from checkSetup's
+scope; flush-tools names the host from its payload and uses the combined
+npm-unknown text (it cannot cheaply tell global from local). The Claude
+plugin regime emits no version warnings - its bundled server skips them.
+
 ## Source files
 
 - `src/index.ts` -- plugin entry: default export `{ id, setup }`, lazy

@@ -65,7 +65,11 @@ Before publishing, use a file path:
 { "plugin": ["./path/to/thatch/src/index.ts"] }
 ```
 
-The file's default export (`{ id, setup }`) is what the host loads.
+The file's default export (`{ id, setup }`) is what the host loads. A dev
+shim follows its checkout: the `opencode plugin update` upgrade path does
+not apply - pull the checkout and restart opencode instead (the version
+nudge cannot tell a shim from a cache install and names the plugin
+command for both).
 
 For session-tab support, the plugin must be a DIRECTORY shim so the TUI can
 load the `./tui` entrypoint:
@@ -140,6 +144,13 @@ thatch setup --claude                    # the plugin regime (the default)
 thatch setup --claude --hooks            # the hooks regime, project-local (.mcp.json, CLAUDE.md, .claude/)
 thatch setup --claude --hooks --global   # the hooks regime, user-scoped (~/.claude/)
 ```
+
+Upgrading a hooks-regime install: update the package with
+`npm update -g @jeffober/thatch` (or `npm update @jeffober/thatch` in the
+project, for a project-local install), then re-run the setup command to
+refresh skills, instructions, and hooks, and restart the host to load the
+new server. Thatch's version nudge names this same command when it finds
+an update.
 
 Skills follow the install scope: project-local installs them to the
 repo's `.claude/skills/` so they version with the project; `--global`
