@@ -127,4 +127,6 @@ import "./uc-149-memory-tombstone-scope";
 import "./uc-150-watcher-persistence-matrix";
 import "./uc-151-embed-daemon-share-fallback";
 import "./uc-152-nudge-truncation-disclosure";
+import "./uc-154-locutus-engine";
+import "./uc-156-config-cli";
 import "./uc-153-flush-version-remedies";

@@ -25,6 +25,10 @@ const EXPECTED_TABLES = [
   "behaviors",
   "behavior_edges",
   "behavior_provenance",
+  "locutus_matchers",
+  "locutus_rules",
+  "locutus_edges",
+  "locutus_provenance",
   "notify_journal",
 ];
 
