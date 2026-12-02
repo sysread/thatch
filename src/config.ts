@@ -294,6 +294,74 @@ export function alertMode(config: Config, kind: AlertEventKind): "both" | "banne
  * caller loads the config per delivery, so a config_set applies without a
  * restart.
  */
+// ---------------------------------------------------------------------------
+// Section renderers. Homed here (not in tool-defs.ts) so both the
+// config_get/config_set tools and the `thatch config` CLI consume the same
+// rendering; each annotates fields with their defaults so an echo shows
+// what a write actually changed.
+// ---------------------------------------------------------------------------
+
+/** Notification preference fields, in presentation order. */
+export const NOTIFICATION_FIELDS = ["mode", "voice", "sound"] as const;
+
+/** Renders one section with per-field default annotations for echo output. */
+export function renderNotificationSection(prefs: NotificationPrefs | undefined): string {
+  const defaults = notificationDefaults();
+  const lines = ["notifications:"];
+  for (const field of NOTIFICATION_FIELDS) {
+    const current = prefs?.[field];
+    const fallback = defaults[field];
+    lines.push(`  ${field}: ${current ?? "<unset>"}${fallback ? ` (default: ${fallback})` : ""}`);
+  }
+  return lines.join("\n");
+}
+
+/** Renders the chat section. Both fields default to on. */
+export function renderChatSection(prefs: ChatPrefs | undefined): string {
+  return [
+    "chat:",
+    `  enabled: ${prefs?.enabled ?? "<unset>"} (default: on)`,
+    `  autoRegister: ${prefs?.autoRegister ?? "<unset>"} (default: on; opencode sessions join the chat directory on their first idle event)`,
+  ].join("\n");
+}
+
+/** Renders the alerts section. Every event defaults to banner. */
+export function renderAlertsSection(prefs: AlertsPrefs | undefined): string {
+  const lines = ["alerts:"];
+  for (const kind of ALERT_EVENT_KINDS) {
+    lines.push(`  ${kind}.mode: ${prefs?.[kind]?.mode ?? "<unset>"} (default: banner)`);
+  }
+  return lines.join("\n");
+}
+
+/** Renders the embedDaemon section. The idle exit defaults to 30 minutes;
+ *  the env knob THATCH_EMBED_DAEMON_IDLE_MS (see config_get's environment
+ *  section) overrides whatever the file says. */
+export function renderEmbedDaemonSection(prefs: EmbedDaemonPrefs | undefined): string {
+  return [
+    "embedDaemon:",
+    `  idleExitMinutes: ${prefs?.idleExitMinutes ?? "<unset>"} (default: 30; THATCH_EMBED_DAEMON_IDLE_MS overrides)`,
+  ].join("\n");
+}
+
+/** Renders the locutus section. enabled defaults to on. profile is the
+ *  universal style block: a one-line preview, not the whole text (the
+ *  echo stays compact; the file and config_get hold the full text). */
+export function renderLocutusSection(prefs: LocutusPrefs | undefined): string {
+  let profile = "<unset>";
+  if (prefs?.profile !== undefined) {
+    const preview = prefs.profile.split("\n")[0].slice(0, 80);
+    profile = prefs.profile.length > 80
+      ? `"${preview}..." (${prefs.profile.length} chars)`
+      : `"${prefs.profile}"`;
+  }
+  return [
+    "locutus:",
+    `  enabled: ${prefs?.enabled ?? "<unset>"} (default: on; false refuses every locutus tool and stops the drafting-voice nudge)`,
+    `  profile: ${profile}`,
+  ].join("\n");
+}
+
 export function alertVoice(
   config: Config,
   defaults: { voice?: string; sound?: string },
