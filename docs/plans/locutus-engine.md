@@ -555,11 +555,11 @@ type names) over raw line numbers.
   dynamically and needs no change. QA uc-088's schema check is a lower
   bound and passes untouched. Counts live in these tests - never in docs
   prose.
-- New QA use case tests/qa/auto/uc-153-locutus-engine.ts: toggle-off
+- New QA use case tests/qa/auto/uc-154-locutus-engine.ts: toggle-off
   refusal and nudge silence; toggle-on with a seeded rule fires at a
   drafting-shaped message and renders the capped preamble. Follow the
   runner pattern in tests/qa/runner.ts.
-- New QA use case tests/qa/auto/uc-154-config-cli.ts: list, get, set,
+- New QA use case tests/qa/auto/uc-156-config-cli.ts: list, get, set,
   --unset, and the teaching errors, through the real bin/thatch
   dispatcher.
 - uc-088's EXPECTED_TABLES list gains the four locutus tables (the
@@ -569,7 +569,9 @@ type names) over raw line numbers.
   parallel workers have collided on the next sequential uc number
   before. Re-check tests/qa/auto at implementation start and again
   before committing, or land empty placeholder files early to reserve
-  uc-153 and uc-154.
+  the numbers. Allocation as of 2026-12-02 (intake desk): uc-153 is the
+  desk's upgrade-nudge fix, uc-155 the coordinate command; locutus
+  holds uc-154 and uc-156.
 
 ## Documentation
 

@@ -11,5 +11,6 @@ import { bufferBatch, bufferTool, flushTools, chatNotify, flushPredictions } fro
 import { session } from "./commands/session";
 import { chat } from "./commands/chat";
 import { notifications } from "./commands/notifications";
+import { config } from "./commands/config-command";
 
-export const REGISTRY: Subcommand[] = [stores, list, show, forget, search, remember, tombstones, mcp, embedDaemon, reminder, hygiene, prime, bufferBatch, bufferTool, flushTools, chatNotify, flushPredictions, setup, doctor, notifications, session, chat];
+export const REGISTRY: Subcommand[] = [stores, list, show, forget, search, remember, tombstones, mcp, embedDaemon, reminder, hygiene, prime, bufferBatch, bufferTool, flushTools, chatNotify, flushPredictions, setup, doctor, notifications, config, session, chat];
