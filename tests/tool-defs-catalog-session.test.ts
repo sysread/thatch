@@ -11,8 +11,8 @@ setupToolDefsHarness();
 
 describe("TOOL_DEFS", () => {
   test("exports the full tool catalog", () => {
-    // 42 shared + session_tab_open (main) + the four plugin-regime tools.
-    expect(TOOL_DEFS.length).toBe(47);
+    // 46 shared + session_tab_open (main) + the four plugin-regime tools.
+    expect(TOOL_DEFS.length).toBe(51);
     const names = TOOL_DEFS.map((t) => t.name);
     expect(names).toEqual([
       "memory_remember",
@@ -39,6 +39,10 @@ describe("TOOL_DEFS", () => {
       "behavior_feedback",
       "behavior_list",
       "behavior_delete",
+      "locutus_query",
+      "locutus_update",
+      "locutus_list",
+      "locutus_delete",
       "config_get",
       "config_set",
       "notify_user",

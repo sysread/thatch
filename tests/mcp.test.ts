@@ -121,8 +121,8 @@ describe("MCP compileTools", () => {
     }
   });
 
-  test("exposes 30 shared tools (session_tab is opencode-only)", () => {
-    expect(compileTools().size).toBe(30);
+  test("exposes 34 shared tools (session_tab is opencode-only)", () => {
+    expect(compileTools().size).toBe(34);
   });
 
   test("accept-then-teach keys drop out of the compiled required array", () => {

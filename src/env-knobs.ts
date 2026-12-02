@@ -83,6 +83,11 @@ export const ENV_KNOBS: EnvKnob[] = [
     default: "0.60",
   },
   {
+    name: "THATCH_LOCUTUS_THRESHOLD",
+    description: "Cosine similarity above which a drafting-voice rule auto-fires; also the matcher floor of the locutus_query tool, so the two always agree.",
+    default: "0.60",
+  },
+  {
     name: "THATCH_CHAT_SPLIT_PART_LEN",
     description: "Chat message bodies longer than this many characters are split into several parts (clamped to 500..9000).",
     default: "2000",

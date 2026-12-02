@@ -15,20 +15,23 @@ import {
   mergeAlertsPrefs,
   mergeChatPrefs,
   mergeEmbedDaemonPrefs,
+  locutusEnabled,
+  locutusPrefsSchema,
+  mergeLocutusPrefs,
   mergeNotificationPrefs,
-  notificationDefaults,
   notificationPrefsSchema,
+  renderAlertsSection,
+  renderChatSection,
+  renderEmbedDaemonSection,
+  renderLocutusSection,
+  renderNotificationSection,
   saveConfig,
-  type AlertsPrefs,
-  type ChatPrefs,
   type Config,
   type ConfigSection,
-  type EmbedDaemonPrefs,
-  type NotificationPrefs,
 } from "./config";
 import { renderEnvKnobs } from "./env-knobs";
 import { sendNotification, defaultSpawner, DEFAULT_VOICE, SPOKEN_LINE_MAX, TONE_PREFIXES, type NotifyChannel, type NotifyJournalEntry, type NotifyJournalWriter, type NotifyTone, type Spawner } from "./notify";
-import { predictionVerb, formatWhenLine, disclosureLine, chatInboxFrame } from "./prompts";
+import { predictionVerb, locutusVerb, formatWhenLine, disclosureLine, chatInboxFrame } from "./prompts";
 import { resolveOpencodeDbPath, SessionDB, partToTimelineEntry, partToFullJson, messageToFullJson } from "./session-db";
 import { PR_EVENT_TYPES, BRANCH_EVENT_TYPES, DEFAULT_COMMAND_EXIT_CODES, commandTargetLabel, describeBaselineCheckRuns, type WatcherRegistry, type Watcher, type PrWatcherEventType, type BranchWatcherEventType } from "./watchers";
 import { CHAT_STALE_MS, CHAT_SPLIT_PART_LEN, CHAT_MAX_BODY_CHARS, CHAT_MAX_NUDGES_PER_HOUR, chatLiveness, humanAge, renderChatParticipant, sortChatRoster, splitChatRoster, chatReadClip, chatReadPage, type ChatHostKind, isoMinutesAgo } from "./chat";
@@ -44,6 +47,7 @@ import { isSameMainCheckout, validateLocationArgs, validateTitle } from "./sessi
 const MATCHER_DEDUP_COSINE = 0.85;
 const PREDICTION_DEDUP_COSINE = 0.85;
 const BEHAVIOR_DEDUP_COSINE = 0.85;
+const LOCUTUS_DEDUP_COSINE = 0.85;
 
 // The prediction_update signal vocabulary. A matcher or statement that is
 // EXACTLY one of these values is never a real situation description or
@@ -54,6 +58,9 @@ const BEHAVIOR_DEDUP_COSINE = 0.85;
 // slip class exists for behavior_codify with the feedback signal values.
 const PREDICTION_SIGNAL_VALUES = new Set(["confirm", "disconfirm", "soft", "create"]);
 const BEHAVIOR_FEEDBACK_VALUES = new Set(["ham", "spam"]);
+// The locutus_update signal vocabulary, guarded the same way (the
+// prediction_update pattern above).
+const LOCUTUS_SIGNAL_VALUES = new Set(["confirm", "disconfirm", "soft", "create"]);
 
 /**
  * Resolves the write target for a store-scoped tool. detectRepo falls back
@@ -120,6 +127,16 @@ const predictionQueryThreshold = () =>
 // nudge's 5 (the caller asked a direct question) but bounded (a dense
 // store can score hundreds; a 200-line tool response helps no one).
 const PREDICTION_QUERY_ITEM_CAP = 20;
+// Minimum matcher cosine to consider a locutus rule relevant. Reads the
+// SAME env knob as the locutus auto-fire thresholds (runtime.ts and
+// flush.ts), for the same reason prediction_query agrees with
+// PREDICTION_THRESHOLD: the query's "rephrase for a tighter set" promise
+// only holds if it draws from the same above-threshold set.
+const locutusQueryThreshold = () =>
+  parseFloat(process.env.THATCH_LOCUTUS_THRESHOLD ?? "0.60");
+// Response-size cap for the locutus_query tool, mirroring
+// PREDICTION_QUERY_ITEM_CAP.
+const LOCUTUS_QUERY_ITEM_CAP = 20;
 
 /**
  * Shared context passed to every tool's execute function. Framework-agnostic -
@@ -1761,13 +1778,278 @@ const behaviorDeleteDef: ToolDef = {
 };
 
 // ---------------------------------------------------------------------------
+// Locutus engine tools: the user's drafting-voice rules. Formation and
+// feedback are agent-driven, like predictions - when the user corrects a
+// draft, states a style preference, or a pattern in their phrasing becomes
+// clear across turns, mint or reinforce a rule. Every row lives in the
+// global store (the drafting voice belongs to the person, not the repo),
+// so no tool takes a store parameter and the write-dedup scan is always
+// ["global"] - the same single set every fire site scans.
+// ---------------------------------------------------------------------------
+
+function locutusDisabledReply(): string {
+  return (
+    "[disabled] The locutus engine is off (locutus.enabled: false in the thatch config). " +
+    "Use thatch config_set { locutus: { enabled: true } } to re-enable if the user asks."
+  );
+}
+
+const locutusQueryDef: ToolDef = {
+  name: "locutus_query",
+  description:
+    "Query the user's drafting-voice rules for a drafting surface. Returns " +
+    "the locutus rules with confidence and evidence count. Use before " +
+    "drafting any message on the user's behalf (the auto-fired block only " +
+    "matches when the user's own message looks like a drafting request, so " +
+    "an agent-initiated draft mid-task never triggers it) and whenever the " +
+    "injected locutus block did not already cover the surface.",
+  args: {
+    context: z.string().optional().describe(
+      "The drafting surface to match against, e.g. \"drafting a Slack reply\" or " +
+      "\"explaining a concept to the user\". Required in practice: a call without " +
+      "context matches nothing and returns guidance naming this parameter. " +
+      "The key is context, not query.",
+    ),
+  },
+  async execute(args, ctx) {
+    if (!locutusEnabled(loadConfig().config)) return locutusDisabledReply();
+    const context = (args.context as string | undefined)?.trim();
+    if (!context) {
+      // Accept-then-teach (the prediction_query pattern): the schema key
+      // stays optional so a wrong- or missing-key call reaches this
+      // teaching message instead of dying at validation.
+      return "No context provided - pass the drafting surface to match in the context parameter " +
+        "(e.g. \"drafting a PR description\"). This tool's key is context, not query.";
+    }
+    const embedding = await ctx.model.queryEmbed(context);
+    // Threshold decides relevance across ALL matchers; the item cap below
+    // only bounds the response size (the prediction_query contract).
+    const matchers = ctx.db.findLocutusMatchers(["global"], embedding, { threshold: locutusQueryThreshold() });
+    if (matchers.length === 0) return "No matching locutus rules found.";
+    const scored = ctx.db.scoreLocutusRules(matchers);
+    if (scored.length === 0) return "No matching locutus rules found.";
+    const shown = scored.slice(0, LOCUTUS_QUERY_ITEM_CAP);
+    const lines = shown.map((r) => {
+      const verb = locutusVerb(r.evidence_count);
+      return formatWhenLine(r.confidence, r.evidence_count, r.matcher_description, r.statement, verb);
+    });
+    const disclosure = disclosureLine(
+      "locutus rules",
+      shown.length,
+      { matchersFired: matchers.length, itemsTotal: scored.length },
+      "rephrase the drafting surface more narrowly for a tighter set",
+    );
+    if (disclosure) lines.push(disclosure);
+    return lines.join("\n");
+  },
+};
+
+const locutusUpdateDef: ToolDef = {
+  name: "locutus_update",
+  description:
+    "Create, reinforce, or weaken a rule in the user's drafting-voice " +
+    "model. Use when the user corrects a draft, states a style " +
+    "preference, or a pattern in their phrasing becomes clear across " +
+    "turns. The tool handles matcher and rule lookup, dedup, and " +
+    "confidence adjustment automatically. " +
+    "ALL FOUR of matcher, rule, signal, and rationale are required " +
+    "in the SAME call - calls omitting any of them fail validation. " +
+    "signal must be exactly one of: create, confirm, disconfirm, soft " +
+    "(use \"create\" for a new observation - never a prose description).",
+  args: {
+    matcher: z.string().describe(
+      "The drafting surface - the situation in which the rule applies. " +
+      "What is being drafted, and for whom? Word it for semantic " +
+      "matching: after writing it, re-read it against every surface it " +
+      "ought to cover and widen the wording to the broadest surface of " +
+      "the class.",
+    ),
+    rule: z.string().describe(
+      "The user's drafting-voice rule for this surface. Phrase it as a " +
+      "base-form style statement (e.g. \"short declarative sentences\", " +
+      "\"dry humor, never cute\") rather than a full sentence - the " +
+      "nudge and query renderers prefix the evidence verb (\"try\" / " +
+      "\"apply\") onto it.",
+    ),
+    signal: z.enum(["confirm", "disconfirm", "soft", "create"]).describe(
+      "What happened: confirm (the user accepted a draft as written), " +
+      "disconfirm (the user rewrote or rejected it), soft (weak " +
+      "disconfirm, the user partially disagreed), create (new " +
+      "observation).",
+    ),
+    rationale: z.string().describe(
+      "Why this rule was formed or updated. What did the user say, rewrite, or do?",
+    ),
+  },
+  async execute(args, ctx) {
+    if (!locutusEnabled(loadConfig().config)) return locutusDisabledReply();
+    const matcherText = args.matcher as string;
+    const ruleText = args.rule as string;
+    const signal = args.signal as "confirm" | "disconfirm" | "soft" | "create";
+    const rationale = args.rationale as string;
+
+    // Signal-value guard (the prediction_update pattern): a matcher or
+    // rule that is exactly a signal enum value is the cross-wired-argument
+    // slip, not a real description. Refuse before any write so no
+    // one-word rule row is minted.
+    if (LOCUTUS_SIGNAL_VALUES.has(ruleText.trim().toLowerCase())) {
+      return `The rule parameter must be the user's style statement (e.g. "short declarative sentences"), ` +
+        `not the signal value. You passed "${ruleText.trim()}", which belongs in the ` +
+        `signal parameter (already "${signal}"). Re-call with the style statement in rule.`;
+    }
+    if (LOCUTUS_SIGNAL_VALUES.has(matcherText.trim().toLowerCase())) {
+      return `The matcher parameter must describe the drafting surface, ` +
+        `not the signal value. You passed "${matcherText.trim()}", which belongs in the ` +
+        `signal parameter (already "${signal}"). Re-call with a description of the drafting surface in matcher.`;
+    }
+
+    const matcherEmbed = await ctx.model.passageEmbed(matcherText);
+    const ruleEmbed = await ctx.model.passageEmbed(ruleText);
+
+    // Single deferred transaction (the prediction_update pattern): the
+    // read-modify-write sequence either lands whole or not at all. The
+    // repo's manual BEGIN IMMEDIATE hardening does not compose here -
+    // createLocutusEdge wraps itself in db.transaction, and a manual
+    // block bypasses the sqlite layer's depth counter (the documented
+    // mixing hazard in src/sqlite-compat.ts) - so the latent deferred
+    // read-snapshot race is shared with prediction_update, not new.
+    return ctx.db.transaction(() => {
+      // All locutus rows live in the global store; dedup scans only it.
+      const existing = ctx.db.findNearestLocutusRule(["global"], ruleEmbed, LOCUTUS_DEDUP_COSINE);
+
+      // Dedup matchers: find an existing matcher above the cosine
+      // threshold rather than always creating a new one.
+      let matcherId = ctx.db.findNearestLocutusMatcher("global", matcherEmbed, MATCHER_DEDUP_COSINE)?.id;
+      if (!matcherId) matcherId = ctx.db.createLocutusMatcher("global", matcherText, matcherEmbed, ctx.model.name);
+
+      if (!existing) {
+        const ruleId = ctx.db.createLocutusRule("global", ruleText, rationale, ruleEmbed, ctx.model.name);
+        ctx.db.createLocutusEdge(matcherId, ruleId, 1.0);
+
+        // Apply a non-create signal immediately so the first signal is
+        // not lost (the prediction_update pattern: a fresh rule starts
+        // at p0 with zero evidence).
+        if (signal !== "create") {
+          ctx.db.adjustLocutusConfidence(ruleId, signal);
+          ctx.db.addLocutusProvenance(ruleId, signal, rationale);
+          const updated = ctx.db.getLocutusRule(ruleId);
+          return `[created + ${signal}] "${updated?.statement ?? ruleText}" confidence=${(updated?.confidence ?? 0).toFixed(2)} (${updated?.confirm_count ?? 0}/${updated?.disconfirm_count ?? 0})`;
+        }
+        ctx.db.addLocutusProvenance(ruleId, "create", rationale);
+        return `[created] global :: "${ruleText}" for "${matcherText}"`;
+      }
+
+      const ruleId = existing.id;
+      // createEdge uses ON CONFLICT DO NOTHING, so existing edge weights
+      // are preserved.
+      ctx.db.createLocutusEdge(matcherId, ruleId, 1.0);
+
+      // "create" on an existing rule means the same rule was re-observed
+      // on a new surface: link the edge and record provenance, but do
+      // NOT adjust confidence - create is confidence-neutral.
+      if (signal === "create") {
+        ctx.db.addLocutusProvenance(ruleId, "create", rationale);
+        const existingItem = ctx.db.getLocutusRule(ruleId);
+        return `[linked] "${existingItem?.statement ?? ruleText}" for "${matcherText}" confidence=${(existingItem?.confidence ?? 0).toFixed(2)} (${existingItem?.confirm_count ?? 0}/${existingItem?.disconfirm_count ?? 0})`;
+      }
+
+      ctx.db.adjustLocutusConfidence(ruleId, signal);
+      ctx.db.addLocutusProvenance(ruleId, signal, rationale);
+      const updated = ctx.db.getLocutusRule(ruleId);
+      return `[${signal}] "${updated?.statement ?? ruleText}" confidence=${(updated?.confidence ?? 0).toFixed(2)} (${updated?.confirm_count ?? 0}/${updated?.disconfirm_count ?? 0})`;
+    });
+  },
+};
+
+const locutusListDef: ToolDef = {
+  name: "locutus_list",
+  description:
+    "List all drafting-voice rules with their matchers, confidence, " +
+    "evidence count, and ids. For inspection and debugging. All rules " +
+    "live in the global store (the drafting voice is the user's, not a " +
+    "repo's).",
+  args: {},
+  async execute(_args, ctx) {
+    if (!locutusEnabled(loadConfig().config)) return locutusDisabledReply();
+    const rules = ctx.db.listLocutusRules("global");
+    if (rules.length === 0) return 'No locutus rules in "global".';
+    return rules.map((r) => {
+      const matchers = r.matchers.map((m) => `    - "${m.description}" (w:${m.weight})`).join("\n");
+      const provenance = ctx.db.getLocutusProvenance(r.id);
+      const provLines = provenance.map((pr) => `    - [${pr.created_at.slice(0, 10)}] ${pr.signal}: ${pr.detail ?? ""}`).join("\n");
+      return `[${r.confidence.toFixed(2)} conf, ${r.evidence_count} tests] (id: ${r.id}) ${r.statement}` +
+        (r.rationale ? `\n  rationale: ${r.rationale}` : "") +
+        (matchers ? `\n  matchers:\n${matchers}` : "") +
+        (provLines ? `\n  provenance:\n${provLines}` : "");
+    }).join("\n\n");
+  },
+};
+
+const locutusDeleteDef: ToolDef = {
+  name: "locutus_delete",
+  description:
+    "Delete a drafting-voice rule. Useful when a rule was minted in " +
+    "error or no longer matches the user's voice. Edges and provenance " +
+    "are deleted automatically (cascade). Prefer the id parameter: it " +
+    "deletes exactly one row. The rule path is a semantic match " +
+    "(cosine >= 0.85) and refuses rules under three words - short text " +
+    "embeds too generically for a safe destructive match.",
+  args: {
+    id: z.string().optional().describe(
+      "Exact rule id, from locutus_list (which shows ids). Takes " +
+      "precedence over rule. The id is a globally unique row address.",
+    ),
+    rule: z.string().optional().describe(
+      "The rule statement to delete. Use locutus_list to find the exact " +
+      "text; matching is semantic (cosine >= 0.85). Rules under three " +
+      "words are refused - pass the id instead.",
+    ),
+  },
+  async execute(args, ctx) {
+    if (!locutusEnabled(loadConfig().config)) return locutusDisabledReply();
+    // Exact path: the id addresses one row directly (the prediction_delete
+    // pattern - the safe route for short or malformed statements).
+    const id = (args.id as string | undefined)?.trim();
+    if (id) {
+      const row = ctx.db.getLocutusRule(id);
+      if (!row) {
+        const ids = ctx.db.listLocutusRules("global").map((r) => r.id);
+        return withDidYouMean(`No locutus rule with id "${id}" found. Use locutus_list (it shows ids).`, id, ids);
+      }
+      const deleted = ctx.db.deleteLocutusRule(id);
+      if (!deleted) return `Failed to delete rule "${row.statement}".`;
+      return `[deleted] "${row.statement}" from "${row.store}"`;
+    }
+
+    const ruleText = (args.rule as string | undefined)?.trim();
+    if (!ruleText) {
+      // Accept-then-teach (the prediction_delete pattern).
+      return "No target provided - pass the rule's id (from locutus_list, " +
+        "the exact and preferred path) or its statement text to match.";
+    }
+
+    // Short-statement refusal: one- and two-word text embeds too
+    // generically for a destructive cosine match.
+    if (ruleText.split(/\s+/).length < 3) {
+      return `Refusing to delete by rule text: "${ruleText}" is under three words, and short ` +
+        `text matches too generically for a safe delete. Pass the rule's id instead ` +
+        `(locutus_list shows ids).`;
+    }
+
+    const ruleEmbed = await ctx.model.passageEmbed(ruleText);
+    const row = ctx.db.findNearestLocutusRule("global", ruleEmbed, LOCUTUS_DEDUP_COSINE);
+    if (!row) return `No locutus rule matching "${ruleText}" found in "global".`;
+    const deleted = ctx.db.deleteLocutusRule(row.id);
+    if (!deleted) return `Failed to delete rule "${row.statement}".`;
+    return `[deleted] "${row.statement}" from "global"`;
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Config and notification tools. The config is a single JSON file beside
 // thatch.db, hand-editable and also managed through these tools. notify_user
 // shells out to the platform's banner and TTS commands - see src/notify.ts.
 // ---------------------------------------------------------------------------
-
-/** Notification preference fields, in presentation order. */
-const NOTIFICATION_FIELDS = ["mode", "voice", "sound"] as const;
 
 /**
  * The alerts patch schema: the stored alertEventPrefsSchema, plus null as
@@ -1779,45 +2061,9 @@ const alertEventPatchSchema = alertEventPrefsSchema.extend({
   mode: alertEventPrefsSchema.shape.mode.nullable(),
 });
 
-/** Renders one section with per-field default annotations for echo output. */
-function renderNotificationSection(prefs: NotificationPrefs | undefined): string {
-  const defaults = notificationDefaults();
-  const lines = ["notifications:"];
-  for (const field of NOTIFICATION_FIELDS) {
-    const current = prefs?.[field];
-    const fallback = defaults[field];
-    lines.push(`  ${field}: ${current ?? "<unset>"}${fallback ? ` (default: ${fallback})` : ""}`);
-  }
-  return lines.join("\n");
-}
-
-/** Renders the chat section. Both fields default to on. */
-function renderChatSection(prefs: ChatPrefs | undefined): string {
-  return [
-    "chat:",
-    `  enabled: ${prefs?.enabled ?? "<unset>"} (default: on)`,
-    `  autoRegister: ${prefs?.autoRegister ?? "<unset>"} (default: on; opencode sessions join the chat directory on their first idle event)`,
-  ].join("\n");
-}
-
-/** Renders the alerts section. Every event defaults to banner. */
-function renderAlertsSection(prefs: AlertsPrefs | undefined): string {
-  const lines = ["alerts:"];
-  for (const kind of ALERT_EVENT_KINDS) {
-    lines.push(`  ${kind}.mode: ${prefs?.[kind]?.mode ?? "<unset>"} (default: banner)`);
-  }
-  return lines.join("\n");
-}
-
-/** Renders the embedDaemon section. The idle exit defaults to 30 minutes;
- *  the env knob THATCH_EMBED_DAEMON_IDLE_MS (see config_get's environment
- *  section) overrides whatever the file says. */
-function renderEmbedDaemonSection(prefs: EmbedDaemonPrefs | undefined): string {
-  return [
-    "embedDaemon:",
-    `  idleExitMinutes: ${prefs?.idleExitMinutes ?? "<unset>"} (default: 30; THATCH_EMBED_DAEMON_IDLE_MS overrides)`,
-  ].join("\n");
-}
+// The per-section renderers live in src/config.ts (exported) so both the
+// config tools here and the `thatch config` CLI consume the same
+// rendering.
 
 /** Drops keys explicitly set to undefined so a merge never overwrites. */
 function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
@@ -1834,7 +2080,7 @@ const configGetDef: ToolDef = {
     "(~/.config/thatch/config.json, beside thatch.db) is also hand-editable. " +
     "Call this before config_set.",
   args: {
-    section: z.enum(["notifications", "chat", "alerts", "embedDaemon", "environment"]).optional().describe(
+    section: z.enum(["notifications", "chat", "alerts", "embedDaemon", "locutus", "environment"]).optional().describe(
       "Restrict output to one section. Omit to read all sections.",
     ),
   },
@@ -1865,6 +2111,9 @@ const configGetDef: ToolDef = {
       }
       if (name === "embedDaemon") {
         lines.push(renderEmbedDaemonSection(loaded.config.embedDaemon));
+      }
+      if (name === "locutus") {
+        lines.push(renderLocutusSection(loaded.config.locutus));
       }
       if (name === "environment") {
         lines.push(renderEnvKnobs());
@@ -1955,6 +2204,25 @@ const configSetDef: ToolDef = {
       "current values; a field set to null is deleted from the config so " +
       "its default applies again.",
     ),
+    locutus: z.strictObject({
+      enabled: z.boolean().nullable().optional().describe(
+        "Drafting-voice engine on/off. Unset or true is the default; false " +
+        "makes every locutus tool refuse and stops the drafting-voice " +
+        "nudge on every host. Pass null to unset (the default applies " +
+        "again).",
+      ),
+      profile: z.string().nullable().optional().describe(
+        "The universal style block: stats and rules that hold on every " +
+        "drafting surface (e.g. \"plain ASCII, no em dashes; median " +
+        "sentence about 12 words\"). Rendered as a capped preamble " +
+        "whenever the locutus nudge fires. Omit to keep the current " +
+        "value; pass null to unset.",
+      ),
+    }).optional().describe(
+      "Drafting-voice preferences to update. Fields you omit keep their " +
+      "current values; a field set to null is deleted from the config so " +
+      "its default applies again.",
+    ),
     environment: z.unknown().optional().describe(
       "Read-only. Environment knobs are set per process; export them in " +
       "your shell.",
@@ -1985,6 +2253,7 @@ const configSetDef: ToolDef = {
       { section: "chat", patch: args.chat, fields: Object.keys(chatPrefsSchema.shape) },
       { section: "alerts", patch: args.alerts, fields: ALERT_EVENT_KINDS },
       { section: "embedDaemon", patch: args.embedDaemon, fields: Object.keys(embedDaemonPrefsSchema.shape) },
+      { section: "locutus", patch: args.locutus, fields: Object.keys(locutusPrefsSchema.shape) },
     ];
     for (const { section, patch, fields } of sectionFieldChecks) {
       if (patch === null || typeof patch !== "object") continue;
@@ -2016,7 +2285,7 @@ const configSetDef: ToolDef = {
     // A null section object is never valid - null unsets FIELDS, not whole
     // sections. Hosts that validate args reject it at the schema; this
     // guard covers calls that reach execute without validation.
-    if (args.notifications === null || args.chat === null || args.alerts === null || args.embedDaemon === null) {
+    if (args.notifications === null || args.chat === null || args.alerts === null || args.embedDaemon === null || args.locutus === null) {
       return "Invalid config_set: null is not a section value. To unset a " +
         "field, pass null as the field's value (e.g. notifications: { voice: null }).";
     }
@@ -2036,22 +2305,26 @@ const configSetDef: ToolDef = {
     const chatPatch = args.chat as Record<string, unknown> | undefined;
     const alertsPatch = args.alerts as Record<string, unknown> | undefined;
     const embedDaemonPatch = args.embedDaemon as Record<string, unknown> | undefined;
+    const locutusPatch = args.locutus as Record<string, unknown> | undefined;
     const notifClean = notifPatch ? stripUndefined(notifPatch) : {};
     const chatClean = chatPatch ? stripUndefined(chatPatch) : {};
     const alertsClean = alertsPatch ? stripUndefined(alertsPatch) : {};
     const embedDaemonClean = embedDaemonPatch ? stripUndefined(embedDaemonPatch) : {};
+    const locutusClean = locutusPatch ? stripUndefined(locutusPatch) : {};
     if (
       Object.keys(notifClean).length === 0 &&
       Object.keys(chatClean).length === 0 &&
       Object.keys(alertsClean).length === 0 &&
-      Object.keys(embedDaemonClean).length === 0
+      Object.keys(embedDaemonClean).length === 0 &&
+      Object.keys(locutusClean).length === 0
     ) {
       return (
         "Nothing to update: pass a section with fields to change.\n" +
         renderNotificationSection(config.notifications) + "\n" +
         renderChatSection(config.chat) + "\n" +
         renderAlertsSection(config.alerts) + "\n" +
-        renderEmbedDaemonSection(config.embedDaemon)
+        renderEmbedDaemonSection(config.embedDaemon) + "\n" +
+        renderLocutusSection(config.locutus)
       );
     }
     if (Object.keys(notifClean).length > 0) {
@@ -2074,13 +2347,19 @@ const configSetDef: ToolDef = {
         mergeEmbedDaemonPrefs(config.embedDaemon, embedDaemonClean),
       );
     }
+    if (Object.keys(locutusClean).length > 0) {
+      config.locutus = locutusPrefsSchema.parse(
+        mergeLocutusPrefs(config.locutus, locutusClean),
+      );
+    }
     const path = saveConfig(config);
     return (
       `[saved] ${path}\n` +
       (Object.keys(notifClean).length > 0 ? renderNotificationSection(config.notifications) + "\n" : "") +
       (Object.keys(chatClean).length > 0 ? renderChatSection(config.chat) + "\n" : "") +
       (Object.keys(alertsClean).length > 0 ? renderAlertsSection(config.alerts) + "\n" : "") +
-      (Object.keys(embedDaemonClean).length > 0 ? renderEmbedDaemonSection(config.embedDaemon) : "")
+      (Object.keys(embedDaemonClean).length > 0 ? renderEmbedDaemonSection(config.embedDaemon) + "\n" : "") +
+      (Object.keys(locutusClean).length > 0 ? renderLocutusSection(config.locutus) : "")
     );
   },
 };
@@ -3707,6 +3986,10 @@ export const TOOL_DEFS: ToolDef[] = [
   behaviorFeedbackDef,
   behaviorListDef,
   behaviorDeleteDef,
+  locutusQueryDef,
+  locutusUpdateDef,
+  locutusListDef,
+  locutusDeleteDef,
   configGetDef,
   configSetDef,
   notifyUserDef,

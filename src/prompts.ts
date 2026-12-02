@@ -37,6 +37,17 @@ export function predictionVerb(evidenceCount: number): string {
 }
 
 /**
+ * Evidence-scaled verb prefix for locutus rule lines, shared by the
+ * auto-fire nudge and the locutus_query tool output so the two surfaces
+ * stay consistent (the predictionVerb pattern). Rules render as
+ * imperatives, so the verbs differ from prediction's prefer/tend-to:
+ * 0-evidence rules get the hedged "try", evidenced rules get "apply".
+ */
+export function locutusVerb(evidenceCount: number): string {
+  return evidenceCount === 0 ? "try" : "apply";
+}
+
+/**
  * Shared nudge-line formatter for the prediction and behavior surfaces.
  * The model supplies the matcher and statement text, and both frequently
  * arrive already carrying the render prefixes: matchers phrased as
@@ -179,7 +190,9 @@ Tools: thatch_memory_remember, thatch_memory_recall, thatch_memory_list,
         thatch_prediction_delete, thatch_prediction_mark_checked,
         thatch_prediction_find_duplicates,
         thatch_behavior_codify, thatch_behavior_feedback, thatch_behavior_list,
-        thatch_behavior_delete, thatch_config_get, thatch_config_set,
+        thatch_behavior_delete, thatch_locutus_update, thatch_locutus_list,
+        thatch_locutus_delete, thatch_locutus_query, thatch_config_get,
+        thatch_config_set,
         thatch_notify_user, thatch_get_session_info,
         thatch_session_search, thatch_session_get,
         thatch_watch_create, thatch_watch_branch_create,
@@ -658,7 +671,7 @@ wake-up delivery is opencode-only, so check chat_status or your inbox each turn.
 
 Thatch provides persistent memory across ${host} sessions. Use it to persist
 knowledge so future sessions can build on what you've already learned.
-Tools are prefixed in ${host}: ${["memory_remember", "memory_recall", "memory_list", "memory_show", "memory_forget", "store_list", "find_duplicates", "dedup_mark_checked", "extraction_done", "get_extraction_payload", "prediction_query", "prediction_update", "prediction_list", "prediction_delete", "prediction_mark_checked", "prediction_find_duplicates", "behavior_codify", "behavior_feedback", "behavior_list", "behavior_delete", "config_get", "config_set", "notify_user", "chat_register", "chat_list", "chat_send", "chat_read", "chat_unregister", "chat_broadcast", "chat_status"].map((n) => `\`${toolNamer(n)}\``).join(",\n")}. Bare names
+Tools are prefixed in ${host}: ${["memory_remember", "memory_recall", "memory_list", "memory_show", "memory_forget", "store_list", "find_duplicates", "dedup_mark_checked", "extraction_done", "get_extraction_payload", "prediction_query", "prediction_update", "prediction_list", "prediction_delete", "prediction_mark_checked", "prediction_find_duplicates", "behavior_codify", "behavior_feedback", "behavior_list", "behavior_delete", "locutus_update", "locutus_list", "locutus_delete", "locutus_query", "config_get", "config_set", "notify_user", "chat_register", "chat_list", "chat_send", "chat_read", "chat_unregister", "chat_broadcast", "chat_status"].map((n) => `\`${toolNamer(n)}\``).join(",\n")}. Bare names
 used below for readability. ${availabilitySection}
 Argument shapes (one JSON object argument, never a bare positional string):
 - \`memory_remember\` with \`{"content": "..."}\` - content carries the information; label is optional (derived from the content's first heading or line)
@@ -1387,7 +1400,7 @@ export interface NudgeTruncation {
  * (prediction_query caps at 20, so it "shows more", never "the full set").
  */
 export function disclosureLine(
-  kind: "predictions" | "behaviors",
+  kind: "predictions" | "behaviors" | "locutus rules",
   shown: number,
   truncation: NudgeTruncation | undefined,
   followUp: string,
