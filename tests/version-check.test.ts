@@ -21,7 +21,7 @@ import {
   MOD_LIVENESS_STALE_MS,
   _resetForTesting,
 } from "../src/version-check";
-import { skewWarningText } from "../src/prompts";
+import { skewWarningText, updateRemedyText, restartRemedyText, type UpdateInstall, type RestartHost } from "../src/prompts";
 import pkg from "../package.json";
 
 let dir: string;
@@ -102,12 +102,21 @@ describe("detectSkew", () => {
     expect(warning).toContain(pkg.version);
     expect(warning).toContain("Restart");
   });
+
+  test("names the host in the restart remedy when given one", () => {
+    const dbPath = join(dir, "test.db");
+    const path = versionFilePath(dbPath);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "0.0.1", "utf-8");
+    expect(detectSkew(dbPath, "cursor")).toContain("Restart Cursor to apply the update.");
+    expect(detectSkew(dbPath, null)).toContain("Restart your editor to apply the update.");
+  });
 });
 
 describe("npm cache (Check A - update available)", () => {
   test("readNpmCacheForUpdate returns null when no cache file exists", () => {
     const dbPath = join(dir, "test.db");
-    expect(readNpmCacheForUpdate(dbPath)).toBeNull();
+    expect(readNpmCacheForUpdate(dbPath, "npm-unknown", null)).toBeNull();
   });
 
   test("readNpmCacheForUpdate returns null when cached version matches running", () => {
@@ -115,19 +124,33 @@ describe("npm cache (Check A - update available)", () => {
     const path = npmCachePath(dbPath);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify({ version: pkg.version, checkedAt: Date.now() }), "utf-8");
-    expect(readNpmCacheForUpdate(dbPath)).toBeNull();
+    expect(readNpmCacheForUpdate(dbPath, "npm-unknown", null)).toBeNull();
   });
 
-  test("readNpmCacheForUpdate returns warning when cached version is newer", () => {
+  test("readNpmCacheForUpdate renders the install-appropriate remedy", () => {
     const dbPath = join(dir, "test.db");
     const path = npmCachePath(dbPath);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify({ version: "99.99.99", checkedAt: Date.now() }), "utf-8");
-    const warning = readNpmCacheForUpdate(dbPath);
-    expect(warning).not.toBeNull();
-    expect(warning).toContain("99.99.99");
-    expect(warning).toContain("npm update");
-    expect(warning).toContain("restart");
+
+    // The flush-tools channel cannot tell global from local, so it passes
+    // npm-unknown and gets the combined text naming both paths.
+    const unknown = readNpmCacheForUpdate(dbPath, "npm-unknown", "claude");
+    expect(unknown).toContain("99.99.99");
+    expect(unknown).toContain("npm update -g @jeffober/thatch");
+    expect(unknown).toContain("or `npm update @jeffober/thatch` for a project-local install");
+    expect(unknown).toContain("restart Claude Code");
+
+    // A caller that knows its shape gets the specific command.
+    expect(readNpmCacheForUpdate(dbPath, "npm-global", "cursor")).toContain(
+      "Run `npm update -g @jeffober/thatch` to update, then restart Cursor."
+    );
+    expect(readNpmCacheForUpdate(dbPath, "npm-local", null)).toContain(
+      "Run `npm update @jeffober/thatch` to update, then restart your editor."
+    );
+    expect(readNpmCacheForUpdate(dbPath, "opencode-plugin", "opencode")).toContain(
+      "Run `opencode plugin update` to update, then restart opencode."
+    );
   });
 
   test("readNpmCacheForUpdate returns null on corrupt cache file", () => {
@@ -135,7 +158,7 @@ describe("npm cache (Check A - update available)", () => {
     const path = npmCachePath(dbPath);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "not json", "utf-8");
-    expect(readNpmCacheForUpdate(dbPath)).toBeNull();
+    expect(readNpmCacheForUpdate(dbPath, "npm-unknown", null)).toBeNull();
   });
 });
 
@@ -179,10 +202,39 @@ describe("readVersionBesideModule", () => {
 
 describe("skewWarningText", () => {
   test("names both versions and the remedy", () => {
-    const text = skewWarningText("1.2.0", "1.1.0");
+    const text = skewWarningText("1.2.0", "1.1.0", "opencode");
     expect(text).toContain("v1.2.0");
     expect(text).toContain("v1.1.0");
     expect(text).toContain("Restart opencode");
+  });
+
+  test("renders a host-named or generic restart remedy", () => {
+    expect(skewWarningText("1.2.0", "1.1.0", "claude")).toContain("Restart Claude Code to apply the update.");
+    expect(skewWarningText("1.2.0", "1.1.0", null)).toContain("Restart your editor to apply the update.");
+  });
+});
+
+describe("updateRemedyText / restartRemedyText (install-context remedies)", () => {
+  const cases: Array<[UpdateInstall, RestartHost, string]> = [
+    ["opencode-plugin", "opencode", "Run `opencode plugin update` to update, then restart opencode."],
+    ["npm-global", "claude", "Run `npm update -g @jeffober/thatch` to update, then restart Claude Code."],
+    ["npm-local", "cursor", "Run `npm update @jeffober/thatch` to update, then restart Cursor."],
+    [
+      "npm-unknown",
+      null,
+      "Run `npm update -g @jeffober/thatch` " +
+        "(or `npm update @jeffober/thatch` for a project-local install) to update, then restart your editor.",
+    ],
+  ];
+  test.each(cases)("renders the %s remedy", (install, host, expected) => {
+    expect(updateRemedyText(install, host)).toBe(expected);
+  });
+
+  test("restartRemedyText names the host or degrades to the editor", () => {
+    expect(restartRemedyText("opencode")).toBe("Restart opencode to apply the update.");
+    expect(restartRemedyText("claude")).toBe("Restart Claude Code to apply the update.");
+    expect(restartRemedyText("cursor")).toBe("Restart Cursor to apply the update.");
+    expect(restartRemedyText(null)).toBe("Restart your editor to apply the update.");
   });
 });
 
@@ -218,8 +270,11 @@ describe("NpmVersionChecker lifecycle", () => {
     const checker = startVersionChecker(dbPath);
     expect(checker.getLatestVersion()).toBe("99.99.99");
     expect(checker.isOutdated()).toBe(true);
-    expect(checker.getUpdateWarning()).not.toBeNull();
-    expect(checker.getUpdateWarning()).toContain("99.99.99");
+    expect(checker.getUpdateWarning("npm-global", "claude")).not.toBeNull();
+    expect(checker.getUpdateWarning("npm-global", "claude")).toContain("99.99.99");
+    expect(checker.getUpdateWarning("npm-global", "claude")).toContain(
+      "Run `npm update -g @jeffober/thatch` to update, then restart Claude Code."
+    );
   });
 
   test("checker reports not outdated when no cache exists", () => {
@@ -227,7 +282,7 @@ describe("NpmVersionChecker lifecycle", () => {
     const checker = startVersionChecker(dbPath);
     expect(checker.getLatestVersion()).toBeNull();
     expect(checker.isOutdated()).toBe(false);
-    expect(checker.getUpdateWarning()).toBeNull();
+    expect(checker.getUpdateWarning("npm-global", "claude")).toBeNull();
   });
 
   test("checker reports not outdated when cache matches running version", () => {
@@ -238,7 +293,7 @@ describe("NpmVersionChecker lifecycle", () => {
 
     const checker = startVersionChecker(dbPath);
     expect(checker.isOutdated()).toBe(false);
-    expect(checker.getUpdateWarning()).toBeNull();
+    expect(checker.getUpdateWarning("npm-global", "claude")).toBeNull();
   });
 });
 
@@ -295,7 +350,7 @@ describe("npm cache with stale (older) cached version", () => {
     older[2] = (older[2] ?? 0) - 1;
     const olderStr = older.join(".");
     writeFileSync(path, JSON.stringify({ version: olderStr, checkedAt: Date.now() }), "utf-8");
-    expect(readNpmCacheForUpdate(dbPath)).toBeNull();
+    expect(readNpmCacheForUpdate(dbPath, "npm-unknown", null)).toBeNull();
   });
 
   test("checker reports not outdated when cached version is older than running", () => {
@@ -310,7 +365,7 @@ describe("npm cache with stale (older) cached version", () => {
     const checker = startVersionChecker(dbPath);
     expect(checker.getLatestVersion()).toBe(olderStr);
     expect(checker.isOutdated()).toBe(false);
-    expect(checker.getUpdateWarning()).toBeNull();
+    expect(checker.getUpdateWarning("npm-global", "claude")).toBeNull();
   });
 });
 

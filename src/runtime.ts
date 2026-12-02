@@ -2451,9 +2451,9 @@ export async function createRuntime(input: {
       try {
         const onDisk = readOnDiskVersion();
         const checker = getVersionChecker();
-        const npmUpdate = checker?.getUpdateWarning() ?? null;
+        const npmUpdate = checker?.getUpdateWarning("opencode-plugin", "opencode") ?? null;
         const skewWarning = onDisk && compareSemver(runningVersion, onDisk) < 0
-          ? skewWarningText(onDisk, runningVersion)
+          ? skewWarningText(onDisk, runningVersion, "opencode")
           : null;
         const warning = skewWarning ?? npmUpdate;
         if (warning) {

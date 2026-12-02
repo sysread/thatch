@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import pkg from "../package.json";
+import { updateRemedyText, skewWarningText, type RestartHost, type UpdateInstall } from "./prompts";
 
 /**
  * Compares two semver strings (e.g. "0.1.30", "0.1.31"). Returns a negative
@@ -252,14 +253,17 @@ export function readOnDiskVersion(): string | null {
  * Compares the on-disk version (what the running server stamped at startup)
  * against the current binary's version (from package.json). Returns a human-
  * readable skew warning if they differ, or null if they match or the file
- * is absent.
+ * is absent. `host` names the host the restart remedy should address
+ * (null renders the generic "your editor"); the flush-tools caller passes
+ * what its payload identified.
  */
-export function detectSkew(dbPath: string): string | null {
+export function detectSkew(dbPath: string, host: RestartHost = null): string | null {
   const serverVersion = readVersionFile(dbPath);
   if (serverVersion === null) return null;
   if (serverVersion === pkg.version) return null;
-  return `thatch was upgraded to v${pkg.version} but this session is running v${serverVersion}. ` +
-    `Restart your editor (Claude Code or Cursor) to apply the update.`;
+  // The current binary is the new version; the stamped one is what this
+  // session still runs - the same sentence shape skewWarningText renders.
+  return skewWarningText(pkg.version, serverVersion, host);
 }
 
 // ---------------------------------------------------------------------------
@@ -333,12 +337,13 @@ class NpmVersionChecker {
 
   /**
    * Returns a human-readable update-available warning, or null if no update
-   * is known or the running version is current.
+   * is known or the running version is current. `install` and `host` select
+   * the remedy text (see updateRemedyText in prompts.ts); the caller - the
+   * only party that knows its own install shape - supplies both.
    */
-  getUpdateWarning(): string | null {
+  getUpdateWarning(install: UpdateInstall, host: RestartHost): string | null {
     if (!this.isOutdated()) return null;
-    return `thatch v${this.#latestVersion} is available. ` +
-      `Run \`npm update ${NPM_PACKAGE}\` to update, then restart your editor.`;
+    return `thatch v${this.#latestVersion} is available. ${updateRemedyText(install, host)}`;
   }
 
   /**
@@ -430,9 +435,10 @@ export function getVersionChecker(): NpmVersionChecker | null {
  * Reads the npm cache file and returns an update warning if the cached
  * latest version is newer than the running version. Used by one-shot hook
  * processes (flush-tools) that don't have a long-running checker. Returns
- * null if no cache file exists or the running version is current.
+ * null if no cache file exists or the running version is current. `install`
+ * and `host` select the remedy text (see updateRemedyText in prompts.ts).
  */
-export function readNpmCacheForUpdate(dbPath: string): string | null {
+export function readNpmCacheForUpdate(dbPath: string, install: UpdateInstall, host: RestartHost): string | null {
   try {
     const path = npmCachePath(dbPath);
     if (!existsSync(path)) return null;
@@ -440,8 +446,7 @@ export function readNpmCacheForUpdate(dbPath: string): string | null {
     const parsed = JSON.parse(raw) as NpmCacheEntry;
     if (!parsed.version) return null;
     if (compareSemver(pkg.version, parsed.version) >= 0) return null;
-    return `thatch v${parsed.version} is available. ` +
-      `Run \`npm update ${NPM_PACKAGE}\` to update, then restart your editor.`;
+    return `thatch v${parsed.version} is available. ${updateRemedyText(install, host)}`;
   } catch {
     return null;
   }

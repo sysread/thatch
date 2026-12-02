@@ -130,6 +130,14 @@ export const flushTools: Subcommand = {
       const { claudeWriteNudge, claudeRecallNudge, predictionNudge, behaviorNudge, mcpToolName } = await import("../../prompts");
       const { detectSkew, readNpmCacheForUpdate } = await import("../../version-check");
 
+      // The flush payload identifies the host (session_id = Claude Code,
+      // conversation_id = Cursor); the remedy text names it. detectFlushHost
+      // returns "claude-code" spelling; the renderers use "claude". Computed
+      // up front because the version warning below can be emitted by the
+      // serverStale early-return before the extraction stage ever runs.
+      const flushHost = detectFlushHost(data);
+      const restartHost: "claude" | "cursor" | null = flushHost === "claude-code" ? "claude" : flushHost;
+
       let repo = "unknown";
       try { repo = await detectRepo(undefined, repoPathCache(ctx.db)); } catch {}
       if (repo === "unknown") repo = "global";
@@ -138,13 +146,15 @@ export const flushTools: Subcommand = {
       //   - Skew: the running MCP server's version file differs from this
       //     binary's version. Means the user upgraded but didn't restart.
       //   - Update: the npm cache file (written by the MCP server's
-      //     background poll) says a newer version is published.
+      //     background poll) says a newer version is published. Remedy is
+      //     the honest combined text: this hook cannot cheaply tell a
+      //     global install from a project-local one.
       // The warning is prepended to whatever nudge the tiers below produce.
       // This is the primary delivery channel for version warnings because
       // flush-tools fires on every prompt, including conversational turns
       // with no tool calls.
-      const skew = detectSkew(ctx.dbPath);
-      const versionWarning = skew ?? readNpmCacheForUpdate(ctx.dbPath);
+      const skew = detectSkew(ctx.dbPath, restartHost);
+      const versionWarning = skew ?? readNpmCacheForUpdate(ctx.dbPath, "npm-unknown", restartHost);
       // Server-stale gate (issue #6's residual): under SKEW the running
       // MCP server predates the upgrade, so its compiled-at-start tool
       // list may lack the tools the nudges reference. The extraction tier

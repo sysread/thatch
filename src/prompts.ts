@@ -963,14 +963,56 @@ export function versionWarningNudge(message: string): string {
 }
 
 /**
+ * The install shapes a version nudge can name, and the hosts a restart
+ * remedy can name. null host means the caller could not tell (the nudge
+ * degrades to "your editor" rather than guessing wrong).
+ */
+export type UpdateInstall = "opencode-plugin" | "npm-global" | "npm-local" | "npm-unknown";
+export type RestartHost = "opencode" | "claude" | "cursor" | null;
+
+function hostRestartPhrase(host: RestartHost): string {
+  if (host === "opencode") return "restart opencode";
+  if (host === "claude") return "restart Claude Code";
+  if (host === "cursor") return "restart Cursor";
+  return "restart your editor";
+}
+
+/**
+ * The restart-only remedy for the skew case: the package on disk is already
+ * the new version, so applying it just takes a host restart.
+ */
+export function restartRemedyText(host: RestartHost): string {
+  const phrase = hostRestartPhrase(host);
+  return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} to apply the update.`;
+}
+
+/**
+ * The update remedy for the update-available case, keyed by install shape.
+ * The command is the load-bearing part: `npm update` never sees an opencode
+ * plugin-cache install, and a bare `npm update` misses a global install.
+ * npm-unknown means the caller could not cheaply tell global from local, so
+ * the text names both paths instead of guessing.
+ */
+export function updateRemedyText(install: UpdateInstall, host: RestartHost): string {
+  const tail = `to update, then ${hostRestartPhrase(host)}.`;
+  if (install === "opencode-plugin") return `Run \`opencode plugin update\` ${tail}`;
+  if (install === "npm-global") return `Run \`npm update -g @jeffober/thatch\` ${tail}`;
+  if (install === "npm-local") return `Run \`npm update @jeffober/thatch\` ${tail}`;
+  return (
+    `Run \`npm update -g @jeffober/thatch\` ` +
+    `(or \`npm update @jeffober/thatch\` for a project-local install) ${tail}`
+  );
+}
+
+/**
  * The version-skew message: the on-disk package version is newer than the
  * running one (the user upgraded but the host kept the old plugin loaded).
- * Standalone so the wording is testable. Host-specific remedies (v2's
- * "opencode plugin update", a shim-shape reminder) are planned but not yet
- * appended by any caller - see docs/dev/features/opencode-plugin.md.
+ * Standalone so the wording is testable. The host-aware restart remedy is
+ * appended: the opencode plugin path passes "opencode", the standalone skew
+ * check passes what its flush payload knew.
  */
-export function skewWarningText(onDisk: string, running: string): string {
-  return `thatch was upgraded to v${onDisk} but this session is running v${running}. Restart opencode to apply the update.`;
+export function skewWarningText(onDisk: string, running: string, host: RestartHost = null): string {
+  return `thatch was upgraded to v${onDisk} but this session is running v${running}. ${restartRemedyText(host)}`;
 }
 
 // ---------------------------------------------------------------------------

@@ -16,7 +16,7 @@ import { peekQueue, consumeQueue, resetMissedCount } from "./extract-queue";
 import { buildExtractionPayload } from "./extraction";
 import { WatcherRegistry, ghApiRun } from "./watchers";
 import { computePluginStage, computePluginChatWake, rehydrateOwnWatchers } from "./flush";
-import { pluginToolName } from "./prompts";
+import { pluginToolName, type UpdateInstall } from "./prompts";
 import { createPluginLifecycle } from "./claude-plugin/lifecycle";
 import { seedDefaultBehaviors } from "./seed-behaviors";
 import { writeVersionFile, removeVersionFile, startVersionChecker, stopVersionChecker, getVersionChecker, readModLiveness, readRegimeMarker, MOD_LIVENESS_STALE_MS, standaloneRegimeHost } from "./version-check";
@@ -387,8 +387,11 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
   // regime state is read at all.
   const spawnHost = mode === "standalone" ? standaloneRegimeHost() : null;
   const regimeMarker = spawnHost ? readRegimeMarker(dbPath, spawnHost) : null;
+  // One checkSetup call shared by the setup warning, the version warning's
+  // install context, and auto-refresh below (all standalone-only; bundled
+  // mode never reads fallback markers).
+  const setupStatus = mode === "standalone" ? checkSetup(projectDir) : null;
   if (mode === "standalone") {
-    const setupStatus = checkSetup(projectDir);
     if (regimeMarker === "plugin") {
       setupWarning =
         "Thatch is in the PLUGIN regime (the Claude Code plugin owns this install), but a standalone thatch MCP server is still configured in this host's MCP config. Remove the mcpServers.thatch entry (`claude mcp remove thatch`, or delete it from .mcp.json) - both servers delivering means nudges and context arrive twice.";
@@ -404,12 +407,22 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
   // is a backup. Combines npm update-available and version-skew warnings.
   // Bundled mode skips it: the server updates with the plugin, so skew
   // cannot arise there, and the shared version file belongs to the
-  // standalone regime.
+  // standalone regime. Under the plugin regime the warning is skipped too:
+  // the real install is the claude plugin (npm remedies would be wrong for
+  // it), and the double-delivery setupWarning above already tells the user
+  // what to do. Install context from checkSetup's scope is a proxy - scope
+  // is the MARKER location, not the npm tree - so a mismatch degrades to
+  // the honest npm-unknown text only when status is not "installed"; a
+  // misread scope renders a plausible-but-wrong -g, accepted for this
+  // backup channel (flush-tools, the primary, uses the combined text).
   let versionWarning: string | null = null;
-  if (mode === "standalone") {
+  if (mode === "standalone" && regimeMarker !== "plugin") {
     const checker = getVersionChecker();
     if (checker) {
-      const updateMsg = checker.getUpdateWarning();
+      const install: UpdateInstall = setupStatus?.status === "installed"
+        ? (setupStatus.scope === "global" ? "npm-global" : "npm-local")
+        : "npm-unknown";
+      const updateMsg = checker.getUpdateWarning(install, spawnHost);
       if (updateMsg) {
         versionWarning = updateMsg;
         console.error(`[thatch] ${updateMsg}`);
@@ -428,7 +441,6 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
   // setup here would resurrect the deactivated settings hooks and CLAUDE.md
   // markers behind the plugin regime's back (the regime-warfare failure).
   if (mode === "standalone" && regimeMarker !== "plugin") {
-    const setupStatus = checkSetup(projectDir);
     if (setupStatus?.status === "installed") {
       const thatchBin = resolve(process.argv[1] ?? process.execPath);
       const isGlobal = setupStatus.scope === "global";
