@@ -76,7 +76,14 @@ const useCase: UseCase = {
         console.log(`  FAIL: reminder exited ${start.code}`);
         return "FAIL";
       }
-      const raw = new Database(dbPath, { readonly: true });
+      // NOT readonly: ThatchDB runs WAL, and the hook's clean exit
+      // checkpoints and removes the -wal/-shm files while the file header
+      // stays WAL-mode. A readonly connection cannot create the -shm a WAL
+      // db needs, so it dies with SQLITE_CANTOPEN on the first query - the
+      // old in-suite failure of UC-102/104. The fixture db is test-owned,
+      // so read-write is safe (same remedy as UC-100's poller, b7cedae;
+      // there an IOERR race on a live writer, here the sidecar-less open).
+      const raw = new Database(dbPath);
       const rows = raw.query("SELECT session_id, name FROM chat_sessions").all() as any[];
       const mine = rows.find((r: any) => r.session_id.startsWith("mcp_"));
       raw.close();
@@ -112,7 +119,9 @@ const useCase: UseCase = {
       } catch {
         // left undefined; the check below reports it
       }
-      const raw2 = new Database(dbPath, { readonly: true });
+      // Read-write, not readonly - see the WAL note at the first
+      // assertion open above.
+      const raw2 = new Database(dbPath);
       const cursorRows = raw2.query("SELECT session_id, name FROM chat_sessions WHERE session_id != ?").all(anchorID) as any[];
       raw2.close();
       const cursorRow = cursorRows.find((r: any) => r.session_id.startsWith("mcp_"));

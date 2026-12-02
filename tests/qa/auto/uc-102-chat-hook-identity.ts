@@ -80,7 +80,14 @@ const useCase: UseCase = {
         console.log(`  FAIL: flush-tools exited ${first.code}`);
         return "FAIL";
       }
-      const raw = new Database(dbPath, { readonly: true });
+      // NOT readonly: ThatchDB runs WAL, and the hook's clean exit
+      // checkpoints and removes the -wal/-shm files while the file header
+      // stays WAL-mode. A readonly connection cannot create the -shm a WAL
+      // db needs, so it dies with SQLITE_CANTOPEN on the first query - the
+      // old in-suite failure of UC-102/104. The fixture db is test-owned,
+      // so read-write is safe (same remedy as UC-100's poller, b7cedae;
+      // there an IOERR race on a live writer, here the sidecar-less open).
+      const raw = new Database(dbPath);
       const rows = raw.query("SELECT session_id, name FROM chat_sessions").all() as any[];
       const mcp = rows.find((r: any) => r.session_id.startsWith("mcp_"));
       if (!mcp) {
@@ -136,7 +143,9 @@ const useCase: UseCase = {
         console.log(`  FAIL: unregister did not stick on the hook path. Output: ${fourth.out.slice(-400)}`);
         return "FAIL";
       }
-      const raw2 = new Database(dbPath, { readonly: true });
+      // Read-write, not readonly - see the WAL note at the first
+      // assertion open above.
+      const raw2 = new Database(dbPath);
       const resurrected = raw2.query("SELECT session_id FROM chat_sessions WHERE name = ?").get(assignedName);
       const tombstoned = raw2.query("SELECT 1 AS x FROM chat_leave_tombstones WHERE session_id = ?").get(assignedID);
       raw2.close();

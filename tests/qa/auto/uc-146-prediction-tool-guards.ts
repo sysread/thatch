@@ -171,6 +171,10 @@ const useCase: UseCase = {
       db.close();
       const reopened = new ThatchDB(ctx.env.THATCH_DB_PATH);
       try {
+        // Readonly is only safe while `reopened` above stays open: it
+        // holds the -wal/-shm files a WAL db needs. Once every writer is
+        // closed, the sidecars are deleted and a readonly open dies with
+        // SQLITE_CANTOPEN (the UC-102/104 failure; see their WAL notes).
         const raw = new Database(ctx.env.THATCH_DB_PATH, { readonly: true });
         try {
           const rows = raw.query("SELECT COUNT(*) c FROM prediction_dedup_pairs").get() as { c: number };
