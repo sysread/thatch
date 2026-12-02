@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, unlinkSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import pkg from "../package.json";
 
 /**
@@ -217,22 +218,34 @@ export function removeVersionFile(dbPath: string): void {
 }
 
 /**
- * Reads package.json from disk and returns the version string. Used by the
- * opencode plugin to detect that the installed package was updated while the
- * process is still running the old cached module. Returns null if the file
- * can't be read.
+ * Reads the version from the package.json one directory above the given
+ * module URL (src/version-check.ts -> ../package.json, i.e. the repo
+ * root or the npm install directory). Returns null if the file can't be
+ * read. The URL is passed in (not an fs path) so tests can exercise the
+ * fileURLToPath conversion with fixture directories.
  */
-export function readOnDiskVersion(): string | null {
+export function readVersionBesideModule(moduleUrl: string): string | null {
   try {
-    // Resolve package.json relative to this source file: src/version-check.ts
-    // -> ../package.json (the repo root or the npm install directory).
-    const path = join(dirname(new URL(import.meta.url).pathname), "..", "package.json");
+    const path = join(dirname(fileURLToPath(moduleUrl)), "..", "package.json");
     const raw = readFileSync(path, "utf-8");
     const parsed = JSON.parse(raw) as { version?: string };
     return parsed.version ?? null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Reads package.json from disk and returns the version string. Used by the
+ * opencode plugin to detect that the installed package was updated while the
+ * process is still running the old cached module. Returns null if the file
+ * can't be read.
+ */
+export function readOnDiskVersion(): string | null {
+  // Not URL.pathname: it percent-encodes (a space becomes %20), so an
+  // install path with special characters would fail the read and silently
+  // degrade version-skew detection.
+  return readVersionBesideModule(import.meta.url);
 }
 
 /**

@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   versionFilePath,
   npmCachePath,
@@ -11,6 +12,7 @@ import {
   detectSkew,
   readNpmCacheForUpdate,
   readOnDiskVersion,
+  readVersionBesideModule,
   startVersionChecker,
   stopVersionChecker,
   getVersionChecker,
@@ -142,6 +144,36 @@ describe("readOnDiskVersion", () => {
     const version = readOnDiskVersion();
     expect(version).not.toBeNull();
     expect(version).toBe(pkg.version);
+  });
+});
+
+describe("readVersionBesideModule", () => {
+  test("resolves package.json through a path containing a space", () => {
+    // URL.pathname percent-encodes spaces (%20), so this pins the
+    // fileURLToPath conversion: the marker file sits one directory below
+    // package.json, matching the helper's dirname(module)/../ contract.
+    const spaced = mkdtempSync(join(tmpdir(), "that ch pkgver-"));
+    try {
+      writeFileSync(join(spaced, "package.json"), JSON.stringify({ version: "9.9.9" }));
+      const pkgDir = join(spaced, "src");
+      mkdirSync(pkgDir, { recursive: true });
+      const marker = join(pkgDir, "version-check.js");
+      writeFileSync(marker, "");
+      expect(readVersionBesideModule(pathToFileURL(marker).href)).toBe("9.9.9");
+    } finally {
+      rmSync(spaced, { recursive: true, force: true });
+    }
+  });
+
+  test("returns null when package.json is missing", () => {
+    const bare = mkdtempSync(join(tmpdir(), "thatch pkgver-"));
+    try {
+      const marker = join(bare, "module.js");
+      writeFileSync(marker, "");
+      expect(readVersionBesideModule(pathToFileURL(marker).href)).toBeNull();
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
   });
 });
 
