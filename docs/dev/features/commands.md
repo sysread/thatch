@@ -2,7 +2,7 @@
 
 Thatch's `/thatch/*` commands come in two families:
 
-- **Actions** (`defrag`, `extract`, `hygiene`, `peer-review`, `bug-intake`,
+- **Actions** (`coordinate`, `defrag`, `extract`, `hygiene`, `peer-review`, `bug-intake`,
   `refine`, `reflect`, `self-review`, `whois`) — user-invoked commands. Only
   `extract` shares its instruction body with a nudge (the extraction
   nudge's dispatched-extractor prompt uses `extractionCore`); `defrag`,
@@ -45,11 +45,19 @@ on MCP hosts. Each host's renderer passes its own namer
 
 A command body can **couch** a skill: wrap the skill's procedure with the
 additional instructions the command needs. `refine`, `peer-review`,
-`self-review`, and `whois` are not prompt cores: they have no nudge
-counterpart to stay in sync with, so their bodies live directly in
+`self-review`, `whois`, and `coordinate` are not prompt cores: they have no
+nudge counterpart to stay in sync with, so their bodies live directly in
 `actionDefs` (src/commands.ts). `refine` triggers the `thatch-refine`
-router skill and `whois` prints the chat identity; neither applies an
-overlay.
+router skill, `coordinate` couches the `thatch-coordinate` skill (the skill
+carries the whole mission lifecycle; the command passes `$ARGUMENTS` as the
+mission brief and degrades to an inline summary when the skill is
+unavailable, keeping the verbatim opener), and `whois` prints the chat
+identity; none applies an overlay. `thatch-coordinate` cross-references
+`thatch-coordination` for the subordinate mechanics - which stays the one
+opencode-only skill (src/skills.ts:96-106, it drives opencode's
+session-tab surface) - so the shared skill's dispatch wording names the
+capability, not the tool spelling, and hosts without the referenced skill
+run the shared skill's own summary.
 
 `peer-review` and `self-review` share one pipeline couching
 (`reviewPipelineCouching` in src/commands.ts): run the code review

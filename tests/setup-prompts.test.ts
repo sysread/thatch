@@ -210,6 +210,12 @@ describe("systemPrompt content", () => {
     }
   });
 
+  test("the coordination skill bullet is in every host prompt's skill list", () => {
+    for (const text of [systemPrompt("test/repo"), claudeInstructions(), cursorInstructions()]) {
+      expect(text).toContain("thatch-coordinate");
+    }
+  });
+
   test("clear-writing floor stays under a byte budget", () => {
     // The floor ships inline in every host prompt on every turn, so it must
     // stay small. The budget tracks the section's current size with a thin

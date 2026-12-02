@@ -69,7 +69,7 @@ const useCase: UseCase = {
     }
     try {
       // Step 1: action files synced at adapter load; wrap-up files removed.
-      for (const name of ["defrag", "extract", "hygiene", "peer-review", "bug-intake", "refine", "reflect", "self-review", "whois"]) {
+      for (const name of ["bug-intake", "coordinate", "defrag", "extract", "hygiene", "peer-review", "refine", "reflect", "self-review", "whois"]) {
         if (!existsSync(join(cmdDir, `${name}.md`))) {
           console.log(`  FAIL: action file ${name}.md not installed into fixture config home`);
           return "FAIL";

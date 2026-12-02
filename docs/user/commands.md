@@ -5,7 +5,8 @@ plugin fires on its own schedule. The commands own their instruction text:
 only `/thatch/extract` shares its core with the extraction nudge, and the
 hygiene command asks you before forgetting where the session-start hygiene
 nudge conservatively keeps anything not clearly obsolete. The standalone
-commands (`refine`, `self-review`, `peer-review`, `whois`, `bug-intake`)
+commands (`refine`, `self-review`, `peer-review`, `whois`, `bug-intake`,
+`coordinate`)
 have no nudge counterpart at all.
 
 ## Commands
@@ -56,6 +57,14 @@ have no nudge counterpart at all.
   chat), verify every claim against the source code, then route each
   confirmed bug to a filed issue in the project tracker or a coordinated
   fix, and close the loop with the reporter.
+- `/thatch/coordinate` — run a mission coordinator: the text after the
+  command is the mission brief (for example, "We're working on this
+  project today - figure out the next steps and delegate them"). The
+  coordinator surveys the project, breaks the brief into units, presents
+  the breakdown, and asks you before dispatching delegate sessions
+  (stored preferences and the project's own instruction files can change
+  that default). The thatch-coordinate skill carries the full lifecycle,
+  so your own wrapper commands can reuse it.
 - `/thatch/compact` and `/thatch/exit` — the wrap-up commands. They run a
   pre-flight checklist (flush extraction, finish promised memory writes,
   settle deferred thatch nudges, surface loose ends) before a compaction or
@@ -101,6 +110,7 @@ keystroke. No model turn is spent - it is instant and deterministic.
 | `/thatch/peer-review` | yes | yes | yes (as an MCP prompt) |
 | `/thatch/self-review` | yes | yes | yes (as an MCP prompt) |
 | `/thatch/bug-intake` | yes | yes | yes (as an MCP prompt) |
+| `/thatch/coordinate` | yes | yes | yes (as an MCP prompt) |
 | `/thatch/compact`, `/thatch/exit` | yes | yes (plugin regime) | no |
 
 Why the gaps: `/thatch/extract` and `/thatch/whois` need the invoking
@@ -125,7 +135,9 @@ commands; its prompts come from the MCP server (`prompts/list` and
   an upgrade. The plugin regime
   registers only the wrap-ups, as `/thatch_compact` and `/thatch/exit`
   (mod command names allow no slash); the on-demand actions are not
-  commands there - load the corresponding skills directly instead.
+  commands there - load the corresponding skills directly instead. For
+  coordination that is `thatch-coordinate`, which ships there (it is
+  shared; the older `thatch-coordination` skill is opencode-only).
 
 Tool names inside the command text follow each host's spelling
 (`thatch_memory_remember` on opencode, `mcp__thatch__memory_remember` on

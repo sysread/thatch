@@ -25,9 +25,9 @@ const useCase: UseCase = {
     "3. Check whether thatch-code-review appears in each directory.",
   ].join("\n"),
   expected: [
-    "- Claude Code: 42 thatch-* skill directories present (the repo's tracked thatch-plugin-qa rides along). thatch-code-review is present (it is shared).",
-    "- Cursor: 41 thatch-* skill directories present. thatch-code-review is present (it is shared).",
-    "- opencode: 42 thatch-* skill directories present. thatch-code-review and thatch-coordination are present (fixture fidelity is what uc-014 checks).",
+    "- Claude Code: 43 thatch-* skill directories present (the repo's tracked thatch-plugin-qa rides along). thatch-code-review is present (it is shared).",
+    "- Cursor: 42 thatch-* skill directories present. thatch-code-review is present (it is shared).",
+    "- opencode: 43 thatch-* skill directories present. thatch-code-review and thatch-coordination are present (fixture fidelity is what uc-014 checks).",
   ].join("\n"),
 
   async run(ctx: QaContext) {
@@ -54,8 +54,8 @@ const useCase: UseCase = {
       .map((d) => d.name)
       .filter((n) => n.startsWith("thatch-"));
 
-    if (claudeSkills.length !== 42) {
-      console.log(`  FAIL: Claude skills count is ${claudeSkills.length}, expected 42`);
+    if (claudeSkills.length !== 43) {
+      console.log(`  FAIL: Claude skills count is ${claudeSkills.length}, expected 43`);
       return "FAIL";
     }
     if (!claudeSkills.includes("thatch-code-review")) {
@@ -81,8 +81,8 @@ const useCase: UseCase = {
       .map((d) => d.name)
       .filter((n) => n.startsWith("thatch-"));
 
-    if (cursorSkills.length !== 41) {
-      console.log(`  FAIL: Cursor skills count is ${cursorSkills.length}, expected 41`);
+    if (cursorSkills.length !== 42) {
+      console.log(`  FAIL: Cursor skills count is ${cursorSkills.length}, expected 42`);
       return "FAIL";
     }
     if (!cursorSkills.includes("thatch-code-review")) {

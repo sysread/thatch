@@ -44,8 +44,8 @@ import {
  *
  * Two command families live here:
  *
- * - Actions (/thatch/bug-intake, defrag, extract, hygiene, peer-review,
- *   refine, reflect, self-review, whois): user-invoked commands.
+ * - Actions (/thatch/bug-intake, coordinate, defrag, extract, hygiene,
+ *   peer-review, refine, reflect, self-review, whois): user-invoked commands.
  * - Wrap-ups (/thatch/compact, exit): greenlight-gated commands that need
  *   the opencode plugin's host action routes (the compact trigger and the
  *   session close-out), so they are opencode-only. Each greenlights with
@@ -193,7 +193,7 @@ const OPENCODE_ONLY_ACTIONS = new Set(["extract", "whois"]);
  */
 export function actionDefs(): ActionDef[] {
   const defs: ActionDef[] = [];
-  for (const file of ["defrag", "extract", "hygiene", "peer-review", "bug-intake", "refine", "reflect", "self-review", "whois"]) {
+  for (const file of ["coordinate", "defrag", "extract", "hygiene", "peer-review", "bug-intake", "refine", "reflect", "self-review", "whois"]) {
     const raw = loadCommandTemplate(file);
     const descriptionMatch = raw.match(/^description: "(.*)"$/m);
     if (!descriptionMatch) {
@@ -220,7 +220,7 @@ export function actionDefs(): ActionDef[] {
  * with the same name as a registered command would collide.
  */
 export function opencodeCommandDefs(): { name: string; content: string }[] {
-  return ["defrag", "extract", "hygiene", "peer-review", "bug-intake", "refine", "reflect", "self-review", "whois"].map((name) => ({
+  return ["coordinate", "defrag", "extract", "hygiene", "peer-review", "bug-intake", "refine", "reflect", "self-review", "whois"].map((name) => ({
     name,
     content: interpolateTemplate(loadCommandTemplate(name)),
   }));

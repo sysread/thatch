@@ -109,6 +109,42 @@ describe("whois command", () => {
   });
 });
 
+describe("coordinate command", () => {
+  test("thin couch of the thatch-coordinate skill: skill named, no lifecycle sections, opener only in the fallback", () => {
+    const opencode = opencodeCommandDefs().find((d) => d.name === "coordinate");
+    expect(opencode).toBeDefined();
+    expect(opencode!.content).toContain("$ARGUMENTS");
+    expect(opencode!.content).toContain("thatch-coordinate");
+    // The skill is the instruction-bearing layer; the command passes the
+    // mission brief and degrades gracefully when the skill is unavailable.
+    // The opener appears exactly once (in the fallback); the lifecycle
+    // sections live in the skill, not here.
+    expect(opencode!.content).toContain("This session is now *agentrified*");
+    expect(opencode!.content.match(/\*agentrified\*/g)).toHaveLength(1);
+    expect(opencode!.content).not.toContain("## Mission intake");
+    expect(opencode!.content).not.toContain("## Decompose and ask first");
+    expect(opencode!.content).toContain("user instructions win over the skill's defaults");
+    // The command names no tools, so no host spelling can leak.
+    expect(opencode!.content).not.toMatch(/thatch_[a-z_]+/);
+  });
+
+  test("shared across hosts: Claude Code carries it, with no MCP tool spellings to leak", async () => {
+    const claude = claudeCommandDefs().find((d) => d.name === "coordinate");
+    expect(claude).toBeDefined();
+    expect(claude!.content).toContain("thatch-coordinate");
+    expect(claude!.content).not.toMatch(/mcp__thatch__/);
+    // The skill it couches is in the shared install set (it must stand
+    // alone for user wrapper commands).
+    const { SHARED_SKILLS } = await import("../src/skills");
+    expect(SHARED_SKILLS.some((s) => s.name === "thatch-coordinate")).toBe(true);
+  });
+
+  test("MCP prompt surface carries it (Cursor)", async () => {
+    const { compilePrompts } = await import("../src/mcp");
+    expect([...compilePrompts().keys()]).toContain("coordinate");
+  });
+});
+
 describe("review-mode commands (peer-review, self-review)", () => {
   test("shared across hosts: both sets carry them, couching the review pipeline with mode rules", () => {
     const opencode = opencodeCommandDefs();

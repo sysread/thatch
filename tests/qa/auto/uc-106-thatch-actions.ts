@@ -8,8 +8,8 @@ import { setup as setupV2 } from "../../../src/opencode/v2";
 import { makeV2Harness } from "../../mocks/v2-harness";
 
 /**
- * UC-106: Thatch actions (/thatch/defrag, extract, hygiene, peer-review,
- * refine, reflect, self-review, whois).
+ * UC-106: Thatch actions (/thatch/bug-intake, coordinate, defrag, extract,
+ * hygiene, peer-review, refine, reflect, self-review, whois).
  *
  * Automatable: yes - verifies the user-visible artifacts and session-id
  * plumbing with no model tokens: the command files the plugin syncs, the
@@ -27,18 +27,18 @@ const useCase: UseCase = {
     "- An isolated fixture with THATCH_DB_PATH and XDG_CONFIG_HOME set",
   ].join("\n"),
   steps: [
-    "1. Load the v2 adapter. Verify the action command files (defrag, extract, hygiene, peer-review, refine, reflect, self-review, whois) were synced into the fixture's config home, each carrying a description frontmatter and its instruction body - and that no wrap-up files install (they register in code).",
+    "1. Load the v2 adapter. Verify the action command files (bug-intake, coordinate, defrag, extract, hygiene, peer-review, refine, reflect, self-review, whois) were synced into the fixture's config home, each carrying a description frontmatter and its instruction body - and that no wrap-up files install (they register in code).",
     "2. Verify the extract action instructs the model to learn the session ID from get_session_info and pass it explicitly to the sub-agent.",
-    "3. Verify installClaudeCommands writes only the shared actions (defrag, hygiene, peer-review, refine, reflect, self-review, bug-intake), with any tool names in MCP spelling (defrag, peer-review, and bug-intake name tools - the CORE splices through the namer, bug-intake's literal spellings through the whole-body mcpSpelling pass; hygiene, refine, and self-review name none).",
+    "3. Verify installClaudeCommands writes only the shared actions (bug-intake, coordinate, defrag, hygiene, peer-review, refine, reflect, self-review), with any tool names in MCP spelling (defrag, peer-review, and bug-intake name tools - the CORE splices through the namer, bug-intake's literal spellings through the whole-body mcpSpelling pass; hygiene, refine, coordinate, and self-review name none).",
     "4. Verify host parity: opencode = claude set + extract/whois; MCP prompts = claude set.",
     "5. Verify the review-mode command files (peer-review, self-review) synced into both host installs with the mode overlay present, and the Claude rendering of peer-review spelling memory recall for MCP (the full body markers are pinned by tests/commands.test.ts).",
     "6. Buffer a tool interaction for a session via the tool execute.after hook, then call thatch_get_extraction_payload with the session_id omitted and a host context carrying that session ID. Verify the queued payload comes back.",
     "7. Call the same tool with no session_id and no host context (the MCP-host shape). Verify the error names the parent-session rule.",
   ].join("\n"),
   expected: [
-    "- The plugin syncs every action command file (defrag, extract, hygiene, peer-review, bug-intake, refine, reflect, self-review, whois); the wrap-ups (compact, exit) never install as files.",
+    "- The plugin syncs every action command file (bug-intake, coordinate, defrag, extract, hygiene, peer-review, refine, reflect, self-review, whois); the wrap-ups (compact, exit) never install as files.",
     "- The nudge-backed action bodies are rendered from the prompt cores; the extract action carries the session-id rule.",
-    "- Claude Code gets the shared actions (defrag, hygiene, peer-review, refine, reflect, self-review, bug-intake); MCP prompts match Claude Code's set one-to-one.",
+    "- Claude Code gets the shared actions (bug-intake, coordinate, defrag, hygiene, peer-review, refine, reflect, self-review); MCP prompts match Claude Code's set one-to-one.",
     "- The review-mode command files sync with the mode overlay present; the Claude rendering spells memory recall for MCP (mcp__thatch__memory_recall), never the opencode spelling.",
     "- An omitted session_id resolves to the invoking session on the opencode path and errors with the pass-the-parent-id rule when no session context exists.",
   ].join("\n"),
@@ -64,7 +64,7 @@ const useCase: UseCase = {
     try {
       // Step 1: action command files synced at adapter load; no wrap-ups.
       const dir = join(ctx.env.XDG_CONFIG_HOME, "opencode", "command", "thatch");
-      for (const name of ["defrag", "extract", "hygiene", "peer-review", "bug-intake", "refine", "reflect", "self-review", "whois"]) {
+      for (const name of ["bug-intake", "coordinate", "defrag", "extract", "hygiene", "peer-review", "refine", "reflect", "self-review", "whois"]) {
         if (!existsSync(join(dir, `${name}.md`))) {
           console.log(`  FAIL: ${name}.md not installed into the fixture config home`);
           return "FAIL";
@@ -97,8 +97,8 @@ const useCase: UseCase = {
       const claudeDir = join(ctx.dir, ".claude-fixture");
       const written = installClaudeCommands(claudeDir);
       const names = claudeCommandDefs().map((d) => d.name).sort();
-      if (names.join(",") !== "bug-intake,defrag,hygiene,peer-review,refine,reflect,self-review" || written.length !== 7) {
-        console.log(`  FAIL: claude command set should be bug-intake/defrag/hygiene/peer-review/refine/reflect/self-review, got ${names.join(",")}`);
+      if (names.join(",") !== "bug-intake,coordinate,defrag,hygiene,peer-review,refine,reflect,self-review" || written.length !== 8) {
+        console.log(`  FAIL: claude command set should be bug-intake/coordinate/defrag/hygiene/peer-review/refine/reflect/self-review, got ${names.join(",")}`);
         return "FAIL";
       }
       const claudeDefrag = readFileSync(join(claudeDir, "commands", "thatch", "defrag.md"), "utf8");

@@ -27,12 +27,12 @@ const useCase: UseCase = {
     "5. Check whether the `thatch-code-review` coordinator skill is present.",
   ].join("\n"),
   expected: [
-    "- Cursor installs exactly **41 shared skills**; Claude Code 42 (the repo's",
+    "- Cursor installs exactly **42 shared skills**; Claude Code 43 (the repo's",
     "- QA skill is .claude/-side and repo-local),",
     "  skills dir (repo `.claude/skills/` and `.cursor/skills/` for project-local",
     "  setup) — the coordinator (`thatch-code-review`) is **present** (it is SHARED - flat dispatch works); it no longer needs",
     "  sub-agents, which those hosts lack).",
-    "- opencode installs **42** — the 40 shared plus the two opencode-only skills (coordinator, coordination).",
+    "- opencode installs **43** - the 42 shared plus the one opencode-only skill (the coordination skill).",
     "- The locally edited `SKILL.md` is **overwritten** with the canonical content",
     "  on the next `setup`/init (drift detection: a file is only rewritten when its",
     "  content differs from the definition). Unrelated skill files are untouched.",
@@ -60,9 +60,9 @@ const useCase: UseCase = {
       return "FAIL";
     }
 
-    // --- Step 2: Skill counts (40 for Claude/Cursor, 42 for opencode) ---
+    // --- Step 2: Skill counts (41 for Claude/Cursor, 43 for opencode) ---
 
-    // Claude: 40 shared, no coordinator, in the repo's .claude/skills/
+    // Claude: 41 shared, no coordinator, in the repo's .claude/skills/
     const claudeSkillsDir = join(dir, ".claude", "skills");
     if (!existsSync(claudeSkillsDir)) {
       console.log("  FAIL: Claude skills dir not created in the repo");
@@ -72,8 +72,8 @@ const useCase: UseCase = {
       .filter((d) => d.isDirectory() || d.isSymbolicLink())
       .map((d) => d.name)
       .filter((n) => n.startsWith("thatch-"));
-    if (claudeSkills.length !== 42) {
-      console.log(`  FAIL: Claude skills count is ${claudeSkills.length}, expected 42`);
+    if (claudeSkills.length !== 43) {
+      console.log(`  FAIL: Claude skills count is ${claudeSkills.length}, expected 43`);
       return "FAIL";
     }
     if (!claudeSkills.includes("thatch-code-review")) {
@@ -81,7 +81,7 @@ const useCase: UseCase = {
       return "FAIL";
     }
 
-    // Cursor: 40 shared, no coordinator, in the repo's .cursor/skills/
+    // Cursor: 41 shared, no coordinator, in the repo's .cursor/skills/
     const cursorSkillsDir = join(dir, ".cursor", "skills");
     if (!existsSync(cursorSkillsDir)) {
       console.log("  FAIL: Cursor skills dir not created in the repo");
@@ -91,8 +91,8 @@ const useCase: UseCase = {
       .filter((d) => d.isDirectory() || d.isSymbolicLink())
       .map((d) => d.name)
       .filter((n) => n.startsWith("thatch-"));
-    if (cursorSkills.length !== 41) {
-      console.log(`  FAIL: Cursor skills count is ${cursorSkills.length}, expected 41`);
+    if (cursorSkills.length !== 42) {
+      console.log(`  FAIL: Cursor skills count is ${cursorSkills.length}, expected 42`);
       return "FAIL";
     }
     if (!cursorSkills.includes("thatch-code-review")) {

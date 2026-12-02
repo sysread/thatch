@@ -277,7 +277,7 @@ describe("installOpencodeCommands", () => {
     try {
       const first = installOpencodeCommands(home);
       const names = first.map((p) => p.split("/").pop()!.replace(/\.md$/, "")).sort();
-      expect(names).toEqual(["bug-intake", "defrag", "extract", "hygiene", "peer-review", "refine", "reflect", "self-review", "whois"]);
+      expect(names).toEqual(["bug-intake", "coordinate", "defrag", "extract", "hygiene", "peer-review", "refine", "reflect", "self-review", "whois"]);
       const defrag = readFileSync(join(first[0]!), "utf8");
       expect(defrag).toContain("description:");
       expect(defrag).toContain("$ARGUMENTS");
@@ -371,13 +371,14 @@ describe("action commands", () => {
   test("Claude Code command set drops wrap-ups and the opencode-only actions (extract, whois)", async () => {
     const { claudeCommandDefs } = await import("../src/commands");
     const names = claudeCommandDefs().map((d) => d.name).sort();
-    expect(names).toEqual(["bug-intake", "defrag", "hygiene", "peer-review", "refine", "reflect", "self-review"]);
+    expect(names).toEqual(["bug-intake", "coordinate", "defrag", "hygiene", "peer-review", "refine", "reflect", "self-review"]);
     for (const def of claudeCommandDefs()) {
       // Tool spelling follows the host. Hygiene drives the thatch CLI,
-      // refine triggers a skill, and self-review names no tools; all three
-      // are exempt from the MCP spelling check. peer-review names
+      // refine triggers a skill, coordinate couches a skill and names no
+      // tools, and self-review names no tools; all four are exempt from
+      // the MCP spelling check. peer-review names
       // memory_recall through the namer, so it must pass the check.
-      if (def.name !== "hygiene" && def.name !== "refine" && def.name !== "self-review") {
+      if (def.name !== "hygiene" && def.name !== "refine" && def.name !== "self-review" && def.name !== "coordinate") {
         expect(def.content).toMatch(/mcp__thatch__/);
         expect(def.content).not.toContain("thatch_find_duplicates");
       }
@@ -389,7 +390,7 @@ describe("action commands", () => {
     const claudeDir = mkdtempSync(join(tmpdir(), "thatch-claude-cmds-"));
     try {
       const first = installClaudeCommands(claudeDir);
-      expect(first).toHaveLength(7);
+      expect(first).toHaveLength(8);
       expect(first[0]).toContain(join("commands", "thatch"));
       expect(installClaudeCommands(claudeDir)).toEqual([]);
     } finally {

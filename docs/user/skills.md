@@ -81,6 +81,7 @@ Skills are split into shared (all hosts) and opencode-only:
 | `thatch-plan-evidence` | The Evidence audit for a plan document: checks that every file, line, function, constraint, and prior decision the plan cites exists and says what the plan claims, reporting per-citation verdicts and an overall AUDIT PASS/FAIL verdict; an audit FAIL triggers reroot analysis, not in-place patches. Runs as a dispatched sub-agent on opencode or inline on other hosts. Usable standalone or as part of plan refinement. |
 | `thatch-plan-consistency` | The Consistency audit for a plan document: reads the plan's sections against each other for contradictions (approach vs constraints, acceptance criteria vs approach, goal vs steps) and terminology drift, reporting an overall AUDIT PASS/FAIL verdict; an audit FAIL triggers reroot analysis. Needs no repo access. Runs as a dispatched sub-agent on opencode or inline on other hosts. Usable standalone or as part of plan refinement. |
 | `thatch-bug-intake` | Coordinates incoming bug reports: triage, verify each claim against the source, route to a filed issue or a coordinated fix, close the loop with the reporter. |
+| `thatch-coordinate` | Coordinates a mission as a working coordinator session: survey the project, break the mission brief into units, present the breakdown, dispatch and supervise delegate sessions, and land the work by the convention the project itself defines. |
 
 ### Plan refinement skills
 

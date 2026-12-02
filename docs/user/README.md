@@ -296,6 +296,7 @@ Beyond the tools, thatch hooks into opencode itself:
   more conservative rules), plus the standalone commands: plan
   refinement (`/thatch/refine`), the review modes (`/thatch/self-review`,
   `/thatch/peer-review`), the bug-intake coordinator (`/thatch/bug-intake`),
+  the mission coordinator (`/thatch/coordinate`),
   and the chat identity report (`/thatch/whois`)
   -- see [commands.md](commands.md).
   A greenlit `/thatch/exit` also unregisters the session from the chat
@@ -390,6 +391,7 @@ response, walkthrough, and workflow skills that support the review pipeline:
 | `thatch-refine-infra` | CI, Terraform, and k8s changes: blast radius, mandatory rollback plan and staged verification, pattern-following is near-absolute. |
 | `thatch-refine-oss-contribution` | PRs to repos you do not maintain: the maintainer's design authority governs, minimal diff, upstream discussion gates significant design work. |
 | `thatch-bug-intake` | Coordinates incoming bug reports: triage, verify each claim against the source, route to a filed issue or a coordinated fix, close the loop with the reporter. |
+| `thatch-coordinate` | Coordinates a mission as a working coordinator session: survey the project, break the mission brief into units, present the breakdown, dispatch and supervise delegate sessions, and land the work by the convention the project itself defines. |
 
 ### Writing skills
 
@@ -420,6 +422,7 @@ response, walkthrough, and workflow skills that support the review pipeline:
 | Walkthrough skills | Yes | Yes | Yes |
 | Writing skills | Yes | Yes | Yes |
 | Code review coordinator | Yes | Yes | Yes |
+| Mission coordination (`thatch-coordinate`) | Yes | Yes | Yes |
 | Session-tab coordination (`thatch-coordination`) | Yes (v2) | No | No |
 
 ### Using review skills
