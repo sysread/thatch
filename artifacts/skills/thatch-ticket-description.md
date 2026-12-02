@@ -184,6 +184,16 @@ Rules:
 
 Scan check before submitting: read only the bold and italic fragments top-to-bottom. If that reading does not convey the shape of the work, you bolded the wrong words (or the prose is padding around them).
 
+## The user's drafting voice
+
+If the `thatch_locutus_query` tool is available and enabled, call it
+with "drafting a ticket description" as the context before drafting,
+and apply any rules it surfaces: the user's drafting voice overrides
+this skill's generic sentence style. The structure here (section
+order, emphasis rules, length budgets) still governs; the voice rules
+govern how the sentences read. An empty response or a [disabled] reply
+means this skill governs as written.
+
 ## Prose style
 
 These are hard rules, not suggestions.

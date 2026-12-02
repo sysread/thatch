@@ -31,6 +31,17 @@ When you edit text the user owns, match their tone and tense; public-facing copy
 
 A dedicated writing skill overrides this one when loaded: `thatch-pr-description` for PR bodies, `thatch-ticket-description` for ticket descriptions, `thatch-review-response` for replies on the user's own PR, the review skills for review reports. Use those where they fit. This skill covers everything they do not.
 
+## The user's drafting voice
+
+These rules are the floor, not the final word: when the user's own
+drafting voice is on record, it wins over the generic style. If the
+`thatch_locutus_query` tool is available and enabled, call it with the
+drafting surface as the context (chat reply, code comment,
+documentation, report) before drafting on the user's behalf, and apply
+any rules it surfaces - sentence shape, register, punctuation habits -
+in place of this skill's generic equivalents. An empty response or a
+[disabled] reply means these rules govern as written.
+
 ## The reader
 
 A busy engineer with zero context on this task. They know the stack and general engineering vocabulary. They have never touched this area. They read once, top to bottom, and every sentence must parse on the first read.
