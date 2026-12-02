@@ -44,6 +44,11 @@ opencode v1 is not supported:
 
 OpenCode installs the plugin and its dependencies automatically on next start.
 
+The plugin does not put the `thatch` CLI on your PATH. Install the
+package globally (`npm install -g @jeffober/thatch`) or run
+`npx @jeffober/thatch` when you need the CLI - see
+[setup.md](setup.md) for what the CLI covers and how plugin upgrades work.
+
 For async extraction (child sessions run in the background):
 
 ```bash

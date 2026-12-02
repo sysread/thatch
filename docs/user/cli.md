@@ -2,7 +2,8 @@
 
 Thatch ships with a command-line tool for inspecting and writing
 memories and running maintenance tasks outside the agent. It requires
-`bun` on your PATH.
+Node.js >= 22.13 or Bun >= 1.4.2 on PATH - the launcher probes a node
+whose `node:sqlite` resolves, then falls back to bun.
 
 `thatch --help` (or `-h`, or `thatch help`) prints the command list
 and exits 0. Help is per command: put the help flag after a subcommand

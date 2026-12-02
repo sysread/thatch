@@ -115,11 +115,14 @@ commands; its prompts come from the MCP server (`prompts/list` and
 
 ## Installation
 
-- **opencode**: installed by the plugin on every load.
+- **opencode**: installed by the plugin on every load - no manual
+  refresh; `opencode plugin update` (then a restart) upgrades the
+  plugin.
 - **Claude Code**: the hooks regime installs the action command files via
   `thatch setup --claude --hooks`, into the same scope as the skills
   (`.claude/commands/thatch/` project-local, or the Claude config dir for
-  `--global`). Re-run setup to refresh after an upgrade. The plugin regime
+  `--global`). Re-run `thatch setup --claude --hooks` to refresh after
+  an upgrade. The plugin regime
   registers only the wrap-ups, as `/thatch_compact` and `/thatch/exit`
   (mod command names allow no slash); the on-demand actions are not
   commands there - load the corresponding skills directly instead.

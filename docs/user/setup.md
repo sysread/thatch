@@ -21,6 +21,29 @@ opencode 2.1 or newer.
 OpenCode installs the plugin and its dependencies automatically on
 next start.
 
+### The thatch CLI
+
+The plugin does not put the `thatch` command-line tool on your PATH:
+opencode loads the package from its own plugin cache and never links
+the binary. The plugin alone is complete for day-to-day use - skills
+and slash commands self-sync into your opencode config on every load.
+
+Upgrade the plugin with `opencode plugin update`, then restart
+opencode: opencode serves the cached install at startup, checks for
+updates about once a day, and a restart loads the new version. No
+setup re-run is needed.
+
+To also get the CLI - `thatch doctor`, `thatch chat list/tail/broadcast`,
+`thatch notifications`, the `thatch session` conversation-search
+commands, and `thatch prime` - install the package globally (a second
+copy alongside opencode's cache):
+
+```bash
+npm install -g @jeffober/thatch
+```
+
+Or run it without installing: `npx @jeffober/thatch`.
+
 ### Async extraction
 
 For background extraction (child sessions run in the background):

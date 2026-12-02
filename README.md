@@ -20,6 +20,19 @@ Requires opencode 2.1 or newer; opencode v1 is not supported:
 { "plugin": ["@jeffober/thatch"] }
 ```
 
+The plugin does not put the `thatch` CLI on your PATH: opencode loads
+the package from its own cache and never links the binary. A
+plugin-only install is complete for day-to-day use - skills and slash
+commands self-sync on every load, and `opencode plugin update` (then a
+restart) upgrades the plugin. To also get the CLI (`thatch doctor`,
+`thatch chat`, `thatch notifications`, the `thatch session` search
+commands, and `thatch prime`), install the package globally - a second
+copy alongside opencode's cache - or run it without installing:
+
+```bash
+npm install -g @jeffober/thatch   # or: npx @jeffober/thatch
+```
+
 Upgrading from a pre-2.x-only release: any hand-written plugin shim that
 re-exports the plugin's old named `server` export fails to load after this
 version - replace it with a plain re-export of the default export (see the
