@@ -1,6 +1,6 @@
 // The memory, prediction, and behavior tool execute functions, plus the
 // formatAge prose helper they render.
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { Database } from "bun:sqlite";
 import { TOOL_DEFS, formatAge, MEMORY_SAVED_MARKER, MEMORY_FORGOTTEN_MARKER } from "../src/tool-defs";
 import { MEMORY_DISPLAY_STAMP } from "../src/extraction";
@@ -1117,6 +1117,20 @@ describe("behavior tool execute functions", () => {
 describe("locutus tool execute functions", () => {
   const findTool = (name: string) => TOOL_DEFS.find((t) => t.name === name)!;
 
+  // The enabled gate resolves the config beside THATCH_DB_PATH; pin it to
+  // the harness tempdir for the whole block so no test reads the
+  // developer's real config (disabling locutus is this feature's own
+  // advertised try-it move - these tests must survive it).
+  let prevDbPath: string | undefined;
+  beforeEach(() => {
+    prevDbPath = process.env.THATCH_DB_PATH;
+    process.env.THATCH_DB_PATH = dbPath;
+  });
+  afterEach(() => {
+    if (prevDbPath === undefined) delete process.env.THATCH_DB_PATH;
+    else process.env.THATCH_DB_PATH = prevDbPath;
+  });
+
   test("locutus_update creates a rule pinned to the global store", async () => {
     const result = await findTool("locutus_update").execute({
       matcher: "drafting a PR description",
@@ -1208,24 +1222,16 @@ describe("locutus tool execute functions", () => {
   });
 
   test("every locutus tool refuses when the engine is disabled", async () => {
-    // The enabled gate reads the config beside THATCH_DB_PATH; point that
-    // at the harness tempdir so the write lands in the sandbox (the
-    // notify.test.ts config round-trip pattern), never the real file.
-    const prevDbPath = process.env.THATCH_DB_PATH;
-    process.env.THATCH_DB_PATH = dbPath;
-    try {
-      await saveConfig({ locutus: { enabled: false } }, dbPath);
-      for (const name of ["locutus_update", "locutus_list", "locutus_delete", "locutus_query"]) {
-        const args = name === "locutus_update"
-          ? { matcher: "x", rule: "y", signal: "create" as const, rationale: "z" }
-          : {};
-        const result = await findTool(name).execute(args, ctx);
-        expect(result).toContain("[disabled]");
-        expect(result).toContain("locutus.enabled: false");
-      }
-    } finally {
-      if (prevDbPath === undefined) delete process.env.THATCH_DB_PATH;
-      else process.env.THATCH_DB_PATH = prevDbPath;
+    // THATCH_DB_PATH is pinned to the harness tempdir for this block
+    // (the beforeEach above), so the write lands in the sandbox.
+    await saveConfig({ locutus: { enabled: false } }, dbPath);
+    for (const name of ["locutus_update", "locutus_list", "locutus_delete", "locutus_query"]) {
+      const args = name === "locutus_update"
+        ? { matcher: "x", rule: "y", signal: "create" as const, rationale: "z" }
+        : {};
+      const result = await findTool(name).execute(args, ctx);
+      expect(result).toContain("[disabled]");
+      expect(result).toContain("locutus.enabled: false");
     }
   });
 });

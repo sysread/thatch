@@ -126,8 +126,8 @@ export const flushTools: Subcommand = {
       const sessionID = data.session_id ?? data.conversation_id;
 
       const { peekQueue, getMissedCount, incrementMissedCount } = await import("../../extract-queue");
-      const { detectFlushHost, buildExtractionStage } = await import("../../flush");
-      const { claudeWriteNudge, claudeRecallNudge, predictionNudge, behaviorNudge, locutusNudge, mcpToolName } = await import("../../prompts");
+      const { detectFlushHost, buildExtractionStage, buildSidebandNudgeParts } = await import("../../flush");
+      const { claudeWriteNudge } = await import("../../prompts");
       const { detectSkew, readNpmCacheForUpdate } = await import("../../version-check");
 
       // The flush payload identifies the host (session_id = Claude Code,
@@ -216,39 +216,26 @@ export const flushTools: Subcommand = {
       // Both recall and predictions share the same sideband round-trip.
       const promptText = data.prompt ?? data.message ?? data.text ?? data.user_input ?? data.input;
       if (promptText && promptText.length >= 10) {
-        const { sidebandMatch, sidebandPredictions, sidebandBehaviors, sidebandLocutus, sidebandSocketPath } = await import("../../sideband");
-        const sockPath = sidebandSocketPath(ctx.dbPath);
-        const recallThreshold = parseFloat(process.env.THATCH_RECALL_THRESHOLD ?? "0.55");
-        const predThreshold = parseFloat(process.env.THATCH_PREDICTION_THRESHOLD ?? "0.60");
-        const behaviorThreshold = parseFloat(process.env.THATCH_BEHAVIOR_THRESHOLD ?? "0.60");
-        const locutusThreshold = parseFloat(process.env.THATCH_LOCUTUS_THRESHOLD ?? "0.60");
-
-        const [matches, predictions, behaviors, locutusRules] = await Promise.all([
-          sidebandMatch(sockPath, promptText, [repo, "global"], recallThreshold, 5),
-          sidebandPredictions(sockPath, promptText, [repo, "global"], predThreshold, 5),
-          sidebandBehaviors(sockPath, promptText, [repo, "global"], behaviorThreshold, 5),
-          // The locutus arm joins the parallel batch but scans only the
-          // global store (the drafting voice belongs to the person, not
-          // the repo) and is gated per call: a disabled engine skips the
-          // socket round trip entirely.
-          locutusEnabled(loadConfig().config)
-            ? sidebandLocutus(sockPath, promptText, ["global"], locutusThreshold, 5)
-            : Promise.resolve(null),
-        ]);
-
-        const parts: string[] = [];
-        if (matches && matches.matches.length > 0) {
-          parts.push(claudeRecallNudge(matches.matches, matches.totalAbove));
-        }
-        if (predictions && predictions.items.length > 0) {
-          parts.push(predictionNudge(predictions.items, mcpToolName, predictions));
-        }
-        if (behaviors && behaviors.items.length > 0) {
-          parts.push(behaviorNudge(behaviors.items, mcpToolName, behaviors));
-        }
-        if (locutusRules && locutusRules.items.length > 0) {
-          parts.push(locutusNudge(locutusRules.items, mcpToolName, locutusRules, loadConfig().config.locutus?.profile));
-        }
+        const { sidebandSocketPath } = await import("../../sideband");
+        // The tier-2 assembly (four parallel sideband queries plus their
+        // rendered parts) lives in src/flush.ts as buildSidebandNudgeParts
+        // so the arm wiring is unit-testable; thresholds stay env-inline
+        // here - one-shot hook processes read them at call time.
+        const parts = await buildSidebandNudgeParts({
+          sockPath: sidebandSocketPath(ctx.dbPath),
+          promptText,
+          repo,
+          thresholds: {
+            recall: parseFloat(process.env.THATCH_RECALL_THRESHOLD ?? "0.55"),
+            predictions: parseFloat(process.env.THATCH_PREDICTION_THRESHOLD ?? "0.60"),
+            behaviors: parseFloat(process.env.THATCH_BEHAVIOR_THRESHOLD ?? "0.60"),
+            locutus: parseFloat(process.env.THATCH_LOCUTUS_THRESHOLD ?? "0.60"),
+          },
+          // The locutus gate is read per call: a disabled engine skips
+          // the socket round trip entirely (enforced in the builder).
+          locutusOn: locutusEnabled(loadConfig().config),
+          locutusProfile: loadConfig().config.locutus?.profile,
+        });
 
         if (parts.length > 0) {
           const output = parts.join("\n\n");

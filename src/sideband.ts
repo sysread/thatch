@@ -260,7 +260,7 @@ export function sidebandBehaviors(
 }
 /**
  * Connect to the sideband server and request scored locutus rules for a prompt.
- * Returns null on any failure; callers treat null as "skip the behavior nudge."
+ * Returns null on any failure; callers treat null as "skip the drafting-voice nudge."
  */
 export function sidebandLocutus(
   socketPath: string,

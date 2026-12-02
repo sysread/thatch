@@ -2,12 +2,13 @@ import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { detectFlushHost, buildExtractionStage, computePluginStage, type FlushPayload } from "../src/flush";
+import { detectFlushHost, buildExtractionStage, buildSidebandNudgeParts, computePluginStage, type FlushPayload } from "../src/flush";
 import { pluginToolName } from "../src/prompts";
 import type { ToolInteraction } from "../src/extraction";
 import { ThatchDB } from "../src/db";
 import { MockEmbeddingModel } from "./mocks/embeddings";
 import { saveConfig } from "../src/config";
+import { SidebandServer, sidebandSocketPath } from "../src/sideband";
 
 let dir: string;
 let originalQueueDir: string | undefined;
@@ -206,6 +207,80 @@ describe("computePluginStage locutus tier", () => {
       expect(stage).not.toContain("Drafting voice");
     } finally {
       stageDb.close();
+    }
+  });
+});
+
+describe("buildSidebandNudgeParts (hooks-regime tier 2)", () => {
+  // Net-new coverage for the locutus arm wiring - previously an edit that
+  // passed the wrong store set or dropped the gate failed no test (the
+  // plan's test-first dependency, satisfied post-hoc in self-review).
+  test("the locutus arm surfaces global rules and only global rules", async () => {
+    const armDbPath = join(dir, "thatch.db");
+    const armDb = new ThatchDB(armDbPath);
+    const armModel = new MockEmbeddingModel();
+    const sock = sidebandSocketPath(armDbPath);
+    const server = new SidebandServer(sock, armModel, armDb);
+    server.start();
+    try {
+      const surface = "drafting a Slack post for the user";
+      const matcherEmbed = await armModel.passageEmbed(surface);
+      const ruleEmbed = await armModel.passageEmbed("short declarative sentences");
+      // A rule in the project store and one in global, both matching the
+      // prompt: the arm must surface only the global one (["global"], not
+      // [repo, "global"] - the engine's pinned scoping).
+      const mProj = armDb.createLocutusMatcher("proj/repo", surface, matcherEmbed, "mock");
+      const rProj = armDb.createLocutusRule("proj/repo", "project-store rule that must not surface", "r", ruleEmbed, "mock");
+      armDb.createLocutusEdge(mProj, rProj, 1.0);
+      const mGlob = armDb.createLocutusMatcher("global", surface, matcherEmbed, "mock");
+      const rGlob = armDb.createLocutusRule("global", "short declarative sentences", "r", ruleEmbed, "mock");
+      armDb.createLocutusEdge(mGlob, rGlob, 1.0);
+
+      const parts = await buildSidebandNudgeParts({
+        sockPath: sock,
+        promptText: surface,
+        repo: "proj/repo",
+        thresholds: { recall: 0.55, predictions: 0.6, behaviors: 0.6, locutus: 0.6 },
+        locutusOn: true,
+        locutusProfile: "plain ASCII",
+      });
+      const locutusPart = parts.find((p) => p.includes("Drafting voice"));
+      expect(locutusPart).toBeDefined();
+      expect(locutusPart).toContain("short declarative sentences");
+      expect(locutusPart).toContain("plain ASCII");
+      expect(locutusPart).not.toContain("project-store rule");
+    } finally {
+      server.stop();
+      armDb.close();
+    }
+  });
+
+  test("a disabled engine produces no drafting-voice part", async () => {
+    const armDbPath = join(dir, "thatch.db");
+    const armDb = new ThatchDB(armDbPath);
+    const armModel = new MockEmbeddingModel();
+    const sock = sidebandSocketPath(armDbPath);
+    const server = new SidebandServer(sock, armModel, armDb);
+    server.start();
+    try {
+      const surface = "drafting a Slack post for the user";
+      const matcherEmbed = await armModel.passageEmbed(surface);
+      const ruleEmbed = await armModel.passageEmbed("short declarative sentences");
+      const mGlob = armDb.createLocutusMatcher("global", surface, matcherEmbed, "mock");
+      const rGlob = armDb.createLocutusRule("global", "short declarative sentences", "r", ruleEmbed, "mock");
+      armDb.createLocutusEdge(mGlob, rGlob, 1.0);
+
+      const parts = await buildSidebandNudgeParts({
+        sockPath: sock,
+        promptText: surface,
+        repo: "proj/repo",
+        thresholds: { recall: 0.55, predictions: 0.6, behaviors: 0.6, locutus: 0.6 },
+        locutusOn: false,
+      });
+      expect(parts.find((p) => p.includes("Drafting voice"))).toBeUndefined();
+    } finally {
+      server.stop();
+      armDb.close();
     }
   });
 });

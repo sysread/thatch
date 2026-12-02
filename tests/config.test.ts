@@ -11,6 +11,8 @@ import {
   mergeNotificationPrefs,
   mergeAlertsPrefs,
   mergeEmbedDaemonPrefs,
+  mergeLocutusPrefs,
+  locutusPrefsSchema,
   alertVoice,
   notificationDefaults,
   type Config,
@@ -278,6 +280,54 @@ describe("embedDaemon config", () => {
       expect(JSON.parse(readFileSync(configFilePath(dbPath), "utf8"))).toEqual({ embedDaemon: {} });
       const unsetResult = await findTool("config_get").execute({ section: "embedDaemon" }, {} as never);
       expect(unsetResult).toContain("idleExitMinutes: <unset>");
+    } finally {
+      if (prev === undefined) delete process.env.THATCH_DB_PATH;
+      else process.env.THATCH_DB_PATH = prev;
+    }
+  });
+});
+
+describe("locutus config section", () => {
+  test("locutusPrefsSchema is strict: unknown fields and wrong types fail", () => {
+    expect(locutusPrefsSchema.safeParse({ enabled: true, profile: "x" }).success).toBe(true);
+    expect(locutusPrefsSchema.safeParse({}).success).toBe(true);
+    expect(locutusPrefsSchema.safeParse({ enabled: true, profil: "x" }).success).toBe(false);
+    expect(locutusPrefsSchema.safeParse({ enabled: "yes" }).success).toBe(false);
+  });
+
+  test("mergeLocutusPrefs keeps siblings and deletes on null", () => {
+    expect(mergeLocutusPrefs({ enabled: false, profile: "x" }, { enabled: true })).toEqual({ enabled: true, profile: "x" });
+    expect(mergeLocutusPrefs({ enabled: false, profile: "x" }, { profile: null })).toEqual({ enabled: false });
+    expect(mergeLocutusPrefs(undefined, { enabled: false })).toEqual({ enabled: false });
+  });
+
+  test("config_get and config_set round-trip the locutus section", async () => {
+    // Pins the nine hand-maintained config_set wiring sites end to end:
+    // a missed site yields a silent no-op [saved], and only a round-trip
+    // through the real executor catches it.
+    const { TOOL_DEFS } = await import("../src/tool-defs");
+    const findTool = (name: string) => TOOL_DEFS.find((t) => t.name === name)!;
+    const dbPath = join(dbDir, "thatch.db");
+    // The config tools read the file beside THATCH_DB_PATH.
+    const prev = process.env.THATCH_DB_PATH;
+    process.env.THATCH_DB_PATH = dbPath;
+    try {
+      const setResult = await findTool("config_set").execute({ locutus: { enabled: false } }, {} as never);
+      expect(setResult).toContain("[saved]");
+      expect(setResult).toContain("enabled: false");
+      expect(JSON.parse(readFileSync(configFilePath(dbPath), "utf8"))).toEqual({
+        locutus: { enabled: false },
+      });
+
+      const getResult = await findTool("config_get").execute({ section: "locutus" }, {} as never);
+      expect(getResult).toContain("enabled: false");
+
+      // Null unsets; the section renders the default (on) again. The file
+      // keeps the emptied section (the same shape every section leaves).
+      await findTool("config_set").execute({ locutus: { enabled: null } }, {} as never);
+      expect(JSON.parse(readFileSync(configFilePath(dbPath), "utf8"))).toEqual({ locutus: {} });
+      const unsetResult = await findTool("config_get").execute({ section: "locutus" }, {} as never);
+      expect(unsetResult).toContain("enabled: <unset>");
     } finally {
       if (prev === undefined) delete process.env.THATCH_DB_PATH;
       else process.env.THATCH_DB_PATH = prev;

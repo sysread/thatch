@@ -10,6 +10,7 @@
 import { describe, test, expect, beforeEach, afterEach, setDefaultTimeout } from "bun:test";
 import { setup } from "../src/opencode/v2";
 import { saveConfig } from "../src/config";
+import { locutusNudge, opencodeToolName } from "../src/prompts";
 import {
   addedTools,
   compactionHook,
@@ -318,6 +319,26 @@ describe("locutus auto-fire via the prompt hook", () => {
     await seedLocutus("drafting a Slack post for the user", "short declarative sentences");
     const injections = await runTurn("ses_locutus_2", "completely unrelated topic about pasta shapes");
     expect(injections.find((p) => p.text?.includes("Drafting voice"))).toBeUndefined();
+  });
+
+  test("the profile preamble caps at 2000 characters with a disclosure", () => {
+    // The profile is the only unbounded component of an otherwise bounded
+    // nudge pipeline: past the cap it truncates and says so, pointing at
+    // config_get for the full text (a silent truncation would let the
+    // model believe it had seen the whole profile).
+    const longProfile = "x".repeat(2500);
+    const rendered = locutusNudge(
+      [{ confidence: 0.5, evidence_count: 0, matcher_description: "drafting anything", statement: "be terse" }],
+      opencodeToolName,
+      undefined,
+      longProfile,
+    );
+    if (!rendered.includes("profile truncated at 2000 characters")) {
+      throw new Error("truncation disclosure missing");
+    }
+    if (!rendered.includes("thatch_config_get")) throw new Error("disclosure does not name config_get");
+    if (!rendered.includes("x".repeat(2000))) throw new Error("capped preamble text missing");
+    if (rendered.includes("x".repeat(2100))) throw new Error("preamble exceeded the cap");
   });
 
   test("no locutus nudge when the engine is disabled in config", async () => {

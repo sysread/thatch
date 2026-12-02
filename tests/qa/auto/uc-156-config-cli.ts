@@ -97,8 +97,11 @@ const useCase: UseCase = {
       // saveConfig replaces wholesale; restore the pre-test config so
       // later use cases in this run start from the prior state.
       await saveConfig(before, dbPath);
-      return "PASS";
     }
+    // The PASS return lives OUTSIDE the finally: a return inside finally
+    // would swallow any thrown assertion, and the use case could never
+    // report FAIL - the success-without-running class.
+    return "PASS";
   },
 };
 

@@ -244,13 +244,14 @@ in `src/tool-defs.ts`; opencode-only tools (e.g. `get_session_info`) are
 filtered out by the MCP server. Individual tool behavior is documented in
 [memory-store.md](memory-store.md), [extraction.md](extraction.md),
 [prediction-engine.md](prediction-engine.md),
-[behavior-engine.md](behavior-engine.md), and
+[behavior-engine.md](behavior-engine.md),
+[locutus-engine.md](locutus-engine.md), and
 [deduplication.md](deduplication.md).
 
 The **nudge pipeline** (see [nudge-pipeline.md](nudge-pipeline.md)) runs
 in-process for opencode. For MCP hosts, it runs via the sideband socket---hook
-processes query the long-lived MCP server for memory matches, predictions, and
-behavior nudges through a Unix domain socket. See [sideband.md](sideband.md)
+processes query the long-lived MCP server for memory matches, predictions,
+behavior, and drafting-voice nudges through a Unix domain socket. See [sideband.md](sideband.md)
 for the socket protocol.
 
 The **extraction pipeline** (see [extraction.md](extraction.md)) uses an

@@ -96,6 +96,51 @@ export function buildExtractionStage(opts: {
 }
 
 /**
+ * The hooks-regime tier-2 nudge assembly: the four parallel sideband
+ * queries (recall, predictions, behaviors, locutus) and their rendered
+ * parts. Extracted from hook-commands so the arm wiring is unit-testable
+ * against a real sideband server - an edit that passes the wrong store
+ * set or drops the locutus gate previously failed no test. The sideband
+ * clients and prompt renderers load dynamically exactly as the command
+ * path did, so CLI startup cost is unchanged. The locutus arm scans only
+ * ["global"] (the drafting voice belongs to the person, not the repo)
+ * and joins the batch only when the engine is enabled.
+ */
+export async function buildSidebandNudgeParts(opts: {
+  sockPath: string;
+  promptText: string;
+  repo: string;
+  thresholds: { recall: number; predictions: number; behaviors: number; locutus: number };
+  locutusOn: boolean;
+  locutusProfile?: string;
+}): Promise<string[]> {
+  const { sidebandMatch, sidebandPredictions, sidebandBehaviors, sidebandLocutus } = await import("./sideband");
+  const { claudeRecallNudge, predictionNudge, behaviorNudge, locutusNudge, mcpToolName } = await import("./prompts");
+  const [matches, predictions, behaviors, locutusRules] = await Promise.all([
+    sidebandMatch(opts.sockPath, opts.promptText, [opts.repo, "global"], opts.thresholds.recall, 5),
+    sidebandPredictions(opts.sockPath, opts.promptText, [opts.repo, "global"], opts.thresholds.predictions, 5),
+    sidebandBehaviors(opts.sockPath, opts.promptText, [opts.repo, "global"], opts.thresholds.behaviors, 5),
+    opts.locutusOn
+      ? sidebandLocutus(opts.sockPath, opts.promptText, ["global"], opts.thresholds.locutus, 5)
+      : Promise.resolve(null),
+  ]);
+  const parts: string[] = [];
+  if (matches && matches.matches.length > 0) {
+    parts.push(claudeRecallNudge(matches.matches, matches.totalAbove));
+  }
+  if (predictions && predictions.items.length > 0) {
+    parts.push(predictionNudge(predictions.items, mcpToolName, predictions));
+  }
+  if (behaviors && behaviors.items.length > 0) {
+    parts.push(behaviorNudge(behaviors.items, mcpToolName, behaviors));
+  }
+  if (locutusRules && locutusRules.items.length > 0) {
+    parts.push(locutusNudge(locutusRules.items, mcpToolName, locutusRules, opts.locutusProfile));
+  }
+  return parts;
+}
+
+/**
  * The plugin regime's per-prompt stage: the bundled server runs this when
  * the mod calls the plugin_stage tool (one call per prompt.submit) - the
  * flush tiers without the one-shot hook process. Stamps the mod liveness
