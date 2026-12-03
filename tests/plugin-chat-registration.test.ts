@@ -24,6 +24,7 @@ import {
   continuesLastSessionId,
 } from "../src/index";
 import {
+  dbDir,
   makeContext,
   promptHook,
   queueEvent,
@@ -585,6 +586,125 @@ describe("-c startup chat registration (v2 session.list path)", () => {
     } finally {
       process.argv = argvSave;
       rmSync(configPath, { force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Durable parented gate (broadcast-wake-gap): Task-tool sub-agents carry a
+// parent link in the host session db, and they have no chat tool surface -
+// they can receive mail but never drain it, so a registered corpse is
+// re-nudged forever. Both auto-registration paths consult the durable
+// signal, not just the in-memory childToParent map.
+// ---------------------------------------------------------------------------
+
+/** Seeds a minimal opencode.db whose session_v2 marks `parented` ids with a
+ *  parent link. Only the columns parentedSessionIds queries exist. */
+function seedParentedFixture(path: string, parented: string[]): void {
+  const fixture = new Database(path);
+  fixture.exec(`CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text)`);
+  for (const id of parented) fixture.query("INSERT INTO session_v2 VALUES (?, 'ses_the_parent')").run(id);
+  fixture.close();
+}
+
+/** Saves OPENCODE_DB, points it at `path`, and returns the restore fn. */
+function withOpenCodeDb(path: string | undefined): () => void {
+  const saved = process.env.OPENCODE_DB;
+  if (path === undefined) delete process.env.OPENCODE_DB;
+  else process.env.OPENCODE_DB = path;
+  return () => {
+    if (saved === undefined) delete process.env.OPENCODE_DB;
+    else process.env.OPENCODE_DB = saved;
+  };
+}
+
+describe("durable parented gate on auto-registration", () => {
+  test("chat.message skips registration when the host db marks the session parented; a top-level control still registers", async () => {
+    const fixturePath = join(dbDir!, "parented-prompt.db");
+    seedParentedFixture(fixturePath, ["ses_pr_parented"]);
+    const restore = withOpenCodeDb(fixturePath);
+    try {
+      cleanup = (await setup(autoRegisterContext() as any)) as () => Promise<void>;
+      // The parented session's first prompt must not create a row.
+      await promptHook!({ sessionID: "ses_pr_parented", messageID: "msg_p1", prompt: { text: "review this plan" } });
+      expect(dbRow("ses_pr_parented")).toBeUndefined();
+      // Control: a top-level session (absent from the fixture = not
+      // parented) registers normally under the same fixture.
+      await promptHook!({ sessionID: "ses_pr_top", messageID: "msg_t1", prompt: { text: "hello" } });
+      expect(dbRow("ses_pr_top")).toBeDefined();
+    } finally {
+      restore();
+    }
+  });
+
+  test("an already-registered session's prompt still touches last_seen even when the host db marks it parented (no consult on the registered branch)", async () => {
+    cleanup = (await setup(autoRegisterContext() as any)) as () => Promise<void>;
+    // Register with NO host db (the harness default): first prompt creates
+    // the row via today's path.
+    await promptHook!({ sessionID: "ses_touch", messageID: "msg_1", prompt: { text: "hello" } });
+    const before = dbRow("ses_touch")!;
+    expect(before).toBeDefined();
+    // NOW point the host db at a fixture that marks this very session
+    // parented. The registered branch must not consult the host db: the
+    // prompt is the free heartbeat touch either way, and the row survives.
+    const fixturePath = join(dbDir!, "parented-touch.db");
+    seedParentedFixture(fixturePath, ["ses_touch"]);
+    const restore = withOpenCodeDb(fixturePath);
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      await promptHook!({ sessionID: "ses_touch", messageID: "msg_2", prompt: { text: "second prompt" } });
+      const after = dbRow("ses_touch")!;
+      expect(after).toBeDefined();
+      expect(after.last_seen >= before.last_seen).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  test("first idle does not register a session whose sessionGet reports parentID", async () => {
+    // The idle backstop piggybacks the durable check onto the sessionGet
+    // call it already makes for the title - a restart-wiped childToParent
+    // map cannot re-register a Task-tool child.
+    const parentedContext = makeContext({
+      get: async () => ({ title: "Lens: pattern and reuse", parentID: "ses_lens_parent" }),
+    });
+    cleanup = (await setup(parentedContext as any)) as () => Promise<void>;
+    await queueEvent(parentIdle("ses_lens_child"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(dbRow("ses_lens_child")).toBeUndefined();
+  });
+
+  test("the idle backstop deletes a parented corpse row an earlier leak registered", async () => {
+    // The fixture marks the corpse parented for the PROMPT path's durable
+    // consult (the idle path rides the mocked sessionGet instead).
+    const fixturePath = join(dbDir!, "parented-corpse.db");
+    seedParentedFixture(fixturePath, ["ses_lens_corpse"]);
+    const restore = withOpenCodeDb(fixturePath);
+    const parentedContext = makeContext({
+      get: async () => ({ title: "Lens: evidence audit", parentID: "ses_lens_parent" }),
+    });
+    try {
+      cleanup = (await setup(parentedContext as any)) as () => Promise<void>;
+      // The corpse: registered by the mapping-less race window before this
+      // fix, still carrying its row.
+      const corpseDb = new ThatchDB(process.env.THATCH_DB_PATH!);
+      corpseDb.registerChatSession("ses_lens_corpse", "sysread/thatch", "Lens: evidence audit", "opencode");
+      corpseDb.close();
+      expect(dbRow("ses_lens_corpse")).toBeDefined();
+      // The corpse never idles again in practice - this idle is the
+      // future-proofing path. The row must go, tombstoned "deleted" so no
+      // straggler auto-register resurrects it.
+      await queueEvent(parentIdle("ses_lens_corpse"));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(dbRow("ses_lens_corpse")).toBeUndefined();
+      expect(new ThatchDB(process.env.THATCH_DB_PATH!).hasChatLeaveTombstone("ses_lens_corpse")).toBe(true);
+      // And the durable gate blocks the resurrection attempt the cleared
+      // tombstone would otherwise allow (the tombstone is rejoinable by
+      // design; the parented consult is what holds the line).
+      await promptHook!({ sessionID: "ses_lens_corpse", messageID: "msg_z", prompt: { text: "hello" } });
+      expect(dbRow("ses_lens_corpse")).toBeUndefined();
+    } finally {
+      restore();
     }
   });
 });

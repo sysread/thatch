@@ -3531,7 +3531,15 @@ const chatBroadcastDef: ToolDef = {
       `recipients: ${result.recipients.length > 0 ? result.recipients.map((r) => r.name).join(", ") : "(none)"}`,
     ];
     if (result.parts > 1) lines.push(`sent as ${result.parts} parts per recipient (the body exceeded ${CHAT_SPLIT_PART_LEN} characters and was auto-split)`);
-    if (result.skipped.length > 0) lines.push(`skipped (stale or no open tab): ${result.skipped.map((s) => s.name).join(", ")}`);
+    if (result.skipped.length > 0) {
+      // "sub-agent" skips are not stale/tab artifacts - name the class so
+      // the sender is not told a wake was lost when the recipient can
+      // never read mail at all.
+      const subAgents = result.skipped.filter((s) => s.reason === "sub-agent");
+      const other = result.skipped.filter((s) => s.reason !== "sub-agent");
+      if (subAgents.length > 0) lines.push(`skipped (sub-agent sessions - no chat tools, cannot read mail): ${subAgents.map((s) => s.name).join(", ")}`);
+      if (other.length > 0) lines.push(`skipped (stale or no open tab): ${other.map((s) => s.name).join(", ")}`);
+    }
     if (result.deduped > 0) lines.push(`duplicate suppressed: an identical broadcast sent moments ago is still UNREAD at ${result.deduped} recipient${result.deduped === 1 ? "" : "s"} - the original delivery stands; the same body delivers again to a recipient once they have read it`);
     return (
       lines.join("\n") +

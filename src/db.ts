@@ -9,6 +9,7 @@ import {
 import { BehaviorEngine } from "./behavior";
 import { LocutusEngine } from "./locutus";
 import { ChatStore, type ChatHostKind, type ChatWorktreeKind, type LeaveTombstoneReason } from "./chat";
+import { parentedSessionIds } from "./session-db";
 import { PREDICTION_K, PREDICTION_P0, PREDICTION_W_SOFT } from "./scoring-engine";
 import type { RepoPathCache, RepoPathRow } from "./git";
 import type { NotifyChannel, NotifyJournalEntry, NotifyJournalRow } from "./notify";
@@ -150,14 +151,23 @@ export class ThatchDB {
   // resumableSessionIds in src/session-db.ts). Optional: unwired means
   // every stale row stays skipped, the fan-out's conservative default.
   #chatResumableSessions?: (sessionIDs: string[]) => Set<string>;
+  /** Test/QA override for the parented-Task-tool-child consult (production:
+   *  parentedSessionIds in src/session-db.ts). Null-returning overrides keep
+   *  the fan-out's fail-open direction (skip nothing). */
+  #chatParentedSessions?: (sessionIDs: string[]) => Set<string> | null;
 
   constructor(
     path: string,
-    opts: { chatOpenTabs?: () => ReadonlySet<string>; chatResumableSessions?: (sessionIDs: string[]) => Set<string> } = {},
+    opts: {
+      chatOpenTabs?: () => ReadonlySet<string>;
+      chatResumableSessions?: (sessionIDs: string[]) => Set<string>;
+      chatParentedSessions?: (sessionIDs: string[]) => Set<string> | null;
+    } = {},
   ) {
     this.#path = path;
     this.#chatOpenTabs = opts.chatOpenTabs;
     this.#chatResumableSessions = opts.chatResumableSessions;
+    this.#chatParentedSessions = opts.chatParentedSessions;
     this.#open();
   }
 
@@ -240,7 +250,10 @@ export class ThatchDB {
     this.#predictionsStore = new PredictionEngine(db);
     this.#behaviorsStore = new BehaviorEngine(db);
     this.#locutusStore = new LocutusEngine(db);
-    this.#chatStore = new ChatStore(db, { resumableSessions: this.#chatResumableSessions });
+    this.#chatStore = new ChatStore(db, {
+      resumableSessions: this.#chatResumableSessions,
+      parentedSessions: this.#chatParentedSessions ?? parentedSessionIds,
+    });
     this.#initSchema();
   }
 
@@ -1699,6 +1712,19 @@ export class ThatchDB {
 
   pruneStaleChatAuto(cutoff: string) {
     return this.#chat.pruneStaleAuto(cutoff);
+  }
+
+  pruneParentedChatAuto(): number {
+    // Consult the host db over the FULL auto-registered roster - the TTL
+    // prune's stale-only candidate set structurally cannot see corpse rows
+    // a hosted set keeps heartbeated fresh. Null (unreadable host db)
+    // deletes nothing: verification only ever narrows.
+    const consult = this.#chatParentedSessions ?? parentedSessionIds;
+    const roster = this.#chat.list().filter((row) => row.host_kind === "opencode").map((row) => row.session_id);
+    if (roster.length === 0) return 0;
+    const parented = consult(roster);
+    if (!parented || parented.size === 0) return 0;
+    return this.#chat.pruneParentedAuto([...parented]);
   }
 
   hasChatLeaveTombstone(sessionID: string) {

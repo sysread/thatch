@@ -1199,3 +1199,123 @@ describe("chat list machine-readable roster (issue #23)", () => {
     expect(row.session_id).toBe(mcpRowID);
   });
 });
+
+describe("broadcast parented-sub-agent skip (broadcast-wake-gap)", () => {
+  // Task-tool sub-agents carry a parent link in the host session db and
+  // have no chat tool surface: mail to them queues and re-nudges forever,
+  // never read. The fan-out consults the durable parented signal once per
+  // broadcast and skips those rows on BOTH paths, before the stale/fresh
+  // split - a hosted corpse is heartbeated FRESH, so the consult must see
+  // fresh rows too.
+
+  test("tool path skips parented rows (fresh or queued) with the sub-agent reason; the consult sees fresh rows", () => {
+    reg("ses_a", "alice");
+    reg("ses_lens", "lens-corpse");
+    reg("ses_r", "returns");
+    raw.run("UPDATE chat_sessions SET last_seen = '2020-01-01T00:00:00Z' WHERE session_id = 'ses_r'");
+    // alice has the open tab; lens-corpse is FRESH (the hosted-corpse
+    // shape) and parented; returns is stale-but-resumable and parented.
+    openTabsFixture = new Set(["ses_a"]);
+    let consulted: string[] = [];
+    const withCheck = new ThatchDB(dbPath, {
+      chatResumableSessions: (ids) => new Set(ids.filter((id) => id === "ses_r")),
+      chatParentedSessions: (ids) => {
+        consulted = ids;
+        return new Set(["ses_lens", "ses_r"]);
+      },
+    });
+    try {
+      const result = withCheck.broadcastChatMessage("ses_a", "intake desk words");
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.recipients.map((r) => r.name)).toEqual([]);
+      // The consult covered FRESH rows (ses_lens) as well as the stale
+      // one - the neighboring resumable consult's stale-only filter must
+      // not be copied here. The sender is never consulted.
+      expect(consulted.slice().sort()).toEqual(["ses_lens", "ses_r"]);
+      expect(result.skipped).toEqual([
+        { name: "lens-corpse-00001", project: "p", reason: "sub-agent" },
+        { name: "returns-00001", project: "p", reason: "sub-agent" },
+      ]);
+      expect(withCheck.unreadChatCount("ses_lens")).toBe(0);
+      expect(withCheck.unreadChatCount("ses_r")).toBe(0);
+    } finally {
+      withCheck.close();
+    }
+  });
+
+  test("CLI --closed delivers to closed fresh rows but still skips parented ones", () => {
+    reg("ses_b", "bob");
+    reg("ses_lens", "lens-corpse");
+    // No tab provider: both rows are RECENT (fresh, no open tab). --closed
+    // includes bob; the parented corpse stays out with its own reason.
+    const noTabs = new ThatchDB(dbPath, {
+      chatParentedSessions: (ids) => new Set(ids.filter((id) => id === "ses_lens")),
+    });
+    try {
+      const result = noTabs.broadcastChatMessageFromUser("anyone there?", { senderName: "cli user", includeClosed: true });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.recipients.map((r) => r.name)).toEqual(["bob-00001"]);
+      expect(result.skipped).toEqual([{ name: "lens-corpse-00001", project: "p", reason: "sub-agent" }]);
+      expect(noTabs.unreadChatCount("ses_lens")).toBe(0);
+    } finally {
+      noTabs.close();
+    }
+  });
+
+  test("CLI default audience: a stale parented corpse reports sub-agent, not stale (default)", () => {
+    reg("ses_lens", "lens-corpse");
+    raw.run("UPDATE chat_sessions SET last_seen = '2020-01-01T00:00:00Z' WHERE session_id = 'ses_lens'");
+    // The default audience excludes stale rows wholesale; a parented
+    // corpse leaves that bucket by design - it would never read the mail
+    // even if --stale included it, so the report names the real reason
+    // (per-project line), not a flag hint that would widen uselessly.
+    const withCheck = new ThatchDB(dbPath, {
+      chatParentedSessions: (ids) => new Set(ids.filter((id) => id === "ses_lens")),
+    });
+    try {
+      const result = withCheck.broadcastChatMessageFromUser("fleet note", { senderName: "cli user" });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.recipients).toEqual([]);
+      expect(result.skipped).toEqual([{ name: "lens-corpse-00001", project: "p", reason: "sub-agent" }]);
+    } finally {
+      withCheck.close();
+    }
+  });
+
+  test("an explicit (non-parented-consulting) caller and a null consult keep today's behavior", () => {
+    reg("ses_a", "alice");
+    reg("ses_lens", "lens-corpse");
+    openTabsFixture = new Set(["ses_a"]);
+    // Null consult = cannot verify: skip nothing, deliver as before the
+    // check existed (both consumers' fail-open direction).
+    const withNull = new ThatchDB(dbPath, { chatParentedSessions: () => null });
+    try {
+      const result = withNull.broadcastChatMessage("ses_a", "agent words");
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      // The sender never receives; the null consult adds no new skips.
+      expect(result.recipients).toEqual([]);
+      // Null consult skips nothing EXTRA - the tool path's own open-tab
+      // requirement still applies to the fresh tab-less corpse.
+      expect(result.skipped).toEqual([{ name: "lens-corpse-00001", project: "p", reason: "no open tab" }]);
+      expect(withNull.unreadChatCount("ses_lens")).toBe(0);
+    } finally {
+      withNull.close();
+    }
+    // And an empty consult (verifiably nothing parented) skips nothing
+    // beyond the tool path's own open-tab rule.
+    const withEmpty = new ThatchDB(dbPath, { chatParentedSessions: () => new Set<string>() });
+    try {
+      const result = withEmpty.broadcastChatMessage("ses_a", "agent words again");
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.recipients).toEqual([]);
+      expect(result.skipped).toEqual([{ name: "lens-corpse-00001", project: "p", reason: "no open tab" }]);
+    } finally {
+      withEmpty.close();
+    }
+  });
+});

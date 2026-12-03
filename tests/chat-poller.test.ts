@@ -1314,3 +1314,82 @@ describe("chat name reclaim after reap", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("the hourly sweep's parented-corpse cleanup (broadcast-wake-gap)", () => {
+  // Task-tool sub-agent corpses are heartbeated FRESH by a hosted set, so
+  // the TTL prune's stale-only candidate set structurally cannot see them.
+  // The sweep's parented cleanup consults the host db over the FULL auto
+  // roster instead and deletes those rows plus their unread mail.
+
+  test("pruneParentedChatAuto on the real store deletes a fresh-hosted parented row and its unread mail, leaves top-level rows alone", async () => {
+    reg("ses_a", "alice");
+    reg("ses_top", "top-level");
+    reg("ses_lens", "lens-corpse");
+    // The corpse is FRESH (the hosted-corpse shape) and carries unread
+    // broadcast mail; the top-level row is fresh and clean.
+    db.sendChatMessage("ses_a", "lens-corpse-00001", "intake desk note");
+    expect(db.unreadChatCount("ses_lens")).toBe(1);
+    // The host db knows ses_lens is parented; ses_top is not.
+    const sweeping = new ThatchDB(dbPath, {
+      chatParentedSessions: (ids) => new Set(ids.filter((id) => id === "ses_lens")),
+    });
+    try {
+      const deleted = sweeping.pruneParentedChatAuto();
+      expect(deleted).toBe(1);
+      expect(sweeping.findChatSession("ses_lens")).toBeNull();
+      expect(sweeping.findChatSession("ses_top")).toBeDefined();
+      // The corpse's unread mail died with the row - the re-nudge
+      // machinery has nothing left to fire on.
+      expect(sweeping.unreadChatCount("ses_lens")).toBe(0);
+      // The name claim is recorded (the never-reuse invariant holds for
+      // every delete path, even ones that can never re-register).
+      const claim = raw.query("SELECT session_id FROM chat_name_claims WHERE name = 'lens-corpse-00001'").get() as any;
+      expect(claim?.session_id).toBe("ses_lens");
+    } finally {
+      sweeping.close();
+    }
+  });
+
+  test("an unreadable host-db consult deletes nothing (fail-open)", async () => {
+    reg("ses_lens2", "lens-corpse");
+    const sweeping = new ThatchDB(dbPath, { chatParentedSessions: () => null });
+    try {
+      expect(sweeping.pruneParentedChatAuto()).toBe(0);
+      expect(sweeping.findChatSession("ses_lens2")).toBeDefined();
+    } finally {
+      sweeping.close();
+    }
+  });
+
+  test("the poller's hourly sweep calls the parented cleanup after the TTL prune", async () => {
+    const calls: string[] = [];
+    const sweepPoller = new ChatPoller({
+      store: {
+        heartbeatChatSessions: () => {},
+        pendingChatNotifications: (ids, cutoff) => db.pendingChatNotifications(ids, cutoff),
+        markChatDelivered: (ids) => db.markChatDelivered(ids),
+        recordChatWake: (to) => db.recordChatWake(to),
+        chatWakeCount: (to, cutoff) => db.chatWakeCount(to, cutoff),
+        pruneStaleChatAuto: (_cutoff) => {
+          calls.push("ttl");
+          return 0;
+        },
+        pruneParentedChatAuto: () => {
+          calls.push("parented");
+          return 0;
+        },
+      },
+      hostedSessions: () => [],
+      deliver: async () => {},
+      canDeliver: () => true,
+      pollIntervalMs: 60_000,
+    });
+    // First poll sweeps immediately (#lastPrune starts at 0); the parented
+    // cleanup rides the same hourly gate, after the TTL prune.
+    await sweepPoller.poll();
+    expect(calls).toEqual(["ttl", "parented"]);
+    await sweepPoller.poll();
+    expect(calls).toEqual(["ttl", "parented"]);
+    sweepPoller.dispose();
+  });
+});

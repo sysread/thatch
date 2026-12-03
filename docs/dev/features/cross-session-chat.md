@@ -109,6 +109,45 @@ the 7-day auto-row TTL; session ids are never reused, so an expired
 marker cannot resurrect a row. Explicit `chat_register` is unaffected:
 a model deliberately joining the directory is never machinery.
 
+### Parented sessions never auto-register (the machinery-marker gap)
+
+The machinery marker needs a plugin-side creation moment, so it covers
+extraction children only. Task-tool sub-agents - opencode's explore-type
+reviewers (plan-refinement lenses, QA reviewers) - are created by the
+HOST, carry a real title, and have no chat tool surface: they can
+receive mail but never drain it. Their durable signal is the host
+session database's `parent_id` column (session_v2, with a v1 `session`
+fallback): non-null marks a Task-tool child; every top-level session -
+the user's sessions AND `thatch_session_tab` subordinates (the spawn
+flow creates them with no parent link) - reads null. This is the same
+signal the strand sweep already trusts for the same distinction
+(`planStrandActions`, src/runtime.ts). Both auto-register paths consult
+it:
+
+- The prompt path consults only when the session has NO row yet (the
+  idempotent re-register of a registered session is the free mid-turn
+  heartbeat touch, and it must not pay a host-db consult per prompt).
+  Parented -> no row, no toast. A null consult (unreadable host db)
+  fails closed: registration skips that turn and retries on the next
+  prompt. A missing host db verifies "nothing is parented" and
+  registers as before.
+- The idle backstop reads `parentID` off the `sessionGet` call it
+  already makes for the title (no extra consult; live-probed that the
+  v2 SessionInfo carries it). It also deletes a parented session's
+  corpse row - future-proofing only, since a finished sub-agent never
+  idles again.
+
+The hourly sweep does the cleanup that matters: `pruneParentedChatAuto`
+(the poller's ChatPollerStore seam) consults the parented signal over
+the FULL auto-registered roster - not the TTL prune's stale-only
+candidate set, which structurally cannot see corpse rows a hosted set
+keeps heartbeated fresh - and deletes the parented rows, their name
+claims recorded first, plus their unread mail, inside one transaction.
+This replaced the manual SQL surgery the 2026-10-07 extraction-corpse
+cleanup needed. Explicit `chat_register` is untouched: the gate covers
+auto paths only, and no parented session has chat tools to register
+with anyway.
+
 ### Startup registration and reclaim
 
 A session continued via `opencode -s <id>` gets no event when it comes
@@ -268,7 +307,16 @@ the top of the result teaches the paging call, and ids make it exact.
 
 `chat_broadcast` posts one message to every other registered session at
 once, one inbox row per recipient per part - the existing wake machinery
-(grouping, gating, rate cap) treats each as ordinary mail. Fresh opencode
+(grouping, gating, rate cap) treats each as ordinary mail. PARENTED
+sessions (Task-tool sub-agents, detected by the host db's parent_id -
+see the registration section) skip outright with reason "sub-agent":
+they have no chat tool surface, so mail to them would queue and
+re-nudge forever, never read. The consult runs once per broadcast over
+every in-scope opencode-kind row - FRESH rows included, because a
+corpse row inside a hosted set is heartbeated fresh forever - and sits
+BEFORE the stale/fresh split, so no audience flag re-admits a session
+that can never read. A null consult (unreadable host db) skips
+nothing: verification only ever narrows the audience. Fresh opencode
 rows are skipped and reported unless they are OPEN (fresh heartbeat AND a
 tab open now, per the open-tab reader below): a fresh-but-tab-less
 session's wake can be swallowed without running a turn, so messaging it

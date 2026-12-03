@@ -236,6 +236,71 @@ export function resumableSessionIds(sessionIDs: string[]): Set<string> {
   return dirs ? new Set(Object.keys(dirs)) : new Set();
 }
 
+/**
+ * Which of these session ids opencode knows as CHILD sessions - the
+ * parented check behind the chat sub-agent gates (registration, broadcast
+ * fan-out, sweep corpse cleanup). A non-null `parent_id` marks a
+ * Task-tool sub-agent: a session spawned without any chat tool surface,
+ * which can receive mail but never drain it. Top-level sessions - the
+ * user's sessions and thatch_session_tab subordinates alike (the spawn
+ * flow creates them with no parent link, src/opencode/v2.ts) - never
+ * appear here. The same signal `planStrandActions` already trusts for the
+ * same child-vs-top-level distinction (src/runtime.ts).
+ *
+ * Prefers the v2 `session_v2` table and falls back to the v1 `session`
+ * table when the database predates it (the enumerateSweepSessions
+ * precedent - unlike sessionDirectories, whose v1 answer is deliberately
+ * empty, parentedness must be readable on v1 hosts too). A MISSING
+ * database returns {} (no sessions exist, so nothing can be parented -
+ * callers proceed exactly as before the check existed); an unreadable or
+ * schema-drifted database returns null ("cannot verify") - callers fail
+ * closed on registration (skip it; the next prompt retries) and fail open
+ * on fan-out and sweep (today's behavior), so verification can only ever
+ * narrow an audience, never widen one. Unlike resumableSessionIds above,
+ * null is deliberately NOT collapsed into the empty set: the callers'
+ * fail directions differ, and flattening them would silently invert the
+ * registration gate.
+ *
+ * Ids absent from the consulted table are simply not parented - an id
+ * this database does not know cannot be a child of anything it knows.
+ */
+export function parentedSessionIds(sessionIDs: string[]): Set<string> | null {
+  if (sessionIDs.length === 0) return new Set();
+  const dbPath = resolveOpencodeDbPath();
+  // No database file at all: no sessions exist on this host, so no id can
+  // be parented. Distinct from the unreadable case below.
+  if (!dbPath) return new Set();
+  let db: Database;
+  try {
+    db = new Database(dbPath, { readonly: true });
+  } catch {
+    return null;
+  }
+  try {
+    const v2 = hasV2SessionTables(db);
+    const table = v2 ? "session_v2" : "session";
+    const out = new Set<string>();
+    // Chunked: the sweep feeds this the full auto-registered roster, the
+    // one input that grows unbounded. 500 stays far under SQLite's
+    // host-parameter limit on every build this ships on.
+    for (let i = 0; i < sessionIDs.length; i += 500) {
+      const chunk = sessionIDs.slice(i, i + 500);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = db
+        .query(
+          `SELECT id FROM ${table} WHERE id IN (${placeholders}) AND parent_id IS NOT NULL AND parent_id != ''`,
+        )
+        .all(...chunk) as { id: string }[];
+      for (const r of rows) out.add(r.id);
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
 export interface SessionRow {
   id: string;
   title: string;

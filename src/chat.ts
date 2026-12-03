@@ -760,16 +760,18 @@ export interface BroadcastRecipient {
 }
 
 /** A row the fan-out did NOT deliver to, with the reason it was left
- *  out: "stale" (host process gone), "no open tab" (wake not
- *  reliably deliverable; only possible when the caller requires an
- *  open tab), "closed tab" (fresh row with no open tab, excluded by
+ *  out: "stale" (host process gone and opencode has forgotten the
+ *  session), "no open tab" (wake not reliably deliverable; only
+ *  possible when the caller requires an open tab), "sub-agent"
+ *  (parented Task-tool child - no chat tool surface, can never drain
+ *  an inbox), "closed tab" (fresh row with no open tab, excluded by
  *  the CLI's default audience), or "stale (default)" (stale row
  *  excluded by the CLI's default audience - the resumability consult
  *  did not even run). The two default-audience reasons are gating,
  *  not delivery failures, so the report renders them as aggregate
  *  flag-hint lines instead of per-project counts. */
 export interface BroadcastSkip extends BroadcastRecipient {
-  reason: "stale" | "no open tab" | "closed tab" | "stale (default)";
+  reason: "stale" | "no open tab" | "sub-agent" | "closed tab" | "stale (default)";
 }
 
 export interface BroadcastResult {
@@ -921,10 +923,25 @@ export class ChatStore {
    *  which is what an unreadable host db yields - keeps every stale row
    *  skipped: the fan-out's behavior before the check existed. */
   #resumableSessions?: (sessionIDs: string[]) => Set<string>;
+  /** The parented-session check for broadcast fan-out: which session ids
+   *  the host database knows as Task-tool sub-agents (parent_id set -
+   *  production wiring is parentedSessionIds in src/session-db.ts). These
+   *  sessions have no chat tool surface and can never drain an inbox, so
+   *  the fan-out skips them outright. Unwired - or returning null, which
+   *  is what an unreadable host db yields - skips nothing: verification
+   *  only ever narrows the audience. */
+  #parentedSessions?: (sessionIDs: string[]) => Set<string> | null;
 
-  constructor(db: Database, opts: { resumableSessions?: (sessionIDs: string[]) => Set<string> } = {}) {
+  constructor(
+    db: Database,
+    opts: {
+      resumableSessions?: (sessionIDs: string[]) => Set<string>;
+      parentedSessions?: (sessionIDs: string[]) => Set<string> | null;
+    } = {},
+  ) {
     this.#db = db;
     this.#resumableSessions = opts.resumableSessions;
+    this.#parentedSessions = opts.parentedSessions;
   }
 
   /**
@@ -1187,6 +1204,57 @@ export class ChatStore {
     // title guard in the registration paths covers the residue).
     this.#db.run("DELETE FROM chat_machinery WHERE created_at < ?", [cutoff]);
     return result.changes;
+  }
+
+  /**
+   * Deletes the given auto-registered directory rows - the hourly sweep's
+   * parented-corpse cleanup. Task-tool sub-agents (host db parent_id set)
+   * can never drain an inbox, so any chat row one carries is a corpse:
+   * registered, heartbeated fresh by a hosted set, and re-nudged on every
+   * broadcast it can never read. The caller (the poller's hourly sweep,
+   * wired through ThatchDB's chatParentedSessions -> parentedSessionIds)
+   * has already consulted the host db; this method only deletes.
+   *
+   * Unlike unregister(), the name bindings of the deleted rows are
+   * RECORDED (the pruneStaleAuto pattern) even though a parented session
+   * can never re-register through the durable parented gate: the claim
+   * row keeps the never-reuse invariant uniform for every delete path.
+   * Unread mail addressed to the deleted rows dies with them - a corpse
+   * never reads it, and leaving it would keep the re-nudge machinery
+   * firing (harmlessly, post-delete, but pointlessly) until the TTL
+   * reaper got around to it. Transaction-wrapped: multiple plugin
+   * instances run this sweep hourly against the shared chat db, and the
+   * claim/row/mail triple must not interleave with another instance's
+   * pass.
+   * Returns the number of directory rows deleted.
+   */
+  pruneParentedAuto(sessionIDs: string[]): number {
+    if (sessionIDs.length === 0) return 0;
+    const marks = sessionIDs.map(() => "?").join(",");
+    let deleted = 0;
+    this.#db.transaction(() => {
+      const dying = this.#db
+        .query(`SELECT session_id, name FROM chat_sessions WHERE auto = 1 AND session_id IN (${marks})`)
+        .all(...sessionIDs) as any[];
+      if (dying.length === 0) return;
+      const result = this.#db.run(`DELETE FROM chat_sessions WHERE auto = 1 AND session_id IN (${marks})`, sessionIDs);
+      deleted = result.changes;
+      for (const row of dying) {
+        this.#db.run(
+          "INSERT INTO chat_name_claims (name, session_id) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET session_id = excluded.session_id",
+          [row.name, row.session_id],
+        );
+      }
+      // Unread mail TO the dying rows dies with them. The dying ids are
+      // captured BEFORE the delete above - the chat_sessions rows are
+      // already gone, so a subquery would find nothing.
+      const dyingMarks = dying.map(() => "?").join(",");
+      this.#db.run(
+        `DELETE FROM chat_messages WHERE read_at IS NULL AND to_session IN (${dyingMarks})`,
+        dying.map((row) => row.session_id),
+      );
+    })();
+    return deleted;
   }
 
   list(): ChatSessionRow[] {
@@ -1452,6 +1520,28 @@ export class ChatStore {
       );
       if (staleInScope.length > 0) resumable = this.#resumableSessions(staleInScope.map((r) => r.session_id));
     }
+    // Parented-Task-tool-child consult, ONE batched call per broadcast
+    // over every in-scope opencode-kind row. Unlike the stale scan above,
+    // this must cover FRESH rows too: sub-agent corpse rows kept in a
+    // hosted set are heartbeated fresh forever, and they are exactly the
+    // rows that must not receive mail. (Every row minted today carries
+    // auto=1 - register() marks them all - so no separate auto filter
+    // exists at this layer; the sweep's cleanup filters auto=1 in SQL.) A
+    // null consult (unreadable host db) skips nothing - verification only
+    // narrows.
+    let parented = new Set<string>();
+    if (this.#parentedSessions) {
+      const candidates = rows.filter(
+        (row) =>
+          row.session_id !== sender.sessionID &&
+          row.host_kind === "opencode" &&
+          (!projects || (row.project !== null && projects.includes(row.project))),
+      );
+      if (candidates.length > 0) {
+        const consult = this.#parentedSessions(candidates.map((r) => r.session_id));
+        if (consult) parented = consult;
+      }
+    }
     // One transaction: a crash mid-loop rolls the whole fan-out back
     // instead of leaving a partial broadcast where some recipients got the
     // message and others silently did not.
@@ -1466,7 +1556,9 @@ export class ChatStore {
           outOfScope.push({ name: row.name, project: row.project });
           continue;
         }
-        // Skip classes for opencode rows. The CLI's default audience is
+        // Skip classes for opencode rows. PARENTED rows (Task-tool
+        // sub-agents) skip first - see the check below. The CLI's default
+        // audience is
         // ACTIVE only (Jeff's 2026-11-16 ruling: a Monday broadcast hit
         // 264 of 398 sessions, most of them dead or tab-closed), so the
         // two non-active classes are gated: STALE rows are excluded
@@ -1484,6 +1576,16 @@ export class ChatStore {
         // next prompt, so it always receives - even a stale one, whose
         // mail-check still fires at its next prompt.
         if (row.host_kind === "opencode") {
+          // Parented sub-agent check BEFORE the stale/fresh split: a
+          // Task-tool child has no chat tool surface, so it can never
+          // drain an inbox - queued-or-not, fresh-or-stale, the wake
+          // would be a wasted turn. This shifts a stale corpse from the
+          // "stale (default)" bucket to the per-project "sub-agent" line
+          // by design.
+          if (parented.has(row.session_id)) {
+            skipped.push({ name: row.name, project: row.project, reason: "sub-agent" });
+            continue;
+          }
           if (isStale(row)) {
             if (!includeStale) {
               skipped.push({ name: row.name, project: row.project, reason: "stale (default)" });
@@ -2646,6 +2748,13 @@ export interface ChatPollerStore {
   /** Hourly TTL prune of auto-registered directory rows (and the mail that
    *  can no longer reach a reader). Optional so test fakes stay minimal. */
   pruneStaleChatAuto?(cutoff: string): number;
+  /** Deletes parented auto rows (Task-tool sub-agent corpses: parent_id
+   *  set in the host db, so no chat tool surface, never drainable) plus
+   *  their unread mail. Consults the host db internally over the FULL
+   *  auto roster - the TTL prune's candidate set cannot see fresh-forever
+   *  corpses - and deletes nothing when the host db is unreadable.
+   *  Optional so test fakes stay minimal. */
+  pruneParentedChatAuto?(): number;
   /** Drops wake rows fully outside the budget window; the hourly sweep
    *  calls this. Optional so test fakes stay minimal. */
   pruneChatWakes?(cutoff: string): void;
@@ -2929,6 +3038,15 @@ export class ChatPoller {
         // Same sweep drops wake rows outside the rolling budget window, so
         // chat_wakes stays an hour of accounting rather than a history.
         this.#opts.store.pruneChatWakes?.(isoMinutesAgo(60));
+        // Same sweep deletes parented auto rows (Task-tool sub-agent
+        // corpses): registered, heartbeated fresh by a hosted set, never
+        // drainable. The candidate set is the FULL auto roster - the TTL
+        // filter above structurally cannot see fresh-forever corpses. The
+        // implementation consults the injected host-db lookup and deletes
+        // nothing on a null result (unreadable host db). Replaces the
+        // manual SQL surgery the 2026-10-07 extraction-corpse cleanup
+        // needed.
+        this.#opts.store.pruneParentedChatAuto?.();
       }
       await this.#checkSwallows();
     } catch (err) {

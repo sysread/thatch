@@ -13,7 +13,11 @@ first user message arrives (before the assistant responds), and a session
 resumed with `opencode -c` or `opencode -s <id>` is back in the directory
 at harness start with its old name. Sessions thatch itself creates in the
 background - like the fact-extraction runs - are machinery, not chat
-participants, and never appear in the roster. Names are assigned by thatch, never chosen: a name drawn from a
+participants, and never appear in the roster. Spawned sub-agents (opencode
+Task-tool reviewers, plan-refinement lenses) never appear either: the
+host session database marks them as children, they have no chat tools, and
+thatch keeps them out of the directory so broadcasts can never wake them
+into a turn they cannot act on. Names are assigned by thatch, never chosen: a name drawn from a
 built-in pool plus a counter (`al-go-rithm-00001`). The counter only ever
 increments, so a name is
 minted exactly once per machine - pruning an old session never reissues its
@@ -94,7 +98,12 @@ A stale session is checked against the opencode session database: one that
 can still be resumed gets the message queued in its inbox for its next
 run, and one that is gone is skipped. With opencode tabs disabled,
 broadcasts reach only MCP sessions - that is the honest reading of
-"no tab signal", never a false fan-out.
+"no tab signal", never a false fan-out. Sub-agent sessions (opencode
+Task-tool reviewers and other spawned children) are skipped under every
+flag and reported as "sub-agent": they have no chat tools, so they could
+never read the mail - and they never appear in the roster in the first
+place. Your `thatch session tab` subordinates are ordinary top-level
+sessions and are never affected by this.
 
 ## Watching the conversation
 

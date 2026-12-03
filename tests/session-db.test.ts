@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -8,6 +8,7 @@ import {
   resolveOpencodeDbPath,
   mostRecentTopLevelSessionId,
   enumerateSweepSessions,
+  parentedSessionIds,
   partToTimelineEntry,
   partToTranscriptEntries,
 } from "../src/session-db";
@@ -354,5 +355,102 @@ describe("session tool defs", () => {
     const parsed = JSON.parse(result) as Record<string, unknown>;
     expect(parsed.role).toBe("assistant");
     expect((parsed.parts as unknown[]).length).toBe(3);
+  });
+});
+
+describe("parentedSessionIds", () => {
+  test("returns parented v2 ids only; top-level and unknown ids are not parented", () => {
+    const pPath = join(dbDir, "parented-v2.db");
+    const p = new Database(pPath);
+    p.exec(`CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text)`);
+    p.query("INSERT INTO session_v2 VALUES ('ses_top', NULL)").run();
+    p.query("INSERT INTO session_v2 VALUES ('ses_top_empty', '')").run();
+    p.query("INSERT INTO session_v2 VALUES ('ses_child', 'ses_top')").run();
+    p.close();
+
+    const saved = process.env.OPENCODE_DB;
+    process.env.OPENCODE_DB = pPath;
+    try {
+      const result = parentedSessionIds(["ses_top", "ses_top_empty", "ses_child", "ses_unknown"]);
+      expect(result).not.toBeNull();
+      expect([...result!]).toEqual(["ses_child"]);
+    } finally {
+      if (saved === undefined) delete process.env.OPENCODE_DB;
+      else process.env.OPENCODE_DB = saved;
+    }
+  });
+
+  test("falls back to the v1 session table when v2 tables are absent", () => {
+    const pPath = join(dbDir, "parented-v1.db");
+    const p = new Database(pPath);
+    p.exec(`CREATE TABLE session (id text PRIMARY KEY, parent_id text)`);
+    p.query("INSERT INTO session VALUES ('ses_v1_top', NULL)").run();
+    p.query("INSERT INTO session VALUES ('ses_v1_child', 'ses_v1_top')").run();
+    p.close();
+
+    const saved = process.env.OPENCODE_DB;
+    process.env.OPENCODE_DB = pPath;
+    try {
+      const result = parentedSessionIds(["ses_v1_top", "ses_v1_child"]);
+      expect(result).not.toBeNull();
+      expect([...result!]).toEqual(["ses_v1_child"]);
+    } finally {
+      if (saved === undefined) delete process.env.OPENCODE_DB;
+      else process.env.OPENCODE_DB = saved;
+    }
+  });
+
+  test("missing db means no sessions exist: empty set, not null", () => {
+    // The registration gate's register-as-today branch depends on this
+    // distinction: a fresh machine (or the isolated test harness) verifies
+    // "nothing is parented", it does not fail closed.
+    const saved = process.env.OPENCODE_DB;
+    process.env.OPENCODE_DB = join(dbDir, "no-such-opencode.db");
+    try {
+      const result = parentedSessionIds(["ses_whatever"]);
+      expect(result).not.toBeNull();
+      expect(result!.size).toBe(0);
+    } finally {
+      if (saved === undefined) delete process.env.OPENCODE_DB;
+      else process.env.OPENCODE_DB = saved;
+    }
+  });
+
+  test("unreadable db returns null: cannot verify", () => {
+    const pPath = join(dbDir, "parented-corrupt.db");
+    writeFileSync(pPath, "this is not a sqlite database");
+    const saved = process.env.OPENCODE_DB;
+    process.env.OPENCODE_DB = pPath;
+    try {
+      expect(parentedSessionIds(["ses_x"])).toBeNull();
+    } finally {
+      if (saved === undefined) delete process.env.OPENCODE_DB;
+      else process.env.OPENCODE_DB = saved;
+    }
+  });
+
+  test("chunks inputs past the SQLite host-parameter comfort zone", () => {
+    const pPath = join(dbDir, "parented-chunk.db");
+    const p = new Database(pPath);
+    p.exec(`CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text)`);
+    const ids: string[] = [];
+    for (let i = 0; i < 1200; i++) {
+      const id = `ses_bulk_${i}`;
+      ids.push(id);
+      if (i % 3 === 0) p.query("INSERT INTO session_v2 VALUES (?, 'ses_parent')").run(id);
+      else p.query("INSERT INTO session_v2 VALUES (?, NULL)").run(id);
+    }
+    p.close();
+
+    const saved = process.env.OPENCODE_DB;
+    process.env.OPENCODE_DB = pPath;
+    try {
+      const result = parentedSessionIds(ids);
+      expect(result).not.toBeNull();
+      expect(result!.size).toBe(400);
+    } finally {
+      if (saved === undefined) delete process.env.OPENCODE_DB;
+      else process.env.OPENCODE_DB = saved;
+    }
   });
 });

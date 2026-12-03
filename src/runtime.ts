@@ -29,7 +29,7 @@ import {
   type ToolInteraction,
 } from "./extraction";
 import { createAlerts, alertDelivery, deriveRoundShape, isNoWorkTool, replyRequestID } from "./alerts";
-import { mostRecentTopLevelSessionId, sessionDirectories, resumableSessionIds } from "./session-db";
+import { mostRecentTopLevelSessionId, parentedSessionIds, sessionDirectories, resumableSessionIds } from "./session-db";
 import type { CoreContext } from "./tool-defs";
 import { installSkills, SHARED_SKILLS, OPENCODE_ONLY_SKILLS } from "./skills";
 import { installOpencodeCommands, removeWrapUpCommandFiles } from "./commands";
@@ -2408,30 +2408,60 @@ export async function createRuntime(input: {
       if (chatOn && chatAutoRegister(loadConfig(dbPath).config) && input.sessionID) {
         db.clearRejoinableTombstone(input.sessionID);
       }
+      // A registered session re-registers idempotently on every prompt -
+      // that call doubles as the free mid-turn heartbeat touch. Only an
+      // UNREGISTERED session pays the durable parented consult: a host-db
+      // point lookup that keeps Task-tool sub-agents (spawned with no chat
+      // tool surface, unable to ever drain an inbox) out of the directory
+      // even when the in-memory childToParent mapping was lost to a
+      // restart or raced by the session's first prompt. The consult runs
+      // once per prompt for exactly that population; a null consult
+      // (unreadable host db) fails closed - skip registration this turn,
+      // the next prompt retries.
       if (
         chatOn &&
         chatAutoRegister(loadConfig(dbPath).config) &&
         input.sessionID &&
-        !childToParent.has(input.sessionID) &&
-        !db.isChatMachinery(input.sessionID) &&
-        !db.hasChatLeaveTombstone(input.sessionID)
+        !childToParent.has(input.sessionID)
       ) {
-        try {
-          const res = db.registerChatSession(input.sessionID, repo, null, "opencode", null, detectWorktreeKind(worktree));
-          // First registration - or a startup resume reclaiming its name,
-          // announced here because the TUI was not connected at init - is
-          // the one moment the user should notice: a quiet toast, not a
-          // conversation message.
-          if (res.ok && (res.created || chatStartupNames.has(input.sessionID))) {
-            chatStartupNames.delete(input.sessionID);
-            try {
-              await caps.showToast({ message: res.created ? `registered in chat as ${res.name}` : `rejoined chat as ${res.name}`, variant: "info", duration: 4000 });
-            } catch {
-              // Headless or disconnected TUI - registration stands.
+        const alreadyRegistered = db.findChatSession(input.sessionID) != null;
+        // Row exists -> the idempotent re-register below is the heartbeat
+        // touch; no host-db consult, no other guards (a live row implies
+        // tombstone-free: unregister deletes row + tombstone atomically).
+        // Row absent -> keep the machinery-marker and tombstone guards
+        // (extraction children are top-level in the host db - the
+        // parented consult alone would re-admit them) and gate on
+        // parentedness: Task-tool sub-agents must never register, even
+        // when the in-memory childToParent mapping was lost to a restart
+        // or raced by the session's first prompt. The consult runs once
+        // per prompt for exactly that unregistered population; a null
+        // consult (unreadable host db) fails closed - skip registration
+        // this turn, the next prompt retries.
+        const parented = alreadyRegistered ? null : parentedSessionIds([input.sessionID]);
+        if (
+          alreadyRegistered ||
+          (!db.isChatMachinery(input.sessionID) &&
+            !db.hasChatLeaveTombstone(input.sessionID) &&
+            parented !== null &&
+            !parented.has(input.sessionID))
+        ) {
+          try {
+            const res = db.registerChatSession(input.sessionID, repo, null, "opencode", null, detectWorktreeKind(worktree));
+            // First registration - or a startup resume reclaiming its name,
+            // announced here because the TUI was not connected at init - is
+            // the one moment the user should notice: a quiet toast, not a
+            // conversation message.
+            if (res.ok && (res.created || chatStartupNames.has(input.sessionID))) {
+              chatStartupNames.delete(input.sessionID);
+              try {
+                await caps.showToast({ message: res.created ? `registered in chat as ${res.name}` : `rejoined chat as ${res.name}`, variant: "info", duration: 4000 });
+              } catch {
+                // Headless or disconnected TUI - registration stands.
+              }
             }
+          } catch (err) {
+            console.error(`[thatch] chat prompt-register failed for ${input.sessionID}: ${err}`);
           }
-        } catch (err) {
-          console.error(`[thatch] chat prompt-register failed for ${input.sessionID}: ${err}`);
         }
       }
 
@@ -2925,6 +2955,22 @@ export async function createRuntime(input: {
               }
               const data = await caps.sessionGet(sessionID);
               const title = data?.title ?? "";
+              // Durable parented gate: a Task-tool sub-agent (host db
+              // parent_id set) never registers - the childToParent map
+              // above is in-memory and lost to a daemon restart, which is
+              // how reviewer corpses entered the directory. Live-probed:
+              // session.get's SessionInfo carries parentID (see the
+              // capability type). Runs on the same fetch as the title, so
+              // no extra host consult.
+              if (data?.parentID) {
+                // Corpse cleanup: a parented session that somehow carries
+                // a chat row from an earlier leak is unregistered here.
+                // Future-proofing only - existing corpses never idle
+                // again, so the hourly sweep (pruneParentedChatAuto) does
+                // the deleting that matters.
+                if (db.findChatSession(sessionID)) db.unregisterChatSession(sessionID, "deleted");
+                return;
+              }
               // Placeholder titles never become topics (the real one
               // converges on a later idle via refreshChatTopic).
               // Machinery titles (the extraction child) never register at

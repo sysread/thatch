@@ -76,6 +76,11 @@ export interface HostCapabilities {
     title?: string;
     metadata?: Record<string, unknown>;
     time?: { updated?: number | string };
+    /** Host parent link: non-null for Task-tool sub-agents. Live-probed
+     *  2026-12-02 against the v2 daemon (GET /api/session/<id>): the
+     *  SessionInfo envelope carries parentID for children; the schema
+     *  types it optional (SessionInfo.parentID). */
+    parentID?: string | null;
   } | null>;
   /**
    * List sessions in this directory (directory-scoped, matching the `-c`
