@@ -523,6 +523,26 @@ describe("skill artifact registry parity", () => {
     for (const phrase of PLAN_REFINEMENT_PINS) {
       expect(skill.content).toContain(phrase);
     }
+    // The memory-drift lens replaced the raw pre-fan-out recall: the
+    // coordinator fact-checks recalled memories inline (sub-agents have no
+    // MCP tools), corrects stale ones in-session, and injects the verified
+    // block. These pins are exact statements, so an edit that drops the
+    // classification, the verdicts, or the measurement-method rule would
+    // fail here instead of silently weakening the lens.
+    const DRIFT_LENS_PINS = [
+      "**Memory drift.** Before the fan-out, the coordinator runs this lens itself, inline",
+      "POLICY (user preferences and standing rules",
+      "ARTIFACT (claims about files, symbols, behaviors, docs, or metrics",
+      "verdict: CURRENT, STALE (state the delta), PARTIAL, or UNVERIFIABLE",
+      "the verdict is UNVERIFIABLE, not STALE",
+      "`thatch_memory_remember` with overwrite: true or `thatch_memory_forget`",
+      'as the "prior knowledge from project memory" block, briefly noting what was corrected',
+      "those findings are re-derived from source",
+      "run the memory-drift check first",
+    ];
+    for (const phrase of DRIFT_LENS_PINS) {
+      expect(skill.content).toContain(phrase);
+    }
   });
 
   test("the thatch-plan-evidence skill carries the evidence audit contract", () => {
