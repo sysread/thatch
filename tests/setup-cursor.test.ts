@@ -136,7 +136,7 @@ describe("setupCursor (project-local)", () => {
     const result = setupCursor("/usr/local/bin/thatch", false, projectDir, fakeHome);
 
     expect(result.skills.dir).toBe(join(projectDir, ".cursor", "skills"));
-    expect(result.skills.added.length).toBe(42);
+    expect(result.skills.added.length).toBe(43);
     expect(result.skills.updated).toEqual([]);
     expect(result.skills.unchanged).toEqual([]);
     expect(result.skills.removed).toEqual([]);
@@ -157,6 +157,7 @@ describe("setupCursor (project-local)", () => {
     expect(skillNames).toContain("thatch-ticket-description");
     expect(skillNames).toContain("thatch-split-overlarge-pr");
     expect(skillNames).toContain("thatch-review-response");
+    expect(skillNames).toContain("thatch-editorial");
     expect(skillNames).toContain("thatch-plan-refinement");
     expect(skillNames).toContain("thatch-refine");
     expect(skillNames).toContain("thatch-refine-team-app");
@@ -212,7 +213,7 @@ describe("setupCursor (global)", () => {
     const result = setupCursor("/usr/local/bin/thatch", true, projectDir, fakeHome);
 
     expect(result.skills.dir).toBe(join(fakeHome, ".cursor", "skills"));
-    expect(result.skills.added.length).toBe(42);
+    expect(result.skills.added.length).toBe(43);
     for (const skill of result.skills.added) {
       expect(skill.path.startsWith(join(fakeHome, ".cursor", "skills"))).toBe(true);
     }

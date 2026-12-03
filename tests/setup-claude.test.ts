@@ -167,7 +167,7 @@ describe("setupClaudeCode (project-local)", () => {
     // Shared skills only — thatch-coordination (the one opencode-only
     // skill) is not installed: it drives the session-tab rpc bridge.
     expect(result.skills.dir).toBe(join(projectDir, ".claude", "skills"));
-    expect(result.skills.added.length).toBe(42);
+    expect(result.skills.added.length).toBe(43);
     expect(result.skills.updated).toEqual([]);
     expect(result.skills.unchanged).toEqual([]);
     expect(result.skills.removed).toEqual([]);
@@ -198,6 +198,7 @@ describe("setupClaudeCode (project-local)", () => {
     expect(skillNames).toContain("thatch-ticket-description");
     expect(skillNames).toContain("thatch-split-overlarge-pr");
     expect(skillNames).toContain("thatch-review-response");
+    expect(skillNames).toContain("thatch-editorial");
     expect(skillNames).toContain("thatch-plan-refinement");
     expect(skillNames).toContain("thatch-refine");
     expect(skillNames).toContain("thatch-refine-team-app");
@@ -335,7 +336,7 @@ describe("CLAUDE_CONFIG_DIR override", () => {
       expect(result.settings).toBe(join(customDir, "settings.json"));
       // skills are installed under the custom dir
       expect(result.skills.dir).toBe(join(customDir, "skills"));
-      expect(result.skills.added.length).toBe(42);
+      expect(result.skills.added.length).toBe(43);
       for (const skill of result.skills.added) {
         expect(skill.path.startsWith(customDir + "/")).toBe(true);
       }
@@ -365,7 +366,7 @@ describe("CLAUDE_CONFIG_DIR override", () => {
       expect(existsSync(join(projectDir, ".claude", "settings.json"))).toBe(true);
 
       expect(result.skills.dir).toBe(join(projectDir, ".claude", "skills"));
-      expect(result.skills.added.length).toBe(42);
+      expect(result.skills.added.length).toBe(43);
       for (const skill of result.skills.added) {
         expect(skill.path.startsWith(projectDir + "/")).toBe(true);
       }

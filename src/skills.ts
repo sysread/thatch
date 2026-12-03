@@ -89,6 +89,7 @@ function loadSharedSkills(): SkillDef[] {
     "thatch-memory-verify",
     "thatch-knowledge-export",
     "thatch-clear-writing",
+    "thatch-editorial",
     "thatch-coordinate",
   ];
   return names.map((name) => ({ name, content: loadSkillFile(name) }));
