@@ -33,7 +33,7 @@ const useCase: UseCase = {
     "  appends a thatch block to `CLAUDE.md` bracketed by start/end markers (replaced, not",
     "  duplicated, on re-run), writes `.claude/settings.json` hooks (`SessionStart` -> `thatch reminder`,",
     "  `PostToolBatch` -> `thatch buffer-batch`, `UserPromptSubmit` -> `thatch flush-tools`), and installs",
-    "  **44 shared skills** (the code-review coordinator included - it is SHARED) to the repo's `.claude/skills/`.",
+    "  `thatch flush-tools --json`; and installs 43 shared skills (the code-review coordinator included - it is SHARED) to the repo's `.claude/skills/` - the directory holds 44 entries, the shared set plus the repo's tracked `thatch-plugin-qa` skill.",
     "- `--cursor` project-local writes `.cursor/mcp.json`, appends to `AGENTS.md`, writes",
     "  `.cursor/hooks.json` in the **flat format** (`{version:1, hooks:{...}}`): `sessionStart` ->",
     "  `thatch reminder --json`, `postToolUse` -> `thatch buffer-tool`, `beforeSubmitPrompt` ->",
@@ -127,7 +127,8 @@ const useCase: UseCase = {
       return "FAIL";
     }
 
-    // Claude skills: 43 shared, no coordinator, in the repo's .claude/skills/
+    // Claude skills dir: 44 entries - the 43 shared skills (coordinator
+    // included) plus the repo's tracked thatch-plugin-qa skill.
     const claudeSkillsDir = join(dir, ".claude", "skills");
     if (!existsSync(claudeSkillsDir)) {
       console.log("  FAIL: Claude skills dir not created in the repo");
@@ -219,7 +220,7 @@ const useCase: UseCase = {
       return "FAIL";
     }
 
-    // Cursor skills: 43 shared, no coordinator, in the repo's .cursor/skills/
+    // Cursor skills dir: 43 entries - the shared skills, coordinator included.
     const cursorSkillsDir = join(dir, ".cursor", "skills");
     if (!existsSync(cursorSkillsDir)) {
       console.log("  FAIL: Cursor skills dir not created in the repo");

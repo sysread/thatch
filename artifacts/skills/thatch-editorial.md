@@ -35,7 +35,7 @@ Nothing else. No memory recall. No repo exploration to fill gaps. No ticket, no 
 
 Say which path you took when you report the review.
 
-**opencode (dispatched - the strong path).** Dispatch the reviewer as a plain read-only sub-agent. Sub-agents there receive no thatch MCP tools, so the reviewer CANNOT recall memories: the host enforces the isolation, not the model's obedience. Build the dispatch prompt from the context contract above. Paste the clear-writing rules text from the loaded thatch-clear-writing skill into the prompt - never a repo-relative file path, which only resolves inside the thatch checkout and leaves every other user's reviewer with no rules. When the voice flag is on, fetch the locutus rules (thatch_locutus_query with the drafting surface as context) and paste them too. Do not include your own research, the ticket, the diff, or any summary of why the draft says what it says.
+**opencode (dispatched - the strong path).** Dispatch the reviewer as a plain read-only sub-agent. Sub-agents there receive no thatch MCP tools, so the reviewer CANNOT recall memories: the host enforces the isolation, not the model's obedience. Build the dispatch prompt from the context contract above. Paste the clear-writing rules text from the loaded thatch-clear-writing skill into the prompt - never a repo-relative file path, which only resolves inside the thatch checkout and leaves every other user's reviewer with no rules. When the voice flag is on, fetch the locutus rules (thatch_locutus_query with the drafting surface as context - the drafting surface is the kind of text being drafted: a chat reply, a PR description, a doc) and paste them too. Do not include your own research, the ticket, the diff, or any summary of why the draft says what it says.
 
 **Claude Code and Cursor (inline - the honest fallback).** These hosts have no dispatch with tool access, so the review runs inline in the session itself. The isolation is then up to you, and you must be honest about it: any memory content already in your context is background the audience does not have. Treat every such memory as inadmissible - do not let "I know what this means from project memory" soften a complaint - and do not call memory tools during the review. Same-context review is weaker than dispatched empty-context review; say so in one line when you report the verdict.
 
@@ -46,7 +46,7 @@ Each complaint has two parts and no more:
 - **The exact text** it is about, quoted.
 - **The stumble**: where a reader stops, re-reads, or guesses, and why.
 
-No generic style advice ("consider shorter sentences"). No praise padding. No restating the rules back at the author. A complaint must be tied to a passage; a passage with no stumble gets no complaint. Zero complaints is a valid, expected output for a clean draft - report the verdict and stop. The reviewer's own output runs the same no-slop discipline it applies.
+No generic style advice ("consider shorter sentences"). No praise padding. No restating the rules back at the author. A complaint must be tied to a passage; a passage with no stumble gets no complaint. Zero complaints is a valid, expected output for a clean draft - report the verdict and stop. The reviewer's own output follows the AI-writing rules too: no hedging, no filler, no tidy triads - the same patterns thatch-review-no-slop flags in a diff.
 
 Close the review with:
 
@@ -57,7 +57,7 @@ Close the review with:
 
 ### Chat-reply scale (the motivating class)
 
-The rules get applied well in a PR description and dropped in a quick chat reply, because the reply is written fast. The PR description defines "the re-seed window" before using it; the chat reply says:
+The clear-writing rules get applied well in a PR description and dropped in a quick chat reply, because the reply is written fast. The PR description defines "the re-seed window" before using it; the chat reply says:
 
 > re-seed window is fixed, deploying now
 
@@ -65,7 +65,7 @@ Audience: a teammate reading the thread without the PR open. Complaints:
 
 - "re-seed window is fixed" - nothing earlier in the thread defines a re-seed window or says what was wrong with it. The reader must open the PR or guess what "fixed" covers.
 
-Verdict: usable with friction. The reply's length is not the problem; the undefined reference is. Short texts get the same review as long ones - the surface spread between a careful document and a careless reply about it is exactly the failure mode this skill exists for.
+Verdict: usable with friction. The reply's length is not the problem; the undefined reference is. Short texts get the same review as long ones - the gap in care between a polished document and a quick reply about it is exactly the failure mode this skill exists for.
 
 ### Doc scale
 

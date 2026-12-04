@@ -273,7 +273,7 @@ workflows. The host auto-discovers them, but reach for them proactively:
 - \`thatch-memory-verify\` - fact-check a single memory against the current codebase and correct stale claims. Use when a memory looks stale or when preparing a knowledge export.
 - \`thatch-knowledge-export\` - compile everything thatch knows about a topic into a curated markdown file for knowledge transfer. Searches across stores, curates out personal noise, fact-checks code-related memories, and generates a clean export.
 - \`thatch-clear-writing\` - prose rules for any human-facing text not covered by a dedicated writing skill: PR and ticket comments, documentation, plans, reports, chat replies, and code comments. Load before drafting any of those.
-- \`thatch-editorial\` - review a finished draft from the intended audience's perspective with an empty-context reviewer (a dispatched read-only sub-agent on opencode, an inline cold read on Claude Code and Cursor): passage-tied complaints about where a real reader stops, re-reads, or guesses, ending with an interpretability verdict. Use when asked to review text for the audience, check whether a new user could follow it, or check a text cold. Load after drafting, before posting.
+- \`thatch-editorial\` - review a finished draft from the named audience's perspective with an empty-context reviewer (a dispatched read-only sub-agent on opencode, an inline cold read on Claude Code and Cursor): passage-tied complaints about where a real reader stops, re-reads, or guesses, ending with an interpretability verdict. Use when asked to review text for the audience, check whether a new user could follow it, or check a text cold. Load after drafting, before posting.
 
 ## Clear writing
 
@@ -762,7 +762,7 @@ workflows. The host auto-discovers them, but reach for them proactively:
 - \`thatch-memory-verify\` - fact-check a single memory against the current codebase and correct stale claims. Use when a memory looks stale or when preparing a knowledge export.
 - \`thatch-knowledge-export\` - compile everything thatch knows about a topic into a curated markdown file for knowledge transfer. Searches across stores, curates out personal noise, fact-checks code-related memories, and generates a clean export.
 - \`thatch-clear-writing\` - prose rules for any human-facing text not covered by a dedicated writing skill: PR and ticket comments, documentation, plans, reports, chat replies, and code comments. Load before drafting any of those.
-- \`thatch-editorial\` - review a finished draft from the intended audience's perspective with an empty-context reviewer (a dispatched read-only sub-agent on opencode, an inline cold read on Claude Code and Cursor): passage-tied complaints about where a real reader stops, re-reads, or guesses, ending with an interpretability verdict. Use when asked to review text for the audience, check whether a new user could follow it, or check a text cold. Load after drafting, before posting.
+- \`thatch-editorial\` - review a finished draft from the named audience's perspective with an empty-context reviewer (a dispatched read-only sub-agent on opencode, an inline cold read on Claude Code and Cursor): passage-tied complaints about where a real reader stops, re-reads, or guesses, ending with an interpretability verdict. Use when asked to review text for the audience, check whether a new user could follow it, or check a text cold. Load after drafting, before posting.
 
 ## Clear writing
 
