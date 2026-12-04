@@ -23,8 +23,9 @@ This audit runs two ways. Use the mode your host and session give you.
 a read-only agent with the plan and the problem context in the prompt. You
 have git, the gh CLI, and file reads - you do NOT have thatch MCP tools, so
 you cannot reach project memory. If your prompt carries a "prior knowledge
-from project memory" block, the refining session injected it: treat it as
-unverified context, a lead to check, not a source to cite. Never dispatch
+from project memory" block, the refining session fact-checked the memories
+and corrected the stale ones before injecting them: treat it as a lead to
+check, not a source to cite. Never dispatch
 further agents; single level of dispatch only.
 
 **Inline (Claude Code, Cursor, any session that runs this skill itself).**

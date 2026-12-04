@@ -25,7 +25,9 @@ a read-only agent with the plan and the problem context in the prompt. This
 lens needs no repo access, but the input rules are the same as for any
 lens: you see the plan plus the problem context, never prior review
 findings. If your prompt carries a "prior knowledge from project memory"
-block, the refining session injected it; treat it as unverified context.
+block, the refining session fact-checked the memories and corrected the
+stale ones before injecting them; treat it as a lead to check, not a
+source to cite.
 Never dispatch further agents; single level of dispatch only.
 
 **Inline (Claude Code, Cursor, any session that runs this skill itself).**
