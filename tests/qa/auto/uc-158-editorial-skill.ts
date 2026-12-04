@@ -15,8 +15,10 @@ import { claudeInstructions, cursorInstructions, systemPrompt } from "../../../s
  * the required audience profile, the conditional voice flag, the opencode
  * dispatch that pastes the rules (never a repo-relative path), the MCP-host
  * inline fallback with the memory-background instruction, the verdict
- * triple, and the two worked examples. Also pins the no-trigger-steal
- * boundary: the description must not carry the diff-lens phrasing that
+ * triple, the two worked examples, and the source reviewer for behavioral
+ * claims (separate from the cold reviewer, runs after the cold read,
+ * citation-shaped findings). Also pins the no-trigger-steal boundary: the
+ * description must not carry the diff-lens phrasing that
  * thatch-review-clarity and thatch-review-no-slop own.
  */
 
@@ -29,13 +31,13 @@ const useCase: UseCase = {
     "1. Run `thatch setup --claude --hooks` and `thatch setup --cursor` in the fixture and verify each host's skills dir contains a `thatch-editorial` directory whose SKILL.md matches the artifact source.",
     "2. Verify the roster: SHARED_SKILLS includes thatch-editorial, and all three host prompt surfaces (opencode systemPrompt, claudeInstructions, cursorInstructions) list it.",
     "3. Parse the frontmatter as strict YAML and assert: name matches, the description is single-quoted in the source, and the diff-lens trigger phrase ('post-implementation review of a branch') is absent.",
-    "4. Assert the body carries the contract: the audience-profile gate, the voice-flag conditionality, the paste-the-rules dispatch rule (and the absence of a repo-relative rules path), the MCP-host inline fallback with the memory-background instruction, the verdict triple, and both worked examples.",
+    "4. Assert the body carries the contract: the audience-profile gate, the voice-flag conditionality, the paste-the-rules dispatch rule (and the absence of a repo-relative rules path), the MCP-host inline fallback with the memory-background instruction, the verdict triple, both worked examples, and the source-reviewer contract (separate from the cold reviewer, after the cold read, citation-shaped findings, unverifiable-is-a-finding).",
   ].join("\n"),
   expected: [
     "- thatch-editorial is a shared skill: installed by setup on Claude Code and Cursor, present in SHARED_SKILLS, and listed by every host prompt variant.",
     "- The installed SKILL.md is byte-identical to the artifact source (install fidelity).",
     "- The frontmatter parses as strict YAML with a single-quoted description that does not steal the diff-lens triggers.",
-    "- The body pins the empty-context contract: required audience profile, voice-flag-gated locutus, paste-not-path dispatch on opencode, honest inline fallback on MCP hosts, passage-tied complaints, the verdict triple, and the chat-reply-scale plus doc-scale examples.",
+    "- The body pins the empty-context contract: required audience profile, voice-flag-gated locutus, paste-not-path dispatch on opencode, honest inline fallback on MCP hosts, passage-tied complaints, the verdict triple, the chat-reply-scale plus doc-scale examples, and the source reviewer for behavioral claims (separate from the cold reviewer, runs after it, findings carry a file:line or command citation, and unverifiable claims are findings).",
   ].join("\n"),
 
   async run(ctx: QaContext) {
@@ -137,6 +139,13 @@ const useCase: UseCase = {
       ["chat-reply-scale example", "Chat-reply scale"],
       ["doc-scale example", "Doc scale"],
       ["scope boundary", "It is not a code-review lens"],
+      ["source-reviewer trigger", "behavioral claims about a system"],
+      ["separation invariant", "repo access must never leak into the cold read"],
+      ["source reviewer after cold read", "AFTER the cold read reports"],
+      ["citation requirement", "a file:line, a config key, or a command you ran"],
+      ["unverifiable is a finding", "unverifiable is not verified"],
+      ["source verdict line", "every behavioral claim verified"],
+      ["skip condition", "Skip the source reviewer when the draft makes no behavioral claims"],
     ];
     for (const [label, phrase] of pins) {
       if (!body.includes(phrase)) {

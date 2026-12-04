@@ -415,7 +415,7 @@ response, walkthrough, and workflow skills that support the review pipeline:
 | `thatch-ticket-description` | Drafts ticket or issue descriptions (Linear or Jira) with clear sections, project-context research, clarity checks, and bold/italic emphasis for scanning. |
 | `thatch-split-overlarge-pr` | Splits already-completed work from an overlarge PR into human-reviewable, release-safe PRs targeting main. |
 | `thatch-clear-writing` | Prose rules for every human-facing text the dedicated writing skills do not cover: PR and ticket comments, documentation, plans, reports, chat replies, and code comments. Clarity over compression. |
-| `thatch-editorial` | Reviews a finished draft from the named audience's perspective with an empty-context reviewer: passage-tied complaints about where a real reader stops, re-reads, or guesses, ending with an interpretability verdict. Load after drafting, before posting. |
+| `thatch-editorial` | Reviews a finished draft from the named audience's perspective with an empty-context reviewer: passage-tied complaints about where a real reader stops, re-reads, or guesses, ending with an interpretability verdict. When the draft makes behavioral claims about a system, a second reviewer with repo access verifies each claim against the code, config, and docs, separate from the cold read. Load after drafting, before posting. |
 
 ### opencode-only skills
 

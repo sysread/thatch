@@ -1,6 +1,6 @@
 ---
 name: thatch-editorial
-description: 'Review a finished draft from the point of view of a named audience, using a reviewer with empty context: no memories, no author intent, only the draft and the audience profile. On opencode the reviewer is a dispatched read-only sub-agent that cannot reach memory tools; on Claude Code and Cursor it runs inline as a cold read. Complaints are passage-tied - quote the text, name where a reader stops, re-reads, or guesses - and end with an interpretability verdict. Use when asked to review text for the audience, check whether a new user could follow it, or check a text cold. Not a diff lens: branch and PR prose review belongs to thatch-review-clarity, AI writing patterns to thatch-review-no-slop.'
+description: 'Review a finished draft from the point of view of a named audience, using a reviewer with empty context: no memories, no author intent, only the draft and the audience profile. On opencode the reviewer is a dispatched read-only sub-agent that cannot reach memory tools; on Claude Code and Cursor it runs inline as a cold read. Complaints are passage-tied - quote the text, name where a reader stops, re-reads, or guesses - and the review ends with an interpretability verdict. When the draft makes behavioral claims about a system, a second reviewer with repo access verifies each claim against the code, config, and docs; the cold read keeps its empty context. Use when asked to review text for the audience, check whether a new user could follow it, or check a text cold. Not a diff lens: branch and PR prose review belongs to thatch-review-clarity, AI writing patterns to thatch-review-no-slop.'
 ---
 
 You are running an editorial review: a cold read of a finished draft by a reviewer who knows nothing except the draft and the audience it is written for. The reviewer does not research gaps away. If a sentence cannot be understood by the named audience, that is the finding - looking up what the author meant would erase it.
@@ -38,6 +38,21 @@ Say which path you took when you report the review.
 **opencode (dispatched - the strong path).** Dispatch the reviewer as a plain read-only sub-agent. Sub-agents there receive no thatch MCP tools, so the reviewer CANNOT recall memories: the host enforces the isolation, not the model's obedience. Build the dispatch prompt from the context contract above. Paste the clear-writing rules text from the loaded thatch-clear-writing skill into the prompt - never a repo-relative file path, which only resolves inside the thatch checkout and leaves every other user's reviewer with no rules. When the voice flag is on, fetch the locutus rules (thatch_locutus_query with the drafting surface as context - the drafting surface is the kind of text being drafted: a chat reply, a PR description, a doc) and paste them too. Do not include your own research, the ticket, the diff, or any summary of why the draft says what it says.
 
 **Claude Code and Cursor (inline - the honest fallback).** These hosts have no dispatch with tool access, so the review runs inline in the session itself. The isolation is then up to you, and you must be honest about it: any memory content already in your context is background the audience does not have. Treat every such memory as inadmissible - do not let "I know what this means from project memory" soften a complaint - and do not call memory tools during the review. Same-context review is weaker than dispatched empty-context review; say so in one line when you report the verdict.
+
+## The source reviewer (behavioral claims)
+
+The cold reviewer checks whether the audience can follow the text. It cannot check whether the text is true: a README can read cleanly and still say a tool holds a repo-wide lock when the code holds a per-project one. When the draft makes behavioral claims about a system - what a tool does, what a lock covers, when a workflow triggers, which stage runs first - run a second reviewer whose only job is verifying those claims against the system's own sources: the code, the config, and the docs in the repo.
+
+The separation is the design. The cold reviewer keeps its empty context: repo access must never leak into the cold read, because a reviewer who can look up what the author meant stops reporting what the reader cannot understand. The source reviewer runs AFTER the cold read reports, so its findings cannot soften the cold complaints. On opencode, dispatch the source reviewer as its own sub-agent - it keeps the built-in file tools and still cannot reach thatch memory tools - or run it in the session with the session's tools; it needs the repo, not isolation. On Claude Code and Cursor, run it inline after the cold read.
+
+The source reviewer sees the draft plus the repo. It does not need the audience profile; its question is whether each claim matches the source, not whether a reader can follow it. Its findings are passage-tied, the same shape as the cold read's:
+
+- **The exact claim**, quoted from the draft.
+- **What the source says**, with the citation: a file:line, a config key, or a command you ran and its output. A claim that matches the source gets no comment. A claim the sources cannot confirm either way is a finding too: unverifiable is not verified.
+
+The source reviewer closes with its own verdict line: every behavioral claim verified, or the list of contradicted and unverifiable ones. The final report carries both verdicts, labeled separately.
+
+Skip the source reviewer when the draft makes no behavioral claims about a system, or when the system's sources are not available to you. The content decides, not the genre: a greeting makes no claims; a one-line reply that says what a tool does makes one. Say you skipped it and why when you report.
 
 ## Output: passage-tied complaints
 
