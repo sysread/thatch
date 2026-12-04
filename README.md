@@ -71,7 +71,8 @@ thatch setup --cursor            # or --global
 ```
 
 Requires Node.js >= 22.13 or Bun >= 1.4.2 on PATH (the same runtime
-pick as Claude Code: the launcher probes node, then bun).
+pick as Claude Code: the `thatch` launcher tries node first if it has
+`node:sqlite`, then bun).
 
 **NixOS / Nix** - the flake bundles Bun and the embedding model (the
 model that powers memory search; on other installs it downloads once at
