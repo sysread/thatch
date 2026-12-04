@@ -201,6 +201,8 @@ describe("systemPrompt content", () => {
       expect(text).toContain("No sycophancy. Don't open by validating the question");
       expect(text).toContain("When you don't know, say so");
       expect(text).toContain("No process narration. State the thing.");
+      expect(text).toContain("A verdict claims only the confidence its evidence supports");
+      expect(text).toContain("text's register or shape instead of saying it");
       expect(text).toContain("Clarity overrides every other writing directive");
       expect(text).toContain("a brevity target, a format rule");
       // The comment floor rides the same section (assertions stay within
@@ -224,7 +226,9 @@ describe("systemPrompt content", () => {
     // need one.
     for (const text of [systemPrompt("test/repo"), claudeInstructions(), cursorInstructions()]) {
       const floor = text.slice(text.indexOf("## Clear writing"), text.indexOf("## When to Write"));
-      expect(Buffer.byteLength(floor, "utf8")).toBeLessThan(1800);
+      // 2180 = 2140 (current, after the graduated meta-framing and
+      // verdict-confidence rules joined the floor) + the same thin margin.
+      expect(Buffer.byteLength(floor, "utf8")).toBeLessThan(2180);
     }
   });
 
@@ -240,6 +244,10 @@ describe("systemPrompt content", () => {
     expect(skill).toContain("## Code comments");
     expect(skill).toContain("Clarity overrides every other writing directive");
     expect(skill).toContain("a brevity target, a format rule");
+    // The two graduated reply-surface rules ride both the floor and the
+    // skill; these pins keep the shared phrasings from drifting apart.
+    expect(skill).toContain("A verdict claims only the confidence its evidence supports");
+    expect(skill).toContain("text's register or shape instead of saying it");
   });
 });
 
