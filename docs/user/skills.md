@@ -54,7 +54,7 @@ Skills are split into shared (all hosts) and opencode-only:
 | `thatch-code-archaeology` | Investigates an existing feature, debugs an unfamiliar area, or begins a new ticket. The research skill; pair with `thatch-coding-workflow`. |
 | `thatch-review-followup` | Verifies whether the author's responses and code changes since your last review adequately addressed your prior findings. |
 | `thatch-review-response` | Author-side review response: triage findings on your own PR, fix bugs one by one, reply on each thread, post a top-level summary comment. |
-| `thatch-code-review` | Multi-agent review coordinator. Dispatches parallel sub-agents for specialist fan-out and synthesis (the Task tool, named `Agent` on Claude Code). Also the machinery behind the `/thatch/self-review` and `/thatch/peer-review` mode commands, which couch it with a weighting overlay; on hosts where the coordinator is not installed, the commands run the specialists inline instead. |
+| `thatch-code-review` | Multi-agent review coordinator. Dispatches parallel sub-agents for specialist fan-out and synthesis (the sub-agent dispatch tool: Task in opencode, Agent in Claude Code). Also the machinery behind the `/thatch/self-review` and `/thatch/peer-review` mode commands, which run it with a per-mode weighting on top; on hosts where the coordinator is not installed, the commands run the specialists inline instead. |
 
 ### Walkthrough skills
 
@@ -78,7 +78,7 @@ Skills are split into shared (all hosts) and opencode-only:
 | Skill | Purpose |
 |-------|---------|
 | `thatch-coding-workflow` | Plans and executes code changes with a task-list-driven workflow: complexity triage, milestone planning, research before coding, post-coding verification. Pairs with `thatch-code-archaeology` (research first, then plan). |
-| `thatch-plan-refinement` | Refines a plan before it is implemented: a fresh-context reviewer subagent re-checks the plan each round until consensus; deep mode adds specialist lenses (reuse, alternatives, hidden problems, safe-to-modify, intent archaeology, evidence, consistency), dispatched on opencode and run inline on other hosts, plus a memory-drift lens the session runs itself first. Before the fan-out, it classifies the recalled project memories: policy memories (user preferences and standing rules) pass through marked as policy, artifact memories are fact-checked against the current code, stale ones are corrected immediately, and only verified memories reach the lens prompts. Every round reviewer also runs the two introspection audits - defined in the `thatch-plan-evidence` and `thatch-plan-consistency` skills - on the plan text under review; both verdicts appear in the round report, both must pass for consensus, and an audit FAIL triggers reroot analysis (re-derive the plan downstream from the earliest wrong conclusion), not in-place patches. Plans with UI or session state must include a state-and-transition matrix; a revision self-check runs after each revision; extended runs rotate reviewer lenses and stop on a round with no build-changing findings. |
+| `thatch-plan-refinement` | Refines a plan before it is implemented: a fresh-context reviewer subagent re-checks the plan each round until consensus; deep mode adds specialist lenses (reuse, alternatives, hidden problems, safe-to-modify, intent archaeology, evidence, consistency), dispatched on opencode and run inline on other hosts, plus a memory-drift lens the session runs itself first. Before the fan-out, it classifies the recalled project memories: policy memories (user preferences and standing rules) pass through marked as policy, artifact memories are fact-checked against the current code, stale ones are corrected immediately, and only verified memories reach the lens prompts. In every round the reviewer also runs the two introspection audits - defined in the `thatch-plan-evidence` and `thatch-plan-consistency` skills - on the plan text under review; both verdicts appear in the round report, both must pass for consensus, and an audit FAIL triggers reroot analysis (re-derive the plan downstream from the earliest wrong conclusion), not in-place patches. Plans with UI or session state must include a state-and-transition matrix; a revision self-check runs after each revision; extended runs rotate reviewer lenses and stop on a round that produces no findings that would change what gets built. |
 | `thatch-plan-evidence` | The Evidence audit for a plan document: checks that every file, line, function, constraint, and prior decision the plan cites exists and says what the plan claims, reporting per-citation verdicts and an overall AUDIT PASS/FAIL verdict; an audit FAIL triggers reroot analysis, not in-place patches. Runs as a dispatched sub-agent on opencode or inline on other hosts. Usable standalone or as part of plan refinement. |
 | `thatch-plan-consistency` | The Consistency audit for a plan document: reads the plan's sections against each other for contradictions (approach vs constraints, acceptance criteria vs approach, goal vs steps) and terminology drift, reporting an overall AUDIT PASS/FAIL verdict; an audit FAIL triggers reroot analysis. Needs no repo access. Runs as a dispatched sub-agent on opencode or inline on other hosts. Usable standalone or as part of plan refinement. |
 | `thatch-bug-intake` | Coordinates incoming bug reports: triage, verify each claim against the source, route to a filed issue or a coordinated fix, close the loop with the reporter. |
@@ -88,7 +88,7 @@ Skills are split into shared (all hosts) and opencode-only:
 
 | Skill | Purpose |
 |-------|---------|
-| `thatch-refine` | Classifies the project (audience, lifecycle, surface) and refines a plan under that type's requirements. The entry point for the `thatch-refine-*` family; also the `/thatch/refine` command. Deep-mode triggers in the core skill are binding; type deltas relax round counts, never mode selection. |
+| `thatch-refine` | Classifies the project (audience, lifecycle, surface) and refines a plan under that type's requirements. The entry point for the `thatch-refine-*` family; also the `/thatch/refine` command. Deep-mode triggers in the core skill are binding; the project type relaxes round counts, never mode selection. |
 | `thatch-refine-team-app` | Team codebases: consistency outranks cleverness, intent breadcrumbs are deliverables, pre-mortem and safe-to-modify lenses dominate. |
 | `thatch-refine-personal` | Solo projects: relaxed coordination, cleverness and experimentation welcome, premise verification stays honest. Relaxes round counts, never mode selection. |
 | `thatch-refine-shared-lib` | Library API surfaces: flexible on input, strict on output, keep special cases out of the API, never foreclose caller options, docs are a deliverable. |
@@ -106,9 +106,11 @@ Skills are split into shared (all hosts) and opencode-only:
 
 When skills are renamed or removed in a new release, thatch automatically
 deletes the old skill directories from your config on next startup.
-Prefixed skills (`thatch-*`) are always cleaned up. Non-prefixed
-skills (from early releases) are cleaned up through a version-gated
-window.
+Prefixed skills (`thatch-*`) are always cleaned up. Old non-prefixed
+skill directories (from before the v0.1.27 rename) are the one
+exception: their automatic cleanup ran through a window of versions
+that closed with v0.1.35, so upgrading from that far back means
+deleting the old directories manually.
 
 ## Limitations
 
@@ -117,7 +119,8 @@ window.
   re-installs from its canonical source). Edit the canonical source
   in the thatch repo instead.
 - The coordinator (`thatch-code-review`) is shared: it dispatches
-  sub-agents flat, which every supported host can do. The one
+  sub-agents in parallel (no nesting), which every supported host can
+  do. The one
   opencode-only skill is `thatch-coordination` - it drives TUI session
   tabs, which no other host has. Where the coordinator is not installed,
   the `/thatch/self-review` and `/thatch/peer-review` commands run the

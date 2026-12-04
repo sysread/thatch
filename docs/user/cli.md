@@ -2,8 +2,10 @@
 
 Thatch ships with a command-line tool for inspecting and writing
 memories and running maintenance tasks outside the agent. It requires
-Node.js >= 22.13 or Bun >= 1.4.2 on PATH - the launcher probes a node
-whose `node:sqlite` resolves, then falls back to bun.
+Node.js >= 22.13 or Bun >= 1.4.2 on PATH - the `thatch` launcher picks
+a runtime at startup: it tries the node on PATH first (checking for
+`node:sqlite` support), falls back to bun, and fails with the
+prerequisite list when neither exists.
 
 `thatch --help` (or `-h`, or `thatch help`) prints the command list
 and exits 0. Help is per command: put the help flag after a subcommand
@@ -24,10 +26,10 @@ command list instead.
 thatch stores                  # list all stores
 thatch list [store]            # list memory labels in a store
 thatch show <label> [store]    # display one memory by label
-thatch forget <label> [store]  # delete one memory by label (leaves a guard)
+thatch forget <label> [store]  # delete one memory by label (leaves a tombstone guard)
 thatch search <query> [store]  # semantic search (cosine similarity)
-thatch tombstones [store]      # list deleted-memory guards
-thatch tombstones --clear <label> [store]  # remove one guard (the re-admission path)
+thatch tombstones [store]      # list the guards left by deletes
+thatch tombstones --clear <label> [store]  # clear one guard, so the same content can be saved again
 ```
 
 Store defaults to your current git repo (detected from `git remote
@@ -47,8 +49,7 @@ thatch remember "updated body" --label "merge notes" --overwrite
 ```
 
 `remember` is the write counterpart to `forget`: it saves a memory
-through the same code path as the agent's `memory_remember` tool. The
-content comes as arguments (words are joined, so quotes are optional)
+through the same code path as the agent's `memory_remember` tool. Thecontent comes as arguments (words are joined, so quotes are optional)
 or piped on stdin for long text. Without `--label`, the label derives
 from the content's first line (a leading markdown heading becomes the
 label). Without `--store`, it writes to the current git repo's project
@@ -73,7 +74,8 @@ Flags:
 Exit code 0 means saved; anything else exits 1 with the reason on
 stderr (a duplicate label without `--overwrite`, for example).
 
-One behavior is inherited from the tool on purpose: overwriting a
+One behavior is inherited from the agent's `memory_remember` tool on
+purpose: overwriting a
 branch-scoped memory WITHOUT `--branch` keeps the old branch scope.
 To promote a branch-scoped memory to project-wide, forget it and save
 it again without `--branch`, then check with `thatch show`.
@@ -100,7 +102,8 @@ commands are normally called by hooks, not by hand, but you can run
 them to see what the agent sees at session start.
 
 `doctor` runs the environment diagnostics: the database, the opencode
-plugin install and daemon, the Claude Code plugin or hooks regime, and
+plugin install and daemon, the Claude Code install (the plugin regime
+or its hooks-based fallback), and
 Cursor's config - one pass/warn/fail verdict per check, a fix line for
 everything that needs action, and exit code 1 only when something is
 actually broken. It is read-only: repairs go through `thatch setup`.
@@ -135,10 +138,12 @@ thatch chat broadcast "ping the quiet ones" --closed --stale   # widen it
 ```
 
 `chat list` renders the chat roster in three sections - Active, Recent,
-and Stale - each as aligned columns under a header row: how long since its last heartbeat, its status (`open` - a tab is open now - or
-`recent` - host alive, no open tab - for opencode sessions; `active` or
-`idle` for Claude Code and Cursor sessions, which only beat when a
-prompt runs), its project, and its topic (the session's title) - the
+and Stale - as aligned columns under a header row. Each row shows how
+long since its last heartbeat (a periodic liveness ping), its status,
+its project, and its topic (the session's title). The status is `open`
+(a tab is open now) or `recent` (host alive, no open tab) for opencode
+sessions, and `active` or `idle` for Claude Code and Cursor sessions,
+which only check in when a prompt runs. Scanning the roster is the
 fastest way to answer "which session should I talk to about X?" Rows
 are grouped by project (alphabetical; sessions with no project last),
 most recently seen first within each project.
@@ -146,9 +151,10 @@ most recently seen first within each project.
 The default view shows the sessions you can wake or reach now: open
 sessions plus Claude Code and Cursor rows, which read mail at their
 next prompt. A recent session - its harness is alive but its tab is
-closed, so a wake may not reach it until the tab reopens - collapses
-into a muted hidden-count note pointing at `--recent`, which reveals
-the Recent section. A stale session has missed two heartbeats, about a
+closed, so a wake may not reach it until the tab reopens - is replaced
+by a hidden-count note telling you to pass `--recent` to see it, which
+reveals the Recent section. A stale session has missed two heartbeats,
+about a
 minute: the opencode process hosting it has probably stopped. Its
 section is hidden too, behind `--stale`, but without a count note - the
 default view simply drops stale rows. The stale section
@@ -171,8 +177,8 @@ launcher already knows: thatch hashes each id internally, so a tool never
 learns or depends on the hash scheme. A lookup is a point query - the
 staleness filter does not apply, because a caller asking for a specific id
 wants that row even when it is idle. Combined with `--json`, the matching
-rows echo the caller's id in a `host_id` field, so one multi-id call is
-joinable lane by lane; with no match, the text form prints a diagnostic
+rows echo the caller's id in a `host_id` field, so each output row can be
+matched back to the id you passed; with no match, the text form prints a diagnostic
 line and the JSON form prints nothing.
 
 `chat tail` prints the conversation as a JSONL event log: one JSON
@@ -180,7 +186,8 @@ object per line, one event per line. Sending a message and reading it
 are separate events, linked by the message `id`. Every field is plain
 data: names as registered, each participant's topic, the message body
 exactly as sent, and ISO-8601 UTC timestamps. No color, no markdown
-rendering, no local time; pipe through `jq` for either.
+rendering, no local times - pipe through `jq` and add whatever
+formatting you want.
 
 ```text
 {"event":"sent","at":"2026-09-12T20:02:11Z","id":41,"from":"al-go-rithm-00001","from_topic":"cross-session messaging","to":"brute-the-dream-farrier-00001","to_topic":"diagnosing watcher underuse","broadcast":false,"body":"CI is green on main"}
@@ -212,40 +219,44 @@ sessions, which are never woken and read the message at their next
 prompt. Two flags widen the audience:
 
 - `--closed` also delivers to closed-tab sessions (fresh heartbeat, no
-  open tab): they get exactly one wake nudge - if that turn runs they
-  read your message then, otherwise the mail waits for their next
-  prompt (no re-nudges).
+  open tab): they get exactly one wake nudge - if the session's agent
+  runs that turn it reads your message then, otherwise the mail waits
+  for its next prompt (no re-nudges).
 - `--stale` also queues the message for stale opencode sessions (host
   process gone) that the opencode session database can still resume;
   the mail waits for their next run. A stale session that is gone for
   good is skipped and counted.
 
 The report names each open-tab delivery and summarizes the rest as
-counts (mcp, no-tab, and stale-queued when the flags include them,
-skipped per project, and - with a filter - out-of-scope per project).
+count lines, one per delivery state (MCP sessions, sessions with no
+open tab, and stale sessions whose mail is queued when the flags
+include them; skips
+per project, and - with a filter - out-of-scope per project).
 The two flag-gated classes are reported too, with the flag that
 includes them: "skipped 67 closed-tab sessions (--closed to include)".
 So a broadcast to a large directory prints a handful of lines, not one
 per session. Repeat `--project` to narrow the audience (exact project
 match). Your name comes from `git config user.name` (or your OS
 username), so sessions see who is speaking. Sessions cannot reply into
-chat to reach you - the fence note directs them to their own user
+chat to reach you - the note in each broadcast (described above)
+directs them to their own user
 instead.
 
 For reading instead of parsing, `--pretty` renders the same events as
 email-style cards: a To / From / Subject / Date header over each
-message, the session topic as the Subject (the join key to the tab
-titles in the TUI), and a full-width rule between messages. Broadcasts
+message, the session topic as the Subject (the same text you see as
+the session's tab title in the TUI), and a full-width rule between messages. Broadcasts
 show a bullhorn in To:. Read receipts render as one-line notes citing
-the message they acknowledge. Message bodies are markdown, and render as markdown when glow or gum
-is installed (plain word-wrapping otherwise).
+the message they acknowledge. Message bodies are markdown, and render as markdown when a terminal
+markdown renderer (`glow` or `gum`) is installed (plain word-wrapping
+otherwise).
 Color appears only when the output is a terminal, and `NO_COLOR`
 turns it off; piped output stays plain text. The default without
 `--pretty` is still the JSONL log.
 
 Follow mode runs until Ctrl-C. The backlog includes the `read` event of
-every message already read; in follow mode, reads appear as inboxes
-drain. The chat itself flows through the
+every message already read; in follow mode, reads appear as each
+session reads its mail. The chat itself flows through the
 agents (except `chat broadcast`, the one CLI write; reading and
 registering happen from opencode sessions via the `thatch_chat_*`
 tools).
@@ -260,8 +271,9 @@ too, so a filtered tail keeps watching the same way:
   together: every one must match the message body.
 - `--from NAME` and `--to NAME` match participant names (case doesn't
   matter). Names are snapshotted when a message is sent, so a departed
-  sender is still found under the name it sent with. Only rows sent
-  before name snapshots existed appear as the `unknown` rendering.
+  sender is still found under the name it sent with. Only very old
+  rows - sent before name snapshots existed - show as `unknown` in
+  these matches.
   Broadcast events carry their real recipient,
   so `--to <name>` finds the fan-out copies that reached them.
 - `--since DT` and `--until DT` bound the window; a message counts if
@@ -307,8 +319,7 @@ thatch setup --mcp-json                         # print the MCP server config as
 
 ## Reading and setting config
 
-`thatch config` is a validated key-value surface over the whole config
-file:
+`thatch config` reads and sets any key in the config file:
 
 ```bash
 thatch config                          # list every section + env knobs
@@ -348,15 +359,17 @@ so N sessions share one model instead of loading N copies. MCP servers spawn
 it on demand (the first session to embed), and it exits by itself after 30
 idle minutes (config file `embedDaemon.idleExitMinutes`, overridden by
 `THATCH_EMBED_DAEMON_IDLE_MS`). A second daemon started while one is live
-loses the single-owner sqlite lock and exits 0 quietly. You only need this
-subcommand to run one by hand; `THATCH_EMBED_DAEMON=off` makes every session
-embed in-process instead.
+loses the single-owner sqlite lock and exits 0 quietly.
+`THATCH_EMBED_DAEMON=off` makes every session embed in-process instead.
 
 ## Environment variables
 
 Only a subset of the knobs is listed here. `config_get`'s `environment`
 section lists every knob, its default, and the value in your running
-process; the registry itself is `src/env-knobs.ts`.
+process; the registry itself is `src/env-knobs.ts`. The server picks its
+project directory in this order: `THATCH_PROJECT_DIR`, then
+`CURSOR_PROJECT_DIR`, then `CLAUDE_PROJECT_DIR`, then the working
+directory.
 
 | Variable | Default | What it controls |
 |----------|---------|-----------------|
@@ -364,21 +377,22 @@ process; the registry itself is `src/env-knobs.ts`.
 | `THATCH_MODEL` | `Xenova/bge-small-en-v1.5` | Embedding model name |
 | `THATCH_EMBED_DAEMON` | on | Set to `off` to make every MCP session embed in-process and never spawn or contact the shared daemon (also forced by the test and QA harnesses) |
 | `THATCH_EMBED_DAEMON_IDLE_MS` | `1800000` (30 minutes) | Idle milliseconds before the shared embedding daemon exits; overrides the config file's `embedDaemon.idleExitMinutes` |
-| `THATCH_RECALL_THRESHOLD` | `0.55` | Cosine threshold for recall nudge |
-| `THATCH_PREDICTION_THRESHOLD` | `0.60` | Cosine threshold for prediction auto-fire and the prediction_query tool floor |
-| `THATCH_BEHAVIOR_THRESHOLD` | `0.60` | Cosine threshold for behavior auto-fire |
+| `THATCH_RECALL_THRESHOLD` | `0.55` | How similar your prompt must be to a stored memory before thatch reminds the agent to recall it |
+| `THATCH_PREDICTION_THRESHOLD` | `0.60` | Similarity threshold for prediction auto-fire and the prediction_query tool floor |
+| `THATCH_BEHAVIOR_THRESHOLD` | `0.60` | Similarity threshold for behavior auto-fire |
 | `THATCH_CHAT_WAKE_SPREAD_MS` | `5000` | Window over which one cycle's chat wake prompts spread out (0 = all at once) |
-| `CLAUDE_PROJECT_DIR` | `process.cwd()` | Claude Code project directory |
-| `CURSOR_PROJECT_DIR` | (falls through) | Cursor project directory |
+| `CLAUDE_PROJECT_DIR` | (falls through) | Claude Code project directory (used when `THATCH_PROJECT_DIR` and `CURSOR_PROJECT_DIR` are unset) |
+| `CURSOR_PROJECT_DIR` | (falls through) | Cursor project directory (used when `THATCH_PROJECT_DIR` is unset) |
 | `THATCH_WATCH_DEATH_MINUTES` | `120` | Pending-age threshold before a dead session's watchers are cancelled and announced |
-| `THATCH_PROJECT_DIR` | (falls through) | Project dir pinned by project-local MCP configs - first in the server's resolution chain |
+| `THATCH_PROJECT_DIR` | (falls through) | Project directory pinned by project-local MCP configs; first in the server's resolution chain (see above) |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code config directory |
 | `CURSOR_CONFIG_DIR` | `~/.cursor` | Cursor config directory |
 
 ## Limitations
 
 - For non-Nix installs, Node.js >= 22.13 or bun >= 1.4.2 must be on
-  PATH (the launcher probes node, then bun; with neither, it fails
+  PATH (the `thatch` launcher tries node first, then bun; with neither,
+  it fails
   with the prerequisite list). Thatch does not bundle a runtime (the
   Nix package bundles bun; see the README's Nix section).
 - `search` is limited to 10 results. There is no pagination.

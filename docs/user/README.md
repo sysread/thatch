@@ -1,6 +1,6 @@
 # Thatch
 
-Persistent memory and operational methodology for AI coding agents.
+Persistent memory and working methods for AI coding agents.
 Thatch gives your agent the ability to
 remember information across sessions using local embeddings and SQLite. It
 works with **OpenCode** (as a v2 plugin), **Claude Code** (as an in-process
@@ -56,8 +56,9 @@ For async extraction (child sessions run in the background):
 export OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true
 ```
 
-Without this env var, extraction still works. The child session runs
-fire-and-forget instead of asynchronously. Put it in your shell rc,
+Without this env var, extraction still works, but the child session
+runs synchronously and can briefly block your turn instead of running
+in the background. Put it in your shell rc,
 `mise.toml` `[env]`, or `.envrc`.
 
 For local development before publishing, use a file path:
@@ -72,14 +73,15 @@ place the thatch repo in `.opencode/plugins/` for auto-loading.
 ### Claude Code
 
 `thatch setup --claude` installs the plugin regime by default on current
-Claude Code (2.1.287 or newer, the mods floor): an in-process mod (context
+Claude Code (2.1.287 or newer - the release that introduced mods, Claude
+Code's name for plugins): an in-process mod (context
 injection at each prompt, alerts, the chat wake poller, the wrap-up
 commands) plus the MCP server bundled in the plugin. `--hooks` opts out
 for older versions or enterprise policies that disable mods:
 
 ```bash
 thatch setup --claude                     # the plugin regime (the default)
-thatch setup --claude --hooks             # the hooks regime (the opt-out)
+thatch setup --claude --hooks             # the hooks regime: a standalone MCP server + settings hooks, no plugin
 thatch setup --claude --hooks --global    # the hooks regime, user-scoped (~/.claude/)
 ```
 
@@ -100,8 +102,9 @@ directly. Hook output is JSON-wrapped (`--json`) so Cursor injects it as
 ### Before running setup
 
 The `thatch` binary requires Node.js >= 22.13 or `bun` >= 1.4.2 on
-PATH (the launcher probes node for `node:sqlite`, then falls back to
-bun; the plugin ships no runtime of its own). Install from npm
+PATH (the `thatch` launcher picks a runtime at startup: it tries the
+node on PATH first, checking for `node:sqlite` support, then falls
+back to bun; the plugin ships no runtime of its own). Install from npm
 (`npm i -g @jeffober/thatch`) or run from a checkout (`bun bin/thatch.ts`).
 
 ## How it works
@@ -122,7 +125,7 @@ Stores are created automatically. No setup required.
 | `thatch_memory_recall` | Search for relevant information using natural language. Searches both the current project's store and `global` by default. |
 | `thatch_memory_list` | List all memory labels in a store. |
 | `thatch_memory_show` | Read the full content of a memory by its exact, full label. A call without the label returns guidance pointing at `memory_list`/`memory_recall`; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. |
-| `thatch_memory_forget` | Delete a memory by its exact, full label. A call without the label returns guidance pointing at `memory_list`/`memory_recall`; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. Deleting also leaves a guard: creating a memory with the same content is held until cleared (`thatch tombstones --clear`). |
+| `thatch_memory_forget` | Delete a memory by its exact, full label. A call without the label returns guidance pointing at `memory_list`/`memory_recall`; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. Deleting also leaves a tombstone (a guard record): creating a memory with the same content is refused until you clear it (`thatch tombstones --clear`). |
 
 ### Store tools
 
@@ -141,7 +144,7 @@ Stores are created automatically. No setup required.
 
 | Tool | What it does |
 |------|-------------|
-| `thatch_extraction_done` | Acknowledge extraction buffer work. In the nudge fallback path, quiets the nudge while holding entries until the extractor completes. In a child extractor session, marks entries complete. Called by the model after dispatching the fact-extractor skill. |
+| `thatch_extraction_done` | Acknowledge extraction buffer work. When extraction runs as a reminder in the conversation (the fallback used on Claude Code and Cursor), calling this quiets the reminder while keeping the queued entries until the extractor finishes. When extraction runs in a child session, calling this marks its entries complete. Called by the model after dispatching the fact-extractor skill. |
 | `thatch_get_extraction_payload` | Retrieve the queued tool interactions for the fact-extractor sub-agent. Fetches by session ID so the full payload stays out of the main session's context window. |
 
 ### Prediction tools
@@ -152,7 +155,7 @@ Stores are created automatically. No setup required.
 | `thatch_prediction_update` | Create, reinforce, or weaken a prediction. Takes a matcher (context description), a prediction (preference statement), and a signal (confirm/disconfirm/soft/create). |
 | `thatch_prediction_list` | List all predictions in a store with their ids, matchers, confidence, and provenance. |
 | `thatch_prediction_delete` | Delete a prediction by exact id (preferred; the list shows ids) or by semantic match on the statement. Statements under three words are refused as too short to match safely. |
-| `thatch_prediction_find_duplicates` | List the pending prediction dedup pairs with both ids, statements, and similarity scores. The enumeration behind the hygiene nudge's pair count. |
+| `thatch_prediction_find_duplicates` | List the pending prediction dedup pairs with both ids, statements, and similarity scores - the same pairs the session-start hygiene report counts. |
 | `thatch_prediction_mark_checked` | Record a verdict (duplicate/distinct) on a pair the hygiene nudge flagged, so it stops resurfacing. Both ids must be live predictions in the pair's store. |
 
 ### Behavior tools
@@ -162,16 +165,16 @@ Stores are created automatically. No setup required.
 | `thatch_behavior_codify` | Codify a self-discipline rule: when situation X arises, the agent should do Y. For the agent's own operational discipline, not user preferences. |
 | `thatch_behavior_feedback` | Record ham/spam feedback on a surfaced behavior. `relevant: true` (ham) confirms the rule applies; `relevant: false` (spam) disconfirms. Trains the classifier. |
 | `thatch_behavior_list` | List all codified behaviors with matchers, confidence, and provenance. |
-| `thatch_behavior_delete` | Delete a behavior by semantic match. Edges and provenance are cascade-deleted. |
+| `thatch_behavior_delete` | Delete a behavior by semantic match, along with the ham/spam feedback history recorded for it. |
 
 ### Locutus tools
 
 | Tool | What it does |
 |------|-------------|
-| `thatch_locutus_update` | Mint or reinforce a drafting-voice rule from your corrections and phrasing patterns. Rules live in the global store: they apply in every project. |
+| `thatch_locutus_update` | Create or reinforce a drafting-voice rule from your corrections and phrasing patterns. Rules live in the global store: they apply in every project. |
 | `thatch_locutus_list` | List all drafting-voice rules with matchers, confidence, and ids. |
 | `thatch_locutus_delete` | Delete a rule by exact id (preferred) or semantic match. |
-| `thatch_locutus_query` | Look up your rules for a drafting surface before the agent drafts on your behalf. |
+| `thatch_locutus_query` | Look up your style rules for the kind of text about to be drafted (a Slack post, a PR description) before the agent drafts on your behalf. |
 
 ### Config tools
 
@@ -194,7 +197,7 @@ configuration. Every delivery attempt is journaled;
 
 | Tool | What it does |
 |------|-------------|
-| `thatch_get_session_info` | Report the current session's ID and the agent name running this turn. opencode doesn't surface its session ID to the model; the agent needs it to fetch extraction payloads or look up past sessions. MCP hosts have no session concept, so this tool doesn't exist there. |
+| `thatch_get_session_info` | Report the current session's ID and the agent name running this turn. opencode doesn't surface its session ID to the model; the agent needs it to fetch extraction payloads or look up past sessions. MCP hosts (Claude Code, Cursor, and any other harness speaking the Model Context Protocol) have no session concept, so this tool doesn't exist there. |
 | `thatch_session_search` | Search past opencode conversations by substring or regex. Matches decoded message text, tool outputs, and reasoning across all sessions. Returns JSONL hits with ids for follow-up. |
 | `thatch_session_get` | Retrieve the full content of one part or message found via `thatch_session_search`, including complete tool inputs and outputs. |
 
@@ -219,11 +222,11 @@ requirements.
 
 | Tool | What it does |
 |------|-------------|
-| `thatch_session_tab` | Spawn a detached subordinate LLM session in a new TUI tab: creates the session, pre-assigns its chat name, delivers your task prompt with your coordinator-identity framing, and opens its tab beside yours (unfocused). Takes `prompt` and `title` (required) plus exactly one of `worktree` (a git worktree of the current repository) or `directory` (any existing directory). Requires opencode v2 and the `thatch-coordination` skill describes the supervisor workflow. |
-| `thatch_session_tab_open` | Reopen a TUI tab for an EXISTING session whose tab was closed (opencode reaps tabs by age): the librarian flow (find a vaguely-remembered session with `thatch_session_search`, then open it by id) and a coordinator restoring a still-active subordinate's tab. Tab-level only - nothing is created or prompted; the tab opens unfocused and an already-open tab is a no-op. Refuses (with the path) when the session's checkout no longer exists. Target: the session's chat name or session id; an unmatched target suggests roster names. opencode v2 only. |
-| `thatch_session_tab_close` | Close a dispatched subordinate's TUI tab when its task is verified and done. Tab-level only: the session survives and the user can reopen the tab (or you can, with `thatch_session_tab_open`); nothing is deleted. Target: the subordinate's chat name or session id; an unmatched target suggests close chat names. opencode v2 only. |
+| `thatch_session_tab` | Spawn a detached subordinate LLM session in a new TUI tab: creates the session, pre-assigns its chat name, delivers your task prompt framed as instructions from a coordinator, and opens its tab beside yours (unfocused). Takes `prompt` and `title` (required) plus exactly one of `worktree` (a git worktree of the current repository) or `directory` (any existing directory). Requires opencode v2 and the `thatch-coordination` skill describes the supervisor workflow. |
+| `thatch_session_tab_open` | Reopen a TUI tab for an EXISTING session whose tab was closed (opencode reaps tabs by age): the librarian flow (find a vaguely-remembered session with `thatch_session_search`, then open it by id) and a coordinator restoring a still-active subordinate's tab. Tab-level only - nothing is created or prompted; the tab opens unfocused and an already-open tab is a no-op. Refuses (with the path) when the session's checkout no longer exists. Target: the session's chat name or session id; an unmatched target responds with the closest registered names. opencode v2 only. |
+| `thatch_session_tab_close` | Close a dispatched subordinate's TUI tab when its task is verified and done. Tab-level only: the session survives and the user can reopen the tab (or you can, with `thatch_session_tab_open`); nothing is deleted. Target: the subordinate's chat name or session id; an unmatched target responds with the closest matching names. opencode v2 only. |
 
-Two reopen stories these tools compose into: the **librarian flow** - you
+These tools compose into two reopen stories: the **librarian flow** - you
 half-remember a session, so the agent finds it with `thatch_session_search`
 (or `thatch session search` on the CLI) and reopens its tab with
 `thatch_session_tab_open` - and the **coordinator flow** - a coordinator
@@ -239,7 +242,7 @@ replacement, since the session (and its chat roster row) are still alive.
 | `thatch_chat_send` | Send a message to another registered session, by name or session id. The recipient is nudged when its session is idle; an unknown recipient suggests close registered names. |
 | `thatch_chat_read` | Drain your inbox: all unread messages oldest-first, marked read. Senders identified by display name. |
 | `thatch_chat_unregister` | Leave the chat directory. |
-| `thatch_chat_broadcast` | Send one message to every other live registered session at once. Fresh opencode sessions without an open tab are skipped and reported by name; stale opencode sessions still resumable in the opencode session database get the message queued for their next run, and gone ones are skipped. Use sparingly: every open session pays a model turn for a broadcast. |
+| `thatch_chat_broadcast` | Send one message to every other live registered session at once. Fresh opencode sessions without an open tab are skipped and reported by name; stale opencode sessions that the opencode session database can still resume get the message queued for their next run; sessions that are gone entirely are skipped silently. Use sparingly: every open session pays a model turn for a broadcast. |
 
 See [cross-session-chat.md](cross-session-chat.md) for the full behavior,
 liveness model, and limitations.
@@ -290,8 +293,9 @@ Beyond the tools, thatch hooks into opencode itself:
   fires the host compaction, and its exit reports it is safe to close -
   no mod API can close a session).
   The armed wrap-up is durable: it survives plugin reloads, and it follows
-  the session when opencode re-homes it mid-checklist (a merged and deleted
-  worktree) - the checklist completes wherever the session lands.
+  the session when opencode re-homes it mid-checklist (for example, when
+  its worktree is merged and deleted) - the checklist completes wherever
+  the session lands.
   Either way the session's watches are cancelled, and reopening or resuming
   the session does not re-arm them - re-create watches you still want with
   `thatch_watch_create`. With items outstanding, the agent lists them and
@@ -343,7 +347,7 @@ agent can tell the user to run `thatch setup`.
 
 ## Skills
 
-On startup thatch installs [skills] into your global opencode config
+On startup thatch installs [skills](https://opencode.ai/docs/skills/) into your global opencode config
 (`~/.config/opencode/skills/`, or `$XDG_CONFIG_HOME/opencode/skills`).
 With `thatch setup --claude`, skills follow the install scope: the
 repo's `.claude/skills/` for project-local, `~/.claude/skills/` (or
@@ -386,7 +390,7 @@ response, walkthrough, and workflow skills that support the review pipeline:
 | `thatch-code-archaeology` | Investigates an existing feature, debugs an unfamiliar area, or begins a new ticket. Explores the code base from multiple angles (data model, state flow, git history, sibling features, skeletons) before proposing changes. Pairs with `thatch-coding-workflow`. |
 | `thatch-review-followup` | Alternate entrypoint for follow-up review rounds. Verifies whether the author's responses and code changes since your last review adequately addressed your prior findings, offers to reply on resolved items, then optionally re-runs the full structured review. |
 | `thatch-review-response` | Author-side review response: triage findings on your own PR, fix bugs one by one, reply on each thread, post a top-level summary comment. |
-| `thatch-code-review` | Multi-agent review coordinator. Dispatches parallel sub-agents for triage, decomposition, specialist fan-out, and synthesis with a workflow-change preface (the Task tool, named `Agent` on Claude Code). Also the machinery behind the `/thatch/self-review` and `/thatch/peer-review` commands. |
+| `thatch-code-review` | Multi-agent review coordinator. Dispatches parallel sub-agents for triage, decomposition, specialist fan-out, and synthesis with a workflow-change preface (the sub-agent dispatch tool is called Task in opencode and Agent in Claude Code). Also the machinery behind the `/thatch/self-review` and `/thatch/peer-review` commands. |
 | `thatch-change-walkthrough` | Explains a change to the user as a teaching walkthrough: researches each affected workflow at the merge-base, teaches current behavior, then overlays the modifications with file:line citations. |
 | `thatch-code-walkthrough` | Explains a feature, module, or workflow to the user as a teaching walkthrough with file:line citations. Also used to draft high-level docs for new or undocumented features. |
 | `thatch-coding-workflow` | Plans and executes code changes with a task-list-driven workflow: complexity triage, milestone planning, research before coding, post-coding verification. Pairs with `thatch-code-archaeology` (research first, then plan). |
@@ -501,13 +505,11 @@ comment so reviewers can see what changed without re-reading the full diff.
 These files are plugin-owned: local edits are overwritten the next time the
 plugin initializes (this is how skill improvements ship with new versions).
 
-[skills]: https://opencode.ai/docs/skills/
-
 ## CLI
 
 Thatch ships with a command-line tool for reviewing and writing memories
 outside opencode. It requires Node.js >= 22.13 or Bun >= 1.4.2 on PATH
-(the launcher probes node, then bun):
+(the `thatch` launcher tries node first, then bun):
 
 ```bash
 # After npm publish: available globally
@@ -532,7 +534,8 @@ ln -s ~/dev/thatch/bin/thatch ~/.local/bin/thatch
 `remember` is the write path: the same code as the agent's
 `memory_remember` tool, from any terminal or script. It prints
 `[saved] <store> :: <label>` on success. Creating a memory whose content
-matches a deleted memory is held instead: it prints `[held] <store> :: <label>`
+matches a deleted memory is refused instead: it prints
+`[held] <store> :: <label>`
 with the guard's label and the `tombstones --clear` command that
 re-admits it (see the memory guide's "Deleted memories are guarded").
 Updating a live memory with `--overwrite` is never held.
@@ -548,7 +551,10 @@ Most configuration needs none. Two layers exist:
   `~/.config/thatch/config.json` (beside the database): notification mode,
   voice, sound, the automatic LLM alerts (pause / done / error, each
   independently set to banner, voice, both, or none), and the shared
-  embedding daemon's idle exit (`embedDaemon.idleExitMinutes`, default 30).
+  embedding daemon's idle exit (the daemon is a background process that
+  loads the embedding model once and serves all your sessions' searches;
+  `embedDaemon.idleExitMinutes`, default 30, sets how long it idles before
+  exiting).
   Ask your agent ("set notifications to banner only", "silence the done
   alert") or edit the file by hand. See [notifications.md](notifications.md).
 - **Environment variables** for infrastructure:

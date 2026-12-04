@@ -1,9 +1,12 @@
 # Doctor
 
 `thatch doctor` checks your environment setup and reports what it finds:
-the database, the opencode plugin install, the Claude Code regime, and
+the database, the opencode plugin install, the Claude Code install (one
+of two install modes, called regimes: the plugin regime or the hooks
+regime - see [setup.md](setup.md)), and
 Cursor's config. It is the command to run when thatch seems silent,
-half-installed, or doubled.
+half-installed, or delivered twice (two installs each injecting context
+into the same session).
 
 ```bash
 thatch doctor
@@ -36,47 +39,57 @@ The exit code is 0 when no check failed and 1 when any check failed
 
 ## What it checks
 
-**Common**: the database answers a query; this thatch's version against
-the latest npm release a running process has seen (the hourly poll any
-host's long-running process performs); the shared embedding daemon's
+**Common**: the database answers a query; the installed thatch version
+against the latest npm release (every thatch long-running process polls
+npm hourly and records what it saw); the shared embedding daemon's
 health - one of four outcomes: serving (the daemon answers hello, with
 its model, version, and pid), not running (the designed steady state when
 no MCP session needs it), a held lock with no live socket (a daemon
 started but is not answering - it should exit on its own idle timer), or
-disabled (`THATCH_EMBED_DAEMON=off`, every session embeds in-process). A
-corrupt lock db is the one failing verdict: the fix names the file to
-delete.
+disabled (`THATCH_EMBED_DAEMON=off`: every session computes its own
+embeddings instead of using the daemon). A
+corrupt lock database is the one failing outcome - it matches the held
+lock above - and the fix names the file to delete.
 
 **OpenCode**: the opencode binary and its version against the 2.1 plugin
-floor; the plugin install surfaces (the `@jeffober/thatch` entry in
+floor (the minimum opencode version the plugin supports); the plugin
+install surfaces (the `@jeffober/thatch` entry in
 `opencode.json`/`opencode.jsonc`, a `.opencode/plugins/` auto-load dir,
 or the dev shim in `~/.config/opencode/plugins/`); the shim's health
 (a file and directory shim coexisting stops ALL plugin loading, a dead
 re-export target fails to load, a missing `tui.ts` only loses session
-tabs, a checkout version drift is reported); and daemon evidence - a
-fresh chat heartbeat from an opencode session means a daemon with the
+tabs, and a shim whose checkout is at a different version than the
+installed package is reported); and daemon evidence - the cross-session
+chat heartbeat (each session periodically checks in to the chat roster):
+a fresh heartbeat from an opencode session means a daemon with the
 plugin is live. No heartbeat is not proof the plugin is unloaded: a
 daemon whose sessions never registered in chat leaves no trace.
 
 **Claude Code**: the claude binary and its version against the 2.1.287
-mods floor; then the regime - under the plugin regime, the plugin
+mods floor (the release that introduced mods - Claude Code's name for
+plugins; see [setup.md](setup.md)); then the regime check - under the
+plugin regime, the plugin
 directory, the manifest's source consistency (the bundled server's
-checkout must match the plugin the mod came from), the built mod bundle,
-the mod's ping freshness, and the fallback writers that must not survive
+checkout must match the checkout the mod came from), the built mod
+bundle, the mod's ping freshness, and the hooks-regime delivery paths
+that must not survive
 (no settings hooks, no `.mcp.json` entry, no user-scope MCP registration
 - each survivor delivers every prompt twice); under the hooks regime,
 the instructions markers and the settings hooks, and their agreement;
-always, the legacy home-root `~/CLAUDE.md` sweep state.
+always, the old `~/CLAUDE.md` block in your home directory (early
+setups wrote a thatch instructions block there, and sessions running
+under your home directory still load it with stale tool spellings;
+setup's migration removes it, and the doctor reports survivors).
 
-A stale mod ping reads as a warning, not an alarm: the detail names the
+A stale mod ping reads as a `[warn]`, not a `[fail]`: the detail names the
 innocent readings (claude is not running; the plugin was regenerated and
 not loaded yet) and the real one (the mod's hooks are disabled while its
 server lives, or the plugin was never loaded).
 
 **Cursor**: the standalone-server config entry, the AGENTS.md
 instructions markers, and the hooks. Cursor has no plugin regime, so
-there is nothing deeper to check - the boundary is the standalone server
-plus hooks integration.
+there is nothing deeper to check - the Cursor checks stop at the
+standalone server plus hooks integration.
 
 ## The doctor never changes anything
 

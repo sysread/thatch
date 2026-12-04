@@ -9,8 +9,9 @@ It also shapes how the agent explains things *to* you: rules minted from
 "explaining a concept to the user" surfaces keep explanations in the
 register you actually parse best.
 
-The name is a Star Trek reference, not the spoken-notification `voice`
-setting.
+The name is a Star Trek reference; it has nothing to do with the
+`voice` setting that controls spoken notifications (see
+[notifications.md](notifications.md)).
 
 ## What it does
 
@@ -50,8 +51,9 @@ thatch config locutus.profile "plain ASCII, no em dashes; short declarative sent
 ```
 
 Your agent can also update it through its `config_set` tool when you
-state a universal preference. The profile is capped at 2000 characters
-where it renders; the config file holds the full text.
+state a universal preference. When the agent surfaces the profile in a
+nudge it is truncated to 2000 characters; the config file always holds
+the full text.
 
 ## What the agent does
 
@@ -79,12 +81,15 @@ Four tools, all agent-facing:
   a possible future addition.
 - **Mixed versions share one config file.** Every thatch process on the
   machine reads the same config. If an older thatch (say, an npm-global
-  install behind your opencode plugin) reads a config containing a
-  locutus section, it ignores the *whole* file - including chat and
+  install behind your opencode plugin) reads a config containing any
+  `locutus` key (even just the profile field), it ignores the *whole*
+  file - including chat and
   notification settings - until the section is removed. Keep your
   thatch installs at the same version, or remove the locutus section
   before running an old one.
-- **The nudge threshold** is `THATCH_LOCUTUS_THRESHOLD` (default 0.60).
+- **The nudge threshold** (how well your current drafting surface must
+  match a rule before it surfaces) is `THATCH_LOCUTUS_THRESHOLD`
+  (default 0.60).
   It is read by each thatch process from its own environment, so an
   exported value reaches the opencode plugin but may not reach an
   MCP-spawned server.

@@ -27,7 +27,8 @@ posterior:
 
 - Starts at 0.5 (no evidence either way).
 - Each confirm moves it up. Each disconfirm moves it down.
-- Soft signals count as 0.25 of a full signal (weak disconfirm).
+- A soft signal - the user partially disagreed - counts as 0.25 of a
+  full disconfirm.
 - No wall-clock decay. Confidence only moves when you provide feedback.
 
 The agent follows strong predictions silently, surfaces ambiguous or
@@ -64,7 +65,8 @@ agent to weigh the predictions right away instead of saving them for later.
 The agent reads this and decides whether to follow the prediction,
 surface it to you, or ignore it. You never see the nudge directly. The
 snapshot line matters when the agent corrects the model mid-conversation
-(you say "no, that's wrong" and it calls `thatch_prediction_delete`):
+(you say "no, that's wrong" and it disconfirms the prediction, or
+deletes one that is wrong):
 the block it saw at the start of the turn is a submission-time snapshot
 and does not update. The agent should re-query with
 `thatch_prediction_query` instead of trusting the block's labels. On
@@ -99,22 +101,22 @@ where your rationale would change the model.
 | `thatch_prediction_update` | Create, reinforce, or weaken a prediction. Takes a matcher (situation), prediction (preference), signal (confirm/disconfirm/soft/create), and rationale. Refuses a call that puts a signal value where the situation or preference text belongs. |
 | `thatch_prediction_list` | List all predictions with their ids, matchers, confidence, evidence count, and provenance history. |
 | `thatch_prediction_delete` | Delete a prediction by exact id (preferred; the list shows ids) or by semantic match on the statement. Statements under three words are refused as too short to match safely; pass the id instead. |
-| `thatch_prediction_find_duplicates` | List the pending prediction dedup pairs with both ids, statements, and similarity scores. The enumeration behind the hygiene nudge's pair count; pairs already verdicted are skipped. |
+| `thatch_prediction_find_duplicates` | List the pending prediction dedup pairs with both ids, statements, and similarity scores - the same pairs the session-start hygiene report counts; pairs already verdicted are skipped. |
 | `thatch_prediction_mark_checked` | Record a verdict (duplicate/distinct) on a pair the hygiene nudge flagged, so it stops resurfacing. Both ids must be live predictions in the pair's store. |
 
 ## Configuration
 
-- `THATCH_PREDICTION_THRESHOLD`: cosine score threshold for prediction
-  auto-fire; also the matcher floor of the `prediction_query` tool.
+- `THATCH_PREDICTION_THRESHOLD`: similarity score threshold for
+  prediction auto-fire; also the minimum match score the
+  `prediction_query` tool reports.
   Defaults to 0.60. Lower surfaces more predictions
   (noisier); higher surfaces fewer (stricter).
 
 ## Limitations
 
 - The agent creates predictions based on your feedback. Thatch never
-  creates predictions on its own. If the agent does not proactively
-  record your preferences, the model stays empty.
-- There is no formation nudge. The system prompt instructs the agent
+  creates predictions on its own. Nothing reminds the agent to record
+  predictions as you talk: the system prompt instructs the agent
   to watch for preference signals, but the agent must decide to act on
   those instructions.
 - 0-evidence predictions (confidence 0.5) still surface. The nudge
@@ -141,8 +143,8 @@ way an adjudicated pair never nags again.
 
 `thatch_prediction_mark_checked` refuses ids that are not live predictions
 in the pair's store, so a mistyped or made-up id cannot leave junk behind.
-Verdict rows that outlive their predictions (the deleted loser of a merge)
-are cleaned up automatically on the next session start.
+Pair verdicts whose predictions were later deleted (the removed loser of
+a merge) are cleaned up automatically on the next session start.
 
 See [memory.md](memory.md) for the base memory system and
 [behavior-engine.md](behavior-engine.md) for the self-discipline rules.

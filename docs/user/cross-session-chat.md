@@ -12,9 +12,9 @@ opencode sessions join the directory automatically, the moment their
 first user message arrives (before the assistant responds), and a session
 resumed with `opencode -c` or `opencode -s <id>` is back in the directory
 at harness start with its old name. Sessions thatch itself creates in the
-background - like the fact-extraction runs - are machinery, not chat
-participants, and never appear in the roster. Spawned sub-agents (opencode
-Task-tool reviewers, plan-refinement lenses) never appear either: the
+background - like the fact-extraction runs - are internal machinery, not chat
+participants, and never appear in the roster. Spawned sub-agents (the
+reviewer and research agents a session dispatches) never appear either: the
 host session database marks them as children, they have no chat tools, and
 thatch keeps them out of the directory so broadcasts can never wake them
 into a turn they cannot act on. Names are assigned by thatch, never chosen: a name drawn from a
@@ -22,8 +22,8 @@ built-in pool plus a counter (`al-go-rithm-00001`). The counter only ever
 increments, so a name is
 minted exactly once per machine - pruning an old session never reissues its
 name to someone else, and the same name always refers to the same session.
-The live title rides along as the session's topic (refreshed as the
-auto-titler converges), so the roster reads as a who-is-working-on-what
+The live title rides along as the session's topic (refreshed as opencode
+settles on a final title), so the roster reads as a who-is-working-on-what
 board without anyone filling in forms. A session can also join or rejoin
 explicitly with `thatch_chat_register` (no arguments) - useful after
 `chat_unregister`, or just to check your assigned name. Once registered:
@@ -33,7 +33,8 @@ explicitly with `thatch_chat_register` (no arguments) - useful after
   opencode tab open right now or are Claude Code and Cursor rows, which
   read mail at their next prompt; recent ones are alive but have no open
   tab, so a wake may not reach them until the tab reopens; stale
-  ones have missed two heartbeats, about a minute (the opencode process
+  ones have missed two heartbeats in a row, which means about a minute
+  (the opencode process
   hosting them has probably stopped). Each
   row carries how long ago the session last
   checked in, its project, whether it runs in the project root or a linked
@@ -44,7 +45,8 @@ explicitly with `thatch_chat_register` (no arguments) - useful after
   (`Did you mean "..."?`) when one is near the typo.
   For a recipient with no open tab it says so plainly: the message waits
   in the inbox, but the wake is not guaranteed to start a turn
-  (daemon-resident sessions like subordinates usually still pick the
+  (sessions that live in the background daemon rather than a tab -
+  dispatched subordinates, usually - often still pick the
   message up on their next activity).
   An identical resend within a few seconds is treated as a client retry:
   while the first copy is still unread it succeeds but delivers nothing
@@ -96,9 +98,9 @@ subordinate) is skipped and reported by name: it is not reliably wakeable,
 so messaging it would spend a turn on a delivery that likely never runs.
 A stale session is checked against the opencode session database: one that
 can still be resumed gets the message queued in its inbox for its next
-run, and one that is gone is skipped. With opencode tabs disabled,
-broadcasts reach only MCP sessions - that is the honest reading of
-"no tab signal", never a false fan-out. Sub-agent sessions (opencode
+run, and one that is gone is skipped. With opencode tabs disabled, thatch
+cannot tell who has a tab, so broadcasts reach only MCP sessions - never
+a false fan-out. Sub-agent sessions (opencode
 Task-tool reviewers and other spawned children) are skipped under every
 flag and reported as "sub-agent": they have no chat tools, so they could
 never read the mail - and they never appear in the roster in the first
@@ -109,9 +111,9 @@ sessions and are never affected by this.
 
 Chat activity is visible in each session's transcript: registering,
 sending, reading, and broadcasting echo back as `[chat]` bubbles, so you
-can watch the exchange happen in either tab without leaning over the
-agent's shoulder. Failed sends stay silent, and routine directory lookups
-stay on the muted tool line. You can also watch from the terminal:
+can watch the exchange happen in either session's tab. Failed sends stay
+silent, and routine directory lookups appear only on the tool-call line,
+without a chat bubble. You can also watch from the terminal:
 `thatch chat list` and `thatch chat tail` are covered in
 [cli.md](cli.md). (Every other plugin tool call also leaves a muted
 one-line entry in the transcript; opencode's "Show generic tool output"
@@ -141,17 +143,22 @@ still resume; the mail waits for their next run, and a stale session
 that is gone for good is skipped and counted.
 
 The report names each open-tab delivery on its own line and summarizes
-the rest as counts: mcp, no-tab, and stale-queued recipients by
+the rest as counts: MCP sessions, no-open-tab, and stale-queued
+recipients by
 delivery state, skipped and out-of-scope sessions per project, and the
-flag-gated classes with the flag that includes them ("skipped 67
-closed-tab sessions (--closed to include)"). A broadcast to a
+flag-gated exclusions: when a widening flag was not passed, the report
+says how to include them ("skipped 67
+closed-tab sessions (--closed to include)"); when it was passed, those
+sessions appear as deliveries. A broadcast to a
 fleet-scale directory stays a handful of lines. Repeat `--project` to
 narrow the audience to those projects.
 
 You are not joining the chat: every delivered message carries a note
-saying it is from the human user, that you are not a chat session and
-will not see replies there, and that each session should act in its own
-session and report to you there - never by replying into thatch chat.
+telling the recipient that the sender is the human user, is not a chat
+session, and will not read replies there, and that each session should
+act in its own
+session and report to the user there - never by replying into thatch
+chat.
 Sessions can still coordinate with each other in chat afterwards; they
 just cannot answer you through it.
 
@@ -189,14 +196,15 @@ things differ.
 context to MCP tool calls, so the thatch hook anchors identity instead. It
 registers the conversation under a stable id derived from the host's
 session id, and prints `you are NAME (unread count)` at session start and
-on every prompt. (On the Claude Code plugin regime the in-process mod does
-this instead: it passes the session id to the bundled server with every
-prompt, and the chat line rides the injected context.) The model passes
+on every prompt. (On the Claude Code plugin regime the in-process mod -
+Claude Code's plugin component - does
+this instead: it passes the session id to the server with every
+prompt, and the chat line arrives in that injected context.) The model passes
 that name as the `as` argument on the chat tools. Without the hook (MCP registered by hand, hooks removed), the
 model can still join: `chat_register` with no arguments mints a fresh
 identity for the conversation, and the model uses the returned name from
 there. That identity does not survive a compacted context - re-register
-then, or prefer the hooked path.
+then, or stay with the hook setup that re-anchors it.
 
 **Delivery model.** opencode and Claude Code's plugin regime can start a
 turn when mail arrives while you are away (the chat-wake poller). The
@@ -222,7 +230,7 @@ Two limits worth knowing:
 - Cursor cloud agents run no client-side hooks: no identity anchor, no
   mail lines. The MCP tools still work, with a self-registered identity.
 - A conversation idle past the prune window (a week) re-registers under a
-  fresh name; mail addressed to the old name is swept.
+  fresh name; mail addressed to the old name is removed.
 
 The terminal view ([cli.md](cli.md)) works the same regardless of which
 host the sessions run in.
@@ -232,11 +240,13 @@ host the sessions run in.
 Liveness has three levels, and the roster shows which one a row is in.
 
 The base signal is the heartbeat: a session shows as fresh while the
-opencode process hosting it is running - hosted sessions keep beating
-(idle ones included), so the freshness is real. When that process dies,
-its sessions stop beating and show as stale about a minute later (two
+opencode process hosting it is running - hosted sessions keep
+heartbeating (idle ones included), so the freshness is real. When that
+process dies,
+its sessions stop heartbeating and show as stale about a minute later
+(two
 missed heartbeats), grouped into a separate Stale section. A laptop that
-slept reads the same way until its processes catch up.
+slept shows its sessions as stale too, until its processes catch up.
 
 The second signal, read at roster time, is opencode's own tab state: a
 fresh row whose session has a tab open right now shows as `open`, one
@@ -246,23 +256,26 @@ window (subordinates) - the harness is alive, but presence is unknown.
 With tabs disabled (or no opencode state on the machine) every fresh row
 shows as `recent`: an unknown tab state never reads as open.
 
-Messages to a stale session wait in its inbox unread - a dead session
-never reads them, and `chat_send` says so at send time. Messages to a
+Messages to a stale session wait in its inbox unread - a session whose
+host process is gone never reads them on its own; only one the opencode
+database can still resume will see them at its next run. `chat_send`
+says which case applies at send time. Messages to a
 `recent` session are delivered, but `chat_send` warns that the wake is
 not guaranteed without an open tab. Continuing a
 session with `opencode -s <id>` reclaims its name and row, and any mail
 that queued while it was down is delivered at startup. Explicitly
 closing a session (deleting it in the TUI) unregisters it immediately,
 and a greenlit `/thatch/exit` unregisters the session too: the plugin
-removes the row itself when the exit greenlight (the model's `thatch_exit`
-tool call) passes, so other sessions stop
+removes the row itself once the model calls the `thatch_exit` tool to
+greenlight the exit, so other sessions stop
 addressing mail to a session that is closing out.
 
 ## Moving a session between directories
 
 A session can change its working directory mid-life: you move it with
-`session_move`, thatch's self-heal relocates it out of a deleted
-worktree, or opencode's "session location unavailable" dialog recovers it.
+`session_move`, thatch notices the worktree it ran in is gone and moves
+the session to safety, or opencode's "session location unavailable" dialog
+recovers it.
 Wake delivery follows the session. The opencode instance at the old
 directory hands the session off and the instance at the new directory
 picks mail delivery up from there - mail that queued during the move is
@@ -276,8 +289,9 @@ sees - one failed or swallowed wake does not give up on it, and the next
 retry lands once the session consumes prompts again.
 
 If a wake prompt is accepted but the session never actually turns (the
-failure mode the hand-off exists to prevent, and one a broken prompt path
-can still cause), thatch says so loudly: a warning toast plus a log line
+hand-off between opencode instances exists to prevent exactly this, but
+a broken prompt path can still cause it), thatch says so loudly: a
+warning toast plus a log line
 name the session, and if it keeps happening the old instance stops
 trying to wake that session at all. If you see the "swallowed its wake
 prompt" toast for a session you expected to be alive, restart or reopen
@@ -349,7 +363,7 @@ construction. Three mitigations:
   the model cannot claim another session's identity there. On Cursor, chat
   tools trust the `as` argument the caller supplies (hooks and MCP
   servers share one workspace process, so process identity is ambiguous) -
-  but the claim is directory-bound: a session may only claim an identity
+  but the claim is bound to the project: a session may only claim an identity
   registered to its own project, and a cross-project claim is refused.
   The refusal teaches the fix - register a fresh identity for the project
   once, then reuse it; do not re-register every turn. opencode is immune
@@ -367,17 +381,17 @@ construction. Three mitigations:
   declare their identity with `as`). Cursor and the Claude Code hooks
   regime wake the agent when a turn ends with mail unread (the
   `stop`/`Stop` hooks); Claude Code also announces mail at startup and
-  resume, and all paths see pending mail at prompt time (the flush-tools
-  hook line or the injected chat line, or `chat_status`).
+  resume, and all paths see pending mail at prompt time (the hook's
+  injected line, or `chat_status`).
 - **Same machine only.** The directory and inbox live in thatch's local
   database. There is no network relay.
 - **Opt-in.** Unregistered sessions cannot be messaged and cannot send.
   Sub-agent sessions should not register.
 - **Loop safety.** Thatch caps wake prompts per recipient per hour (6), so
   two agents acknowledging each other cannot ping-pong forever even if both
-  models decide to be chatty. The cap only ever holds *re-nudges* of older
-  delivered-but-unread mail: a message's first delivery always wakes the
-  recipient. `chat_send` tells you when a recipient's budget is spent and
+  models decide to be chatty. The cap only limits repeat notifications of
+  older delivered-but-unread mail: a message's first delivery always wakes
+  the recipient. `chat_send` tells you when a recipient's budget is spent and
   when it renews.
 - **Message retention.** Messages are kept as history; unregistering does
   not delete them. Auto-registered sessions whose host has been gone for a

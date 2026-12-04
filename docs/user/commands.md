@@ -1,9 +1,10 @@
 # Slash commands
 
 Thatch ships `/thatch/*` commands you run yourself, on top of the nudges the
-plugin fires on its own schedule. The commands own their instruction text:
-only `/thatch/extract` shares its core with the extraction nudge, and the
-hygiene command asks you before forgetting where the session-start hygiene
+plugin fires on its own schedule. The commands carry their own
+instruction text: only `/thatch/extract` shares its core with the extraction nudge,
+and the
+hygiene command asks you before forgetting, where the session-start hygiene
 nudge conservatively keeps anything not clearly obsolete. The standalone
 commands (`refine`, `self-review`, `peer-review`, `whois`, `bug-intake`,
 `coordinate`)
@@ -12,9 +13,11 @@ have no nudge counterpart at all.
 ## Commands
 
 - `/thatch/defrag` — find duplicate-candidate memory pairs and clusters,
-  classify each one, consolidate duplicates, and mark the rest checked.
+  classify each one, consolidate duplicates, and record a verdict on the
+  rest so they stop being re-reported.
   Text after the command narrows the scope (for example, a store name).
-- `/thatch/extract` — drain the extraction queue now, instead of waiting
+- `/thatch/extract` - run fact extraction now, processing the tool
+  interactions thatch buffered this session, instead of waiting
   for the next nudge or idle-time extraction. opencode only.
 - `/thatch/hygiene` — run the hygiene report and act on it: stale
   memories, memories scoped to deleted branches, and pending dedup pairs.
@@ -35,7 +38,8 @@ have no nudge counterpart at all.
   command can name the type directly (for example, `/thatch/refine
   shared-lib`) to skip classification.
 - `/thatch/peer-review` — review another author's change: the full review
-  pipeline with findings weighted for org velocity. Text after the command
+  pipeline with findings weighted toward simpler designs, existing
+  helpers, clear documentation, and risks to callers. Text after the command
   names the review target (for example, `/thatch/peer-review 1234` for a
   PR). The review walks the project's persistent memory for
   incidents, constraints, and footguns the author could not have known,
@@ -46,11 +50,11 @@ have no nudge counterpart at all.
   ones are staged as a draft review you submit. See
   [code-review.md](code-review.md).
 - `/thatch/self-review` — review your own completed work before
-  submitting it: the full review pipeline weighted for reputation and
-  simplicity. Takes the same target argument as peer-review. Rounds
+  submitting it: the full review pipeline weighted toward writing
+  quality and design simplicity. Takes the same target argument as peer-review. Rounds
   iterate (fix or decline each finding, then re-review the updated
-  state) until a round produces no meaningful findings (a drift guard at
-  ten rounds is the only hard stop).
+  state) until a round produces no meaningful findings (the loop stops
+  only at ten rounds).
   See [code-review.md](code-review.md).
 - `/thatch/bug-intake` — run a bug-intake session: triage incoming bug
   reports (from you, or from other agent sessions over cross-session
@@ -63,18 +67,19 @@ have no nudge counterpart at all.
   coordinator surveys the project, breaks the brief into units, presents
   the breakdown, and asks you before dispatching delegate sessions
   (stored preferences and the project's own instruction files can change
-  that default). The thatch-coordinate skill carries the full lifecycle,
-  so your own wrapper commands can reuse it.
+  that default). The thatch-coordinate skill implements the whole
+  lifecycle, so your own wrapper commands (slash commands you define that
+  call it) can reuse it.
 - `/thatch/compact` and `/thatch/exit` — the wrap-up commands. They run a
   pre-flight checklist (flush extraction, finish promised memory writes,
   settle deferred thatch nudges, surface loose ends) before a compaction or
   an exit, gated by a greenlight
   (the zero-arg `thatch_compact` or `thatch_exit` tool call). The armed
   wrap-up survives plugin reloads and follows the session across a
-  mid-checklist location move, so the checklist completes wherever the
-  session lands.
-  opencode and the Claude Code plugin regime; the greenlight mechanics are
-  described in the
+  move to a different directory mid-checklist, so the checklist completes
+  wherever the session ends up.
+  Available on opencode and the Claude Code plugin regime; the greenlight
+  mechanics are described in the
   [user guide overview](README.md).
 
 ## The TUI redo command: /s
@@ -91,9 +96,11 @@ keystroke. No model turn is spent - it is instant and deterministic.
 - The space after `/s` is required: the command and its substitution are
   separate words.
 - Safety: every failure is a toast and nothing changes. If an undo is
-  staged, if chat messages are queued, or if a chat wake already landed in
+  staged, if chat messages are queued, or if a chat wake (an incoming
+  cross-session mail delivery) already landed in
   the range, `/s` refuses and points you at the built-in `/redo` or
-  `/undo`. When the pattern matches nothing, nothing is done.
+  `/undo`. A pattern that matches nothing is not an error: nothing is
+  done and nothing changes.
 - `s/foo/bar` typed WITHOUT the slash goes to the agent as an ordinary
   message - only the `/s` form works.
 
@@ -118,10 +125,12 @@ session's ID, which only the opencode plugin can supply. The wrap-up
 commands need a plugin runtime to arm the greenlight and fire the host
 action: opencode's adapter and the Claude Code plugin regime's mod both
 provide one (Claude Code's exit reports it is safe to close the session
-instead of closing it - no mod API can). The hooks regime and Cursor have
-no plugin host. Cursor has no file-based
+instead of closing it, which no mod API call can do). The hooks regime
+(the `--hooks` install, which has no plugin) and Cursor have no plugin
+runtime. Cursor has no file-based
 commands; its prompts come from the MCP server (`prompts/list` and
-`prompts/get`).
+`prompts/get`) - "as an MCP prompt" in the table means the command
+surfaces through that prompt list, which you invoke the same way.
 
 ## Installation
 
@@ -133,10 +142,11 @@ commands; its prompts come from the MCP server (`prompts/list` and
   (`.claude/commands/thatch/` project-local, or the Claude config dir for
   `--global`). Re-run `thatch setup --claude --hooks` to refresh after
   an upgrade. The plugin regime
-  registers only the wrap-ups, as `/thatch_compact` and `/thatch/exit`
-  (mod command names allow no slash); the on-demand actions are not
+  registers only the wrap-ups, as `/thatch_compact` and `/thatch_exit`
+  (mod command names allow no slash inside the name); the on-demand actions are not
   commands there - load the corresponding skills directly instead. For
-  coordination that is `thatch-coordinate`, which ships there (it is
+  coordination that is `thatch-coordinate`, which ships with the plugin
+  install (it is
   shared; the older `thatch-coordination` skill is opencode-only).
 
 Tool names inside the command text follow each host's spelling

@@ -1,17 +1,19 @@
 # Hygiene
 
 Thatch checks your memory store for maintenance issues at the start of
-every session. The agent sees the report and tends the store right after
-your request. If your work will take longer, the agent hands the job to a
-sub-agent right away (in the background where the host supports it). Thatch
+every session. The agent sees the report and tends the store right
+after responding to your request; if the work ahead looks long, it
+hands the job to a sub-agent right away (in the background where the
+host supports it) so the tending does not wait on your session. Thatch
 never deletes memories on its own.
 
 ## How it works
 
 At session start, thatch runs the checks below against the current project
-store and the global store (every session scans both for nudges, so both
-stores' debt is reported; the orphaned-branch check applies to the project
-store only, since the global store has no branches). Only non-zero signals
+store and the global store. Both stores are scanned because every
+session searches both for reminders, so both stores' maintenance debt
+is reported; the orphaned-branch check applies to the project
+store only, since the global store has no branches. Only non-zero signals
 are reported. A healthy store stays silent.
 
 ### Duplicate candidates
@@ -25,9 +27,9 @@ See [deduplication.md](deduplication.md) for the full dedup workflow.
 
 ### Stale entries
 
-Memories that have not been updated or recalled in 60+ days. The check
-uses `recall_count` and `last_recalled_at` columns, which are stamped
-by `thatch_memory_recall` and CLI `thatch search`. Archived memories
+Memories that have not been updated or recalled in 60+ days. The
+recall tools and the CLI `thatch search` command record the time of
+last recall, and the check reads that record. Archived memories
 are excluded.
 
 If a memory is stale but still accurate, the agent can recall it
@@ -39,8 +41,9 @@ update it with `overwrite: true` or delete it with
 
 Memories scoped to a git branch that no longer exists. The check
 cross-references the `branch` column against the repo's branches, both
-local and remote-tracking: a branch pushed with an open pull request but
-not checked out locally is not deleted, so it is not flagged. This
+local and remote-tracking: a branch that still exists on the remote
+(for example, one pushed for an open pull request) is not orphaned, so
+its memories are not flagged. This
 check is skipped when the working directory is not a git repo, so it
 never produces false positives outside a repo. Archived memories are
 excluded: a branch whose memories are all archived does not appear,

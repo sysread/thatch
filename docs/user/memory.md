@@ -33,11 +33,11 @@ store when recalling.
 
 | Tool | What it does |
 |------|-------------|
-| `thatch_memory_remember` | Save a memory with a label and content. The label may be omitted - it is derived from the content's first heading or line. Content is required in practice: a call without it saves nothing and returns guidance naming the parameter. Optional: branch (empty string saves unscoped, same as omitting it), confidence (1-10), archived flag, overwrite. |
+| `thatch_memory_remember` | Save a memory with a label and content. The label may be omitted - it is derived from the content's first heading or line. Content is required in practice: a call without it saves nothing and returns guidance naming the missing `content` parameter. Optional: branch (an empty string, as when a script reads a detached HEAD, saves unscoped - the same as omitting it), confidence (1-10), archived flag, overwrite. |
 | `thatch_memory_recall` | Semantic search across stores. Returns matching memories with similarity scores. |
 | `thatch_memory_list` | List all memories in a store (metadata only, no content). |
-| `thatch_memory_show` | Show full content of a single memory by its exact, full label. A call without the label returns guidance pointing at `memory_list`/`memory_recall` for finding labels; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. |
-| `thatch_memory_forget` | Delete a memory by its exact, full label. A call without the label returns guidance pointing at `memory_list`/`memory_recall` for finding labels; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. Deleting also leaves a guard: creating a memory with the same content is held (see Deleted memories are guarded below). |
+| `thatch_memory_show` | Show full content of a single memory by its exact, full label. A call without the label returns guidance pointing at `thatch_memory_list`/`thatch_memory_recall` for finding labels; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. |
+| `thatch_memory_forget` | Delete a memory by its exact, full label. A call without the label returns guidance pointing at `thatch_memory_list`/`thatch_memory_recall` for finding labels; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. Deleting also leaves a guard: creating a memory with the same content is held (see Deleted memories are guarded below). |
 | `thatch_store_list` | List all active stores. |
 | `thatch_find_duplicates` | Surface pairs of memories with suspiciously similar content. |
 | `thatch_dedup_mark_checked` | Record a verdict for a reviewed pair so it stops being re-reported. |
@@ -45,8 +45,7 @@ store when recalling.
 ## Configuration
 
 - `THATCH_DB_PATH`: path to the SQLite database file. Defaults to
-  `~/.config/thatch/thatch.db` (opencode) or the project directory
-  (MCP).
+  `~/.config/thatch/thatch.db` on every host.
 - `THATCH_MODEL`: Hugging Face model name for embeddings. Defaults to
   `Xenova/bge-small-en-v1.5` (34 MB, 384-dimensional).
 - `THATCH_RECALL_THRESHOLD`: cosine score threshold for the recall
@@ -65,36 +64,39 @@ store when recalling.
   embeddings). If you need exact string matching, use the agent's
   grep or read tools.
 - Memories are not versioned. Updating a memory with `overwrite: true`
-  replaces the content and embedding. The old content is lost (git
-  history does not track it).
+  replaces the content and embedding; the old content is gone for good,
+  with no history to recover it from.
 
 ## Deleted memories are guarded
 
-Deleting a memory means deleted, and guarded. The forget writes a
+Deleting a memory really deletes it, and the delete writes a
 tombstone: a small record of the deleted content (an exact content hash
 plus its embedding) that stays in the store permanently.
 
 Every memory creation - from the tool, from the CLI, or from the
-fact-extractor - checks the tombstones first. Creating a memory whose
+fact-extractor (the background run that saves memories from your
+session's tool activity; see
+[extraction.md](extraction.md)) - checks the tombstones first. Creating a
+memory whose
 content matches a deleted memory (byte-identical, or semantically very
 close) is not saved and not silently dropped. It is held, and the agent
-sees a message like this:
+sees a refusal message that includes:
 
 - the store and label of the refused write,
 - the deleted memory's label and the date it was deleted,
-- the command that clears the guard, `thatch tombstones --clear`.
+- the command that clears the guard, `thatch tombstones --clear <label> [store]`.
 
 Updating an existing memory with `overwrite: true` is never held by the
 guards. An update cannot resurrect the deleted memory - the deleted
-sibling stays deleted - and holding updates was blocking legitimate
-corrections of live memories whose content sat near a deleted
-duplicate's: a corrected memory and the duplicate it replaced can look
-semantically close, and even a correction that reverses a memory's
+memory stays deleted. Guards skip updates because holding them blocked
+legitimate corrections: a corrected memory and the duplicate it
+replaced can look semantically close, and even a correction that
+reverses a memory's
 meaning looks close to the original. The guards apply in full whenever
 a write would create a new entry.
 
-If the deletion was right, no action is needed - the hold is the system
-working. The agent should not retry the write.
+If the deletion was right, no action is needed - the hold is the guard
+working as designed. The agent should not retry the write.
 
 To deliberately re-admit deleted knowledge (the only path), clear the
 guard first and repeat the write: `thatch tombstones --clear <label>`
@@ -109,8 +111,10 @@ that expires can silently undo a deliberate deletion.
 One accepted trade: re-creating a memory under a tombstoned label with
 only slightly different wording can be held (the semantic match). That
 is recoverable with the clear command above, and it is the price of the
-promise - the alternative is deleted content quietly re-entering the
-store through the fact-extractor re-deriving it from a display.
+guarantee that deleted content stays deleted - the alternative is
+deleted content quietly re-entering the
+store through the fact-extractor re-deriving it from a tool output that
+displayed the deleted memory.
 
 A second accepted trade: overwriting a live memory with deliberately
 deleted content is not held, because the hold cannot tell a deliberate

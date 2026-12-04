@@ -9,7 +9,7 @@ them as distinct. Thatch never merges or deletes memories on its own.
 The dedup cycle is agent-driven:
 
 1. **Find pairs.** `thatch_find_duplicates` searches for memory pairs
-   whose cosine similarity exceeds the threshold (default 0.83). Pairs
+   whose cosine similarity exceeds the threshold (fixed at 0.83). Pairs
    already reviewed via `thatch_dedup_mark_checked` are skipped. Related
    pairs are grouped into clusters: a cluster of 3+ labels usually
    means one topic fragmented across entries that should be consolidated.
@@ -42,11 +42,14 @@ a new similarity with a different memory.
 This is intended. A merge changes the content, which may create new
 duplicate relationships that should be reviewed.
 
-One interaction with deletion guards to know: forgetting the merged-away
+One way deletion guards interact with merges is worth knowing:
+forgetting the merged-away
 duplicate leaves a guard over its content. A later edit of the merged
-entry that drifts back toward the old wording can be held (a `[held]`
-write naming the guard). Clear the guard with `thatch tombstones
---clear <label>` and repeat the write if the edit is intentional - see
+entry that drifts back toward the old wording can be held: the write is
+refused with a `[held]` line naming the guard. Clear the guard over the
+old wording with `thatch tombstones --clear <label>` (the label is the
+one named in the `[held]` message) and repeat the write if the edit is
+intentional - see
 the memory guide's "Deleted memories are guarded".
 
 ## When it fires
@@ -54,11 +57,13 @@ the memory guide's "Deleted memories are guarded".
 The dedup cycle is not automatic. It fires when:
 
 - The agent calls `thatch_find_duplicates` directly (you ask, or the
-  hygiene report motivates it).
+  session-start hygiene report - the store maintenance check - motivates
+  it).
 - The hygiene report at session start shows duplicate candidates,
   prompting the agent to run `find_duplicates` and work through them.
-- The write-time similarity warning fires on `thatch_memory_remember`,
-  alerting the agent to near-duplicate entries.
+- The write-time similarity warning: saving a memory that closely
+  resembles an existing one succeeds, but the tool response warns the
+  agent and lists the similar entries, alerting it to near-duplicates.
 
 ## Limitations
 

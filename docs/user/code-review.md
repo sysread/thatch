@@ -9,13 +9,17 @@ deduplicates their findings into a single report.
 The coordinator skill (`thatch-code-review`) orchestrates
 the review:
 
-1. **Resolve the target**: fetch origin, compute merge-base against
-   `origin/main`, support branch/PR/explicit range. All file reads and
+1. **Resolve the target**: fetch origin, compute the merge-base against
+   `origin/main`, and accept a branch, PR, or explicit commit range as
+   the review target. All file reads and
    comment anchors are computed against the PR head ref, not the
-   working tree, which may be checked out on a different branch.
-2. **Gather project context**: PR descriptions, git archaeology,
+   working tree (the working tree may be checked out on a different
+   branch).
+2. **Gather project context**: PR descriptions, git archaeology (digging
+   through git history for context),
    ticket references, links to docs/designs/tickets found in the
-   change (followed one hop for scope and design context), TODO
+   change (each followed one level deep, for scope and design
+   context), TODO
    markers, prior reviews, project memory. Also discovers related
    PRs (stacks chained through base branches, release trains
    ordered by ticket relations) and checks consistency between
@@ -34,13 +38,13 @@ the review:
    re-verifies behavioral findings against current main and reports
    merge-base-only findings as rebase notes rather than defects.
    When related PRs were detected, it cross-references findings
-   against the sibling register: a missing piece delivered by a
+   against that register of sibling PRs: a missing piece delivered by a
    sibling is not a defect, and inconsistencies between connected
-   PRs surface as cross-PR notes. The brief always names the stack
-   (the register, or a verified standalone statement): a
-   missing-piece finding on a change that is actually part of a
-   stack is reported as a briefing gap for the reviewer, not a
-   defect in the PR.
+   PRs surface as cross-PR notes. The context brief always states the
+   stack - either the sibling register or a verified statement that
+   the change stands alone - so a missing-piece finding on a change
+   that is actually part of a
+   stack is reported as a gap in the brief, not a defect in the PR.
 
 ## The specialists
 
@@ -51,7 +55,7 @@ the review:
 | `thatch-review-state-flow` | Module boundaries, implicit state machines, error propagation, separation of concerns. |
 | `thatch-review-economy` | Design simplicity and maintainability: is the complexity earned? Evaluates both the overall change design (forest) and individual touch points (trees) for unnecessary complexity, redundancy, and simpler available alternatives. |
 | `thatch-review-no-slop` | AI writing anti-patterns: change narration, fourth wall breaks, em dashes, tidy triads, hedging, filler. |
-| `thatch-review-clarity` | Prose clarity in comments, docstrings, error strings, and docs: made-up phrases, buzzwords, untranslated jargon, clause chains, buried leads, doc/code responsibility splits, checked against the project's clear-writing rules regardless of who wrote the text. |
+| `thatch-review-clarity` | Prose clarity in comments, docstrings, error strings, and docs: made-up phrases, buzzwords, untranslated jargon, clause chains, buried leads, cases where the docs say one thing and the code does another, checked against the project's clear-writing rules regardless of who wrote the text. |
 | `thatch-review-breadcrumbs` | Comment narrative: do comments form a coherent outline of the code's behavior? |
 | `thatch-review-mark-and-sweep` | Mechanical change completeness: whole-repo sweep for stragglers after renames, flag removals, API substitutions. |
 | `thatch-review-highlights` | Positive finding detection: clever solutions, cleanup done along the way, documentation that helps. Medium-high bar. |
@@ -67,17 +71,18 @@ whose work is under review.
 
 - `/thatch/self-review` reviews your own completed work before you
   submit it. The slop, clarity, technique, and breadcrumbs lenses weigh
-  heaviest, simplicity is overweighted on shared projects, and
-  technique or highlights findings that would simplify the design are
+  heaviest; on shared projects, the simplicity lens gets extra weight.
+  Technique or highlights findings that would simplify the design are
   surfaced for an adopt-or-dismiss decision rather than left as
   footnotes. The review iterates: after each round you fix or decline
   each finding, and the next round re-reviews the updated state until
-  a round produces no meaningful findings (the loop's only hard stop is
-  a ten-round drift guard).
+  a round produces no meaningful findings (the loop stops only at ten
+  unproductive rounds).
 - `/thatch/peer-review` reviews another author's change. Findings are
-  weighted for org velocity: simpler ways to the same outcome, existing
+  weighted toward what helps the team move fast:
+  simpler ways to the same outcome, existing
   helpers that already do the work, extremely clear documentation, and
-  unintended consequences for callers and siblings. The review walks
+  unintended consequences for callers and sibling PRs. The review walks
   the project's persistent memory for incidents, constraints, and
   footguns the author could not have known, and checks them against
   the change. Settled designs are not re-litigated, and "if someone
@@ -93,7 +98,8 @@ whose work is under review.
 
 Both commands work on every host. Where the coordinator is installed
 they drive it with sub-agents (opencode, Claude Code, and Cursor can all
-dispatch sub-agents flat). Where it is not, the same procedure runs the
+dispatch sub-agents in parallel, with no nesting). Where it is not, the
+same procedure runs the
 specialists inline, in sequence.
 
 ## Follow-up rounds
@@ -103,8 +109,8 @@ verifies whether prior findings were adequately addressed before
 deciding whether to re-run the full review. The author must either
 fix the code, prove the finding is not a concern with a checkable
 argument, or file a follow-up ticket with a risk explanation.
-Between rounds the author may merge the default branch — or, on a
-stacked PR, merge or rebase onto the base branch — into the branch;
+Between rounds the author may merge the default branch into the branch
+(or, on a stacked PR, merge or rebase the base branch into it);
 the followup excludes those commits so only the author's own changes
 are verified. When the author's own fixes introduce or modify
 comments, docstrings, error strings, or docs, the followup checks
@@ -122,11 +128,13 @@ clarity and slop check before the summary comment is posted.
 
 ## Limitations
 
-- The coordinator (`thatch-code-review`) is shared and dispatches
-  sub-agents flat, which every supported host can do. Where it is not
+- The coordinator (`thatch-code-review`) ships on every host and
+  dispatches sub-agents in parallel, which every supported host can do.
+  Where it is not
   installed, run specialists individually instead; the
   `/thatch/self-review` and `/thatch/peer-review` commands package
-  exactly that inline sequence, with a mode overlay on top.
+  exactly that inline sequence, with the per-mode weighting from the
+  section above applied on top.
 - The review quality depends on the model. Weak models may
   hallucinate findings or miss subtle issues.
 - The synthesizer verifies cited text exists, but it does not
@@ -138,4 +146,4 @@ clarity and slop check before the summary comment is posted.
 
 See [skills.md](skills.md) for the full skill list and
 [default-behaviors.md](default-behaviors.md) for the review-adjacent
-behavior rules (day-turnover-review, planning-git-archaeology).
+default behaviors (the day-turnover and planning-archaeology rules).

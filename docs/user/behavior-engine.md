@@ -3,15 +3,16 @@
 Thatch lets your agent codify self-discipline rules: "when situation X
 arises, I should do Y." These are the agent's own operational rules,
 not your preferences (those are predictions). The agent grades its own
-rules with ham/spam feedback.
+rules by marking each surfaced rule as relevant (ham) or irrelevant
+(spam).
 
 ## How it works
 
 Each behavior has two parts:
 
 - **Matcher**: a description of the situation that triggers the
-  rule ("about to commit changes to the repo"). Embedded and matched
-  against your prompt.
+  rule ("about to commit changes to the repo"). Thatch embeds the
+  matcher text and matches it against your prompt.
 - **Behavior**: the rule itself ("run mise run check before
   committing"). What the agent reads and follows.
 
@@ -54,7 +55,7 @@ first run. These fire across all projects without manual setup:
 |------|----------|-------------|
 | Session wrap-up | "wrapping up," "loose ends," "signing off" | Check git status, untracked files, stale artifacts before the session ends. Read-only. |
 | Work finalization | "committing," "merging," "closing out," "ready to merge" | Check git status, branch memory consolidation, follow-up TODOs. Read-only. |
-| Research new project | "new project," "unfamiliar codebase," "new ticket" | Check coverage, naming drift, migration evidence, load archaeology skill. |
+| Research new project | "new project," "unfamiliar codebase," "new ticket" | Check test coverage of the area, check naming against the project's conventions, check how past migrations were handled, and load the git-archaeology skill (digging through git history for design context). |
 | Day turnover (coding) | "continuing from yesterday," "picking up where I left off" | Check how far origin/main moved since merge-base, suggest rebase. |
 | Day turnover (PR) | "continuing the PR," "picking up the branch" | Check for new upstream review comments on the open PR. |
 | Day turnover (review) | "continuing the review," "picking up the review" | Check for new upstream comments and responses to our comments. |
@@ -62,8 +63,10 @@ first run. These fire across all projects without manual setup:
 | Debugging archaeology | "debugging," "why is this broken," "what changed" | Git archaeology before proposing a fix, look for orphaned code from removed behavior. |
 | Planning archaeology | "planning a change," "how should we approach" | Git archaeology to understand design intent before proposing changes. |
 
-Default behaviors are plugin-owned. The agent can ham/spam them
-(adjust confidence, controls whether they fire) but cannot change the
+Default behaviors ship with the plugin (they are defined in the thatch
+source, not created by your agent). The agent can ham/spam them
+(the feedback adjusts the rule's confidence, which controls whether it
+fires) but cannot change the
 behavior text or trigger. When thatch updates a default behavior in a
 new release, the old version is automatically replaced on next startup.
 
@@ -74,12 +77,14 @@ new release, the old version is automatically replaced on next startup.
 | `thatch_behavior_codify` | Create a self-discipline rule: situation, behavior, rationale. |
 | `thatch_behavior_feedback` | Record ham/spam feedback on a surfaced behavior. `relevant: true` confirms; `relevant: false` disconfirms. |
 | `thatch_behavior_list` | List all codified behaviors with matchers, confidence, and provenance. |
-| `thatch_behavior_delete` | Delete a behavior by semantic match. Edges and provenance are cascade-deleted. |
+| `thatch_behavior_delete` | Delete a behavior by semantic match, along with the ham/spam feedback history recorded for it. |
 
 ## Configuration
 
-- `THATCH_BEHAVIOR_THRESHOLD`: cosine score threshold for behavior
-  auto-fire. Defaults to 0.60. Same rationale as prediction threshold.
+- `THATCH_BEHAVIOR_THRESHOLD`: similarity score threshold for behavior
+  auto-fire. Defaults to 0.60. The same noise-versus-misses tradeoff as
+  the prediction threshold: lower surfaces more rules (noisier), higher
+  surfaces fewer (stricter).
 
 ## Limitations
 

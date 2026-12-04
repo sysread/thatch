@@ -15,7 +15,8 @@ Two mechanisms:
 - **Automatic alerts** (opencode and the Claude Code plugin regime): the
   host integration watches the session and
   notifies you when the LLM pauses for your input or finishes a round of real
-  work -- no tool call required. See the Alerts section below.
+  work (the Alerts section below defines what counts as a round) -- no tool
+  call required.
 
 ## The tools
 
@@ -97,9 +98,12 @@ thatch notifications             # the 10 most recent attempts, newest last
 thatch notifications --limit 50  # up to 100
 ```
 
-One line per attempt: time, source, channel, and message. An attempt that
-did not dispatch cleanly says so at the end of its line -- `[failed]`,
-`[suppressed]`, or `[unsupported]`.
+One line per attempt: time, source, delivery channel (banner or voice),
+and message. An attempt that
+did not dispatch cleanly says so at the end of its line: `[failed]`
+(every requested channel errored),
+`[suppressed]` (silenced by the `THATCH_NO_NOTIFY` kill switch), or
+`[unsupported]` (the platform does not support notifications; Windows).
 
 Two honesty notes:
 
@@ -137,14 +141,16 @@ You have two options, and they edit the same file:
 | `voice` | any installed voice name | `Zarvox` (macOS) | Spoken announcements. List macOS voices with `/usr/bin/say -v '?'`. |
 | `sound` | any system sound name | `Submarine` (macOS) | Banner alert sound. Sounds live in `/System/Library/Sounds`. |
 
-Fields you leave out fall back to the defaults. Unknown sections or fields
-are rejected when the file is read, and the config is ignored with a warning
-if it cannot be parsed -- a broken hand edit never crashes the agent, it just
-falls back to defaults.
+Fields you leave out fall back to the defaults. When the file is read,
+unknown sections or fields are skipped, and a file that cannot be parsed
+is ignored with a warning -- a broken hand edit never crashes the agent;
+the config just falls back to defaults for every section.
 
 ### The embedDaemon section
 
-One daemon per database path holds the embedding model and serves every MCP
+This section has nothing to do with notifications; it appears here only
+because it lives in the same config file. One daemon per database path
+holds the embedding model and serves every MCP
 session's embed requests (see [cli.md](cli.md#infrastructure-commands) for
 `thatch embed-daemon`). The section has one field:
 
@@ -222,19 +228,20 @@ On opencode, the plugin watches your session and alerts you automatically:
 | Alert | Fires when | Default |
 |-------|-----------|---------|
 | `pause` | The LLM asks you an interactive question, or requests a permission it needs approved. | banner |
-| `done` | A round of real work finishes -- meaning the turn started from a prompt you typed AND ran at least one real tool. | banner |
-| `error` | The session fails with nothing to recover it, or opencode's inactivity sweeper kills a still-running session (a project directory quiet for 60 minutes gets its executions interrupted). Failures opencode retries through are silent, and so are turns you aborted yourself. | banner |
+| `done` | A round of real work finishes -- meaning the turn started from a prompt you typed AND ran at least one tool that did real work (bookkeeping calls do not count: thatch's own tool calls, to-do writes, and interactive questions are excluded). | banner |
+| `error` | The session fails with no automatic retry left, or opencode's inactivity sweeper kills a still-running session (a project directory quiet for 60 minutes gets its executions interrupted). Failures opencode retries through are silent, and so are turns you aborted yourself. | banner |
 
 Rounds that stay silent even when they ran real tools: anything triggered by
-async agent activity rather than a prompt you typed -- thatch's own nudges,
+async agent activity rather than a prompt you typed -- thatch's own
+reminders (nudges),
 background-task completions, and watcher wake-ups. On opencode v2 those
-wakes are invisible by design (the injected message is hidden from the TUI,
-and plugin toasts are unavailable), so a watcher-driven round produces no
-visible feedback at all -- that is why the silence rule exists, and why the
-escape hatch matters: the LLM sees the watcher event in its context and can
+wakes are invisible by design: the injected message is hidden from the TUI,
+and plugin toasts are unavailable. So a watcher-driven round produces no
+visible feedback at all - that is why the silence rule exists. The escape
+hatch is that the LLM sees the watcher event in its context and can
 call `thatch_notify_user` when the outcome is worth interrupting you for.
-A round delegated entirely to subagents stays silent too (the dispatch is
-bookkeeping; the child sessions never alert).
+A round delegated entirely to subagents stays silent too: starting a
+subagent is itself bookkeeping, and the child sessions never alert.
 
 Banners carry the session title, so when you juggle concurrent sessions you
 know which one spoke. Voice is opt-in per alert: set the mode to `voice` or
@@ -258,25 +265,29 @@ defaults.
 Each event's `mode` takes the same values as `notifications.mode`. Configure
 them the same two ways -- ask your agent, or edit `config.json` directly.
 
-When you want the LLM itself to decide something is worth interrupting you
-for (a decision it cannot make alone), that is what `thatch_notify_user` is
-for -- the automatic alerts and the tool are independent channels.
+The automatic alerts fire on fixed events, so they cannot decide that
+something unusual is worth interrupting you for. When you want the LLM
+itself to make that call, that is what `thatch_notify_user` is for --
+the automatic alerts and the tool are independent channels.
 
 ## Limitations
 
 - Banners are best-effort by nature of the OS. The agent can only report
   whether the command ran, not whether you saw the banner.
-- Speech is awaited: the tool returns after the sentence finishes. Notifications
+- Speech is awaited: the tool call returns only after the spoken sentence
+  finishes. Notifications
   are short by design.
 - There is no debounce. If an agent polls a status in a tight loop, it should
   notify once at the end, not per poll.
 - Alerts need an event stream. opencode's plugin and the Claude Code plugin
-  regime's mod have one; the Claude Code hooks regime and Cursor do not -
+  regime's mod have one; the Claude Code hooks regime (the `--hooks`
+  install, which has no plugin) and Cursor do not -
   there the agent can only notify through
   `thatch_notify_user`.
 - Alerts cannot tell whether your terminal is focused. A `done` banner can
   land while you are looking at the TUI; set the event's mode to `none` if
   that bothers you more than an occasional redundant banner.
-- A plugin reload or restart mid-round (a v2 plugin upgrade, a save to a dev
-  shim tree) loses that round's in-memory state and stays silent. The next
+- A plugin reload or restart mid-round (a v2 plugin upgrade, or a save
+  to a dev shim checkout - a plugin loaded directly from a local copy
+  of this repo) loses that round's in-memory state and stays silent. The next
   round alerts normally.

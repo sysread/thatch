@@ -18,9 +18,9 @@ plugin prompts the agent with a notification.
 
 Register before you push. CI notifications fire when a check run goes
 from running to completed, so a watcher created after a fast pipeline
-has already finished will never fire for that commit. If every check on
-the head is already done when the watcher is created, the response says
-so and reports the results directly.
+has already finished will never fire for that commit - unless every
+check on the head is already done when the watcher is created, in
+which case the response says so and reports the results directly.
 
 PR watched events:
 
@@ -41,30 +41,35 @@ Branch watched events:
 - `branch_commit` - new commits land on the branch (e.g. a PR merged)
 - `branch_ci` - a check run on the branch head completed
 - `branch_workflow` - a GitHub Actions workflow run starts or finishes
-  on the branch, optionally filtered by workflow name (substring,
-  case-insensitive)
+  on the branch, optionally filtered by workflow name: pass the
+  `workflows` argument to `thatch_watch_branch_create` with one or more
+  name substrings (case-insensitive) to limit notifications to matching
+  workflow runs
 
 Command watched events:
 
 - `command_exit` - the watched command reached a watched exit code. The
-  agent calls `thatch_watch_command_create` with a shell command that
-  works as a **condition variable, not a data pipe**: the watcher re-runs
+  agent calls `thatch_watch_command_create` with a shell command whose
+  exit code answers the question "is the thing I am waiting for done
+  yet?": the watcher re-runs
   it every poll and reads only the exit code - the command's output is
   discarded, never delivered. A command watch is one-shot by design:
   the first watched exit fires one notification, then the watcher
-  cancels itself. The command must be a fast, idempotent status check (a
+  cancels itself. The command must be a fast, repeatable status check (a
   marker-file test, a health endpoint curl, a `gh run list` query).
   Blocking waits like `gh run watch` or `tail -f` are not refused -
   the tool guidance tells the agent not to use them, and a blocking
-  command is killed at the per-run timeout each cycle and
+  command is killed at the 30-second per-run timeout each cycle and
   treated as not-done-yet. The command runs once at registration as
   validation: a command that already exits a watched code is refused
-  (the condition is already met), as is a command-not-found.
+  (the condition is already met), and a command that does not exist is
+  refused too.
 
 By default the only watched exit code is 0, so a non-zero exit means
 "not done yet" and never notifies. That is wrong for conditions with a
 terminal failure: a watcher watching only exit 0 on a CI run never
-fires when the run finishes red, and sits silent until its TTL. The
+fires when the run finishes red, and sits silent until its 8-hour TTL
+(the watcher's maximum lifetime; see Lifetime below). The
 `exit_codes` argument widens the watched set: map each terminal outcome
 to a distinct exit code and watch them all, for example green -> 0,
 red -> 2, still running -> 1, query failure -> 3:
@@ -86,19 +91,20 @@ the failure state mapped to 2. Three details make the recipe work:
   rate limit or network blip) is deliberately unwatched: a transient
   query failure retries next poll instead of reading as a red run.
 
-Notifications are delivered as synthetic parts: the model sees them,
-the transcript does not. A notification triggers a model turn, so the
+Notifications are delivered as synthetic message parts: the agent's
+model sees them, but they never appear in your conversation transcript.
+A notification triggers a model turn, so the
 agent can act on the event even while you are away.
 
 ## Privacy model
 
-Notifications carry pointer data and machine status: who acted, what
+Notifications carry facts about an event, not its content: who acted, what
 happened, a URL, and - for CI - the check or workflow name with its
 conclusion (success, failure). Comment bodies, diff contents, and CI
 logs never enter the context from the notification itself. This is
 deliberate - GitHub comments are written by strangers, and untrusted
 text flowing into a model's context is a prompt-injection vector.
-Machine status fields come from the GitHub API rather than
+Fields that come from the GitHub API rather than
 user-written text, so they are safe to deliver. The agent fetches
 everything else on demand with `gh` when it decides to act.
 
@@ -108,7 +114,7 @@ stdout and stderr are discarded - command output can be external
 content (a curl response, a build log), so it never rides a
 notification. The agent re-runs the command or reads logs itself when
 it acts. The command runs in the project directory (or the `cd` path you
-pass to `watch_command_create`) as the local user;
+pass to `thatch_watch_command_create`) as the local user;
 each run is killed at a 30-second timeout
 (`THATCH_WATCH_COMMAND_TIMEOUT_SECONDS` overrides it). If the project
 directory is a git worktree that gets deleted while a watch is active
@@ -123,7 +129,8 @@ Ask for it in conversation:
 > Watch PR 1234 for review comments. If bugbot comments, handle it
 > yourself. If a human comments, just tell me.
 
-The handling policy lives in your instruction. State it when you ask -
+The handling policy lives in the instruction you give when you ask.
+State it when you ask -
 the notification turn reads your policy from the conversation and
 follows it. The notification says what happened and where, not what
 to do about it.
@@ -132,7 +139,7 @@ For waiting on CI, pick the tool that fits the wait. A short bounded
 wait (a couple of minutes) can simply be polled in the conversation.
 Watchers are the better fit for longer or open-ended waits, and for
 post-merge builds on main; the creation output states when the first
-poll lands so the choice compares real numbers.
+poll lands, so you can compare the two waits with real numbers.
 
 Other tools:
 
@@ -160,15 +167,18 @@ restarts:
   notice in the conversation says what was re-armed. There is no
   re-registration step - the policy you stated when creating the
   watch is still there.
-- A watch follows its session across a location move: if opencode
-  re-homes the session (its worktree merged and deleted, a
-  `session_move`, the location recovery dialog), the watch keeps
+- A watch follows its session across a move to a different directory:
+  if opencode re-homes the session (for example, its worktree was
+  merged and deleted, a `session_move`, or opencode's location
+  recovery dialog), the watch keeps
   running from the session's new location. The move itself is silent -
   the watch continues as if it never happened.
 - Watch definitions whose 8-hour TTL expired while the session was
   away are not re-armed; the re-arm notice reports how many expired.
-- If a watched session's tab is closed (or the watcher's deliveries fail
-  past the death threshold), its watchers are cancelled, and you get a
+- If a watched session's tab is closed, its watchers are not cancelled
+  immediately: they are cancelled once the watcher's deliveries keep
+  failing past the death threshold (2 hours - see the last bullet).
+  When that happens, you get a
   toast banner naming the dead session and its watch targets ("watcher
   died: ..."). The banner is yours because the watch was yours - decide
   whether to re-create it. The watches are cancelled, not re-armed, so a
@@ -183,9 +193,11 @@ restarts:
 - A watch also dies with its session: on opencode v2, a closed tab's
   watchers are cancelled automatically once its undelivered events
   have aged past 2 hours (THATCH_WATCH_DEATH_MINUTES) while delivery
-  keeps failing. The death goes only to the parties that care: you
-  (the banner above) and, if the dead session was a coordinator's
-  subordinate, that coordinator - it can use the notice to mark the
+  keeps failing. The notice of the death goes only to the parties that
+  care: you
+  (the banner above) and, if the dead session was created by a
+  coordinator session, that coordinator - it can use the notice to
+  mark the
   task failed and respawn. Nothing lands in unrelated sessions.
 - Each session can hold up to 5 active watchers (all sources share
   the budget).
@@ -199,8 +211,10 @@ restarts:
 
 - **opencode and the Claude Code plugin regime.** The watch tools need a
   poller and a way to start a conversation turn. opencode's plugin has
-  both; on the Claude Code plugin regime the mod's timer polls and starts
-  the turn. The hooks regime and Cursor have neither, so the watch tools
+  both; on the Claude Code plugin regime the mod (Claude Code's
+  in-process plugin component) polls on a timer and starts
+  the turn. The hooks regime (Claude Code's `--hooks` install, which has
+  no plugin) and Cursor have neither, so the watch tools
   are not available there.
 - **Requires the `gh` CLI** to be installed and authenticated for PR
   and branch watches. Watch creation reports a clear error if it is

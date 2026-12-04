@@ -8,8 +8,7 @@ you.
 
 1. **Buffering**: As the session runs, thatch records tool calls (read,
    edit, bash, grep, etc.) in an in-memory ring buffer (up to 20 per
-   session). The buffer is a parallel data structure, not derived from
-   conversation history.
+   session), kept separately from the conversation history.
 
 2. **Extraction**: When the session goes idle (after the agent's turn
    completes), the plugin creates a child session and prompts it to run
@@ -25,18 +24,20 @@ you.
 
 ## Displays of stored memories are not re-extracted
 
-Tool outputs that display stored memory content (a `thatch show` run
-through bash, the `memory_show` and `memory_recall` tools) are stamped
-with a marker line and never enter the extraction pipeline as content.
-The extractor sees a short withheld note in their place. This is
+Tool outputs that display stored memory content (a `thatch show` CLI
+call run through bash, the `thatch_memory_show` and
+`thatch_memory_recall` tools) carry a marker line, and the extractor
+never receives the displayed content. In its place the extractor sees
+a short note saying the content was withheld. This is
 deliberate: a display of a memory is not a new fact, and re-deriving
 memories from displays polluted the store with near-duplicate echoes -
-including, once, silently re-creating a memory minutes after it was
+or worse, silently re-created a memory minutes after it was
 deliberately deleted.
 
-Displays that reach the pipeline through surfaces that cannot stamp
-(quoted content in a file, piped output, old session transcripts) are
-backstopped differently: a deleted memory's content is guarded by a
+Displays that reach the pipeline through channels where thatch cannot
+add the marker (quoted content in a file, piped output, old session
+transcripts) are caught later instead: a deleted memory's content is
+guarded by a
 tombstone, and a write that matches it is held and surfaced rather than
 saved (see the memory guide's "Deleted memories are guarded").
 
@@ -46,7 +47,8 @@ conversation.
 
 ## Fallback path (Claude Code and Cursor)
 
-On MCP hosts (Claude Code, Cursor), there is no SDK client to create
+On MCP hosts (Claude Code, Cursor - hosts that speak the Model Context
+Protocol), there is no SDK client to create
 child sessions, so extraction rides the next user message as a nudge.
 The two hosts deliver it differently:
 
@@ -66,9 +68,11 @@ remaining work.
 On these MCP hosts the session id from the nudge is still passed along
 with the acknowledgment: their hook processes have no way to know which
 session is calling, so the id itself is the signal that drains the queue.
-Everywhere else (opencode, the Claude Code plugin regime) the host
+Everywhere else - opencode, and Claude Code installs running the plugin
+regime rather than the hooks fallback - the host
 resolves the calling session itself - no id is ever copied, so a
-mistyped id can no longer make an extraction run silently read as empty.
+mistyped id cannot make an extraction run see an empty queue and
+quietly save nothing.
 
 ## What gets extracted
 
@@ -89,9 +93,10 @@ It does NOT save:
 ## Configuration
 
 - `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true`: enables async
-  extraction (child sessions run in the background, fire-and-forget).
+  extraction (child sessions run in the background).
   Without this, extraction still works but the child session runs
-  synchronously (blocking the turn briefly). Put it in your shell rc,
+  synchronously (it runs during your agent's turn and can briefly block
+  it). Put it in your shell rc,
   `mise.toml [env]`, or `.envrc`. OpenCode only; not needed for
   Claude Code or Cursor.
 
@@ -104,8 +109,8 @@ It does NOT save:
   recording.
 - The fact-extractor is an LLM. Its quality depends on the model.
   Weak models may miss durable facts or save point-in-time noise.
-- Compaction does not affect the buffer. The buffer is a parallel
-  data structure that survives conversation compaction.
+- Compaction does not affect the buffer. The buffer is kept separately
+  from the conversation, so compressing the conversation leaves it intact.
 
 See [memory.md](memory.md) for the memory system the extractor
 writes to.
