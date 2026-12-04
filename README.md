@@ -4,7 +4,7 @@
 
 <!-- DeepWiki badge is vendored (see git history for the experiment note). -->
 
-Persistent memory and operational methodology for AI coding agents. Each
+Persistent memory and working methods for AI coding agents. Each
 session inherits the accumulated knowledge of every session before it:
 project architecture, conventions, gotchas, user preferences. Your agent
 starts with context instead of a blank slate. No API keys, no accounts;
