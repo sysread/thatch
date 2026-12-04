@@ -26,7 +26,7 @@ function openSessionDb(): SessionDB {
 
 const list: Subcommand = {
   name: "list",
-  summary: "JSONL timeline of a session's parts (one line per part)",
+  summary: "JSONL timeline of one session's messages and tool calls (one line each)",
   usage: () => ({
     synopsis: "thatch session list -s <id> [--after T] [--before T]",
     flags: [
@@ -59,7 +59,7 @@ const list: Subcommand = {
 
 const get: Subcommand = {
   name: "get",
-  summary: "Full JSON of one part (tool parts include their output) or one message with all its parts",
+  summary: "Full JSON of one part (a message piece; tool parts include their output) or one message with all its parts. Find ids with thatch session list or search",
   usage: () => ({
     synopsis: "thatch session get --id <part_id|msg_id>",
     flags: [{ long: "--id", short: null, description: "A part id (part_...) or message id (msg_...)." }],
@@ -95,7 +95,7 @@ const get: Subcommand = {
 
 const transcript: Subcommand = {
   name: "transcript",
-  summary: "Full conversation as OpenAI chat-completions JSONL",
+  summary: "Full conversation exported as OpenAI chat-completions JSONL (a common import format for other tools)",
   usage: () => ({
     synopsis: "thatch session transcript -s <id>",
     flags: [{ long: "--session", short: "-s", description: "Session id (required)." }],
@@ -121,13 +121,13 @@ const transcript: Subcommand = {
 
 const search: Subcommand = {
   name: "search",
-  summary: "JSONL of matching parts across sessions (decoded content)",
+  summary: "JSONL of matching parts across sessions, with stored content decoded to readable text",
   usage: () => ({
     synopsis: "thatch session search <query> [--session <id>] [--regex] [--limit N]",
     flags: [
       { long: "--session", short: "-s", description: "Restrict the search to one session." },
       { long: "--regex", short: null, description: "Treat the query as a regular expression instead of a substring." },
-      { long: "--limit", short: null, description: "Cap the number of matching parts." },
+      { long: "--limit", short: null, description: "Cap the number of matching parts (default 200)." },
     ],
   }),
   async run(args) {
@@ -174,7 +174,7 @@ const CHILDREN: Subcommand[] = [list, get, transcript, search];
 
 export const session: Subcommand = {
   name: "session",
-  summary: "Inspect opencode session history (list, get, transcript, search)",
+  summary: "Inspect saved opencode session history (list, get, transcript, search)",
   usage: () => ({ synopsis: "thatch session <sub>", flags: [] }),
   children: CHILDREN,
   async run(args, ctx) {

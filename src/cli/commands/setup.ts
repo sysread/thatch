@@ -14,7 +14,7 @@ import type { Subcommand } from "../types";
 
 export const setup: Subcommand = {
   name: "setup",
-  summary: "Install config + instructions + hooks + skills",
+  summary: "Install thatch into Claude Code or Cursor (config, instructions, hooks, skills)",
   usage: () => ({
     synopsis: "thatch setup --claude [--dev|--hooks] [--cursor] [--local|--global] [--skills-only [dir]]",
     flags: [
@@ -23,13 +23,13 @@ export const setup: Subcommand = {
       { long: "--local", short: null, description: "Project-local scope; the default." },
       { long: "--global", short: null, description: "User-global scope." },
       { long: "--skills-only", short: null, description: "Refresh just the skill files. With an explicit directory, installs the skills into that directory (no host flag needed)." },
-      { long: "--commands-only", short: null, description: "Install the command files into <dir>/thatch/ for any harness (complete formal command files; no host flag; --global is rejected)." },
-      { long: "--mcp-json", short: null, description: "Print the MCP server config as JSON on stdout (can be combined with other setup flags; writes nothing, stdout carries only the JSON when set)." },
-      { long: "--dev", short: null, description: "Force the plugin regime for dev/QA: skip the installed-claude version gate entirely (the default applies the 2.1.287 mods-floor detection; --dev is the path where that gate must not decide, e.g. QA against an old claude or none on PATH). Pinning is identical to the default - both record the generating checkout's paths. Requires --claude; cannot combine with --hooks, --skills-only, --mcp-json, or --commands-only." },
-      { long: "--hooks", short: null, description: "Install the hooks regime instead of the plugin: for Claude Code older than 2.1.287 or enterprise policies that disable mods. Requires --claude; cannot combine with --dev, --skills-only, --mcp-json, or --commands-only." },
+      { long: "--commands-only", short: null, description: "Install the command files into <dir>/thatch/ for any harness: complete command files, no host flag needed. --global is rejected; name a directory instead." },
+      { long: "--mcp-json", short: null, description: "Print the MCP server config as JSON on stdout. Can be combined with other setup flags; when set, nothing is written to disk and stdout carries only the JSON." },
+      { long: "--dev", short: null, description: "Force the plugin regime (thatch installed as a Claude Code plugin rather than hooks) for dev/QA: skips the installed-claude minimum-version check that a default run applies. Use it to test against an old claude, or none on PATH. Both modes record the generating checkout's paths. Requires --claude; cannot combine with --hooks, --skills-only, --mcp-json, or --commands-only." },
+      { long: "--hooks", short: null, description: "Install the hooks regime (a standalone MCP server plus settings hooks) instead of the plugin: for Claude Code older than 2.1.287 or enterprise policies that disable mods (Claude Code's name for plugins). Requires --claude; cannot combine with --dev, --skills-only, --mcp-json, or --commands-only." },
     ],
     notes: [
-      "`--plugin` is a deprecated alias for `--dev`: the same force-the-plugin-regime run, announced with a one-line redirect on stderr. It will be removed in a future release.",
+      "`--plugin` is a deprecated alias for `--dev`: the same forced plugin-regime run, with a one-line notice printed on stderr. It will be removed in a future release.",
     ],
   }),
   async run(args, ctx) {

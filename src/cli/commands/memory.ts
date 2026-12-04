@@ -11,7 +11,7 @@ import type { Subcommand } from "../types";
 
 export const stores: Subcommand = {
   name: "stores",
-  summary: "List all stores",
+  summary: "List all memory stores",
   usage: () => ({ synopsis: "thatch stores", flags: [] }),
   async run(_args, ctx) {
     console.log(ctx.db.listStores().join("\n"));
@@ -20,7 +20,7 @@ export const stores: Subcommand = {
 
 export const list: Subcommand = {
   name: "list",
-  summary: "List memory labels in a store",
+  summary: "List saved memories by label in a store",
   usage: () => ({ synopsis: "thatch list [store]", flags: [] }),
   async run(args, ctx) {
     const store = args[0] ?? await ctx.defaultStore();
@@ -72,7 +72,7 @@ export const show: Subcommand = {
 
 export const forget: Subcommand = {
   name: "forget",
-  summary: "Remove a memory by label",
+  summary: "Remove a memory by label (leaves a tombstone guard; see thatch tombstones)",
   usage: () => ({ synopsis: "thatch forget <label> [store]", flags: [] }),
   async run(args, ctx) {
     if (!args[0]) printCommandHelp(forget);
@@ -89,11 +89,11 @@ export const tombstones: Subcommand = {
   usage: () => ({
     synopsis: "thatch tombstones [store] | thatch tombstones --clear <label> [store]",
     flags: [
-      { long: "--clear", short: null, description: "Remove the guard for <label> (all its content generations). Entries are untouched; the memory itself stays gone." },
+      { long: "--clear", short: null, description: "Remove every guard saved under <label>. No memory is restored or deleted; the deleted content stays gone until you remember it again." },
     ],
     notes: [
-      "Every forget leaves a guard that holds creations of the deleted content (a [held] remember names the guard; updates of live memories pass).",
-      "Clearing the guard is the deliberate re-admission path: clear it, then repeat the remember.",
+      "Every forget leaves a guard: remembering the same content again is refused, and the remember prints [held] and names the guard. Updating a live memory is never refused.",
+      "To save the deleted content again on purpose, clear the guard first, then run thatch remember again.",
     ],
   }),
   async run(args, ctx) {
@@ -128,7 +128,7 @@ export const tombstones: Subcommand = {
 
 export const search: Subcommand = {
   name: "search",
-  summary: "Semantic search (cosine similarity)",
+  summary: "Search saved memories by meaning (cosine similarity)",
   usage: () => ({ synopsis: "thatch search <query> [store]", flags: [] }),
   async run(args, ctx) {
     if (!args[0]) printCommandHelp(search);
@@ -175,14 +175,14 @@ export const search: Subcommand = {
 
 export const remember: Subcommand = {
   name: "remember",
-  summary: "Save a memory (the memory_remember tool, from the CLI)",
+  summary: "Save a memory from the terminal (same write path as the agent's memory_remember tool)",
   usage: () => ({
     synopsis: "thatch remember <content> [--label L] [--store S] [--branch B] [--confidence N] [--overwrite]",
     flags: [
-      { long: "--label", short: null, description: "Short descriptive title; the dedup key within a store. Omit to derive it from the content's first heading or line." },
-      { long: "--store", short: null, description: "Store to write to. Defaults to the cwd repo's project store." },
+      { long: "--label", short: null, description: "Short descriptive title; it identifies the memory within its store, so saving a second memory with the same label needs --overwrite. Omit to derive it from the content's first heading or line." },
+      { long: "--store", short: null, description: "Store to write to. Defaults to the project store of the git repo you run the command in." },
       { long: "--branch", short: null, description: "Git branch the memory is scoped to; omit for project-wide memories." },
-      { long: "--confidence", short: null, description: "How well-established the observation is (1-10)." },
+      { long: "--confidence", short: null, description: "How well-established the memory is: 1 (a hunch) to 10 (verified)." },
       { long: "--overwrite", short: null, description: "Replace an existing memory with the same label." },
     ],
     notes: ["Content comes from the arguments, or from stdin when input is piped."],

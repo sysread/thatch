@@ -46,9 +46,9 @@ export const doctor: Subcommand = {
     synopsis: "thatch doctor",
     flags: [],
     notes: [
-      "Checks the database and thatch's version, the opencode plugin install and dev shim, daemon liveness, the Claude Code plugin or hooks regime (the mod ping, the plugin tree's source consistency, leftover fallback writers), and Cursor's standalone-server install. Every finding prints a pass/warn/fail/info verdict, and warn/fail findings name the fix.",
+      "Checks the database and thatch's version, the opencode plugin install (including its dev shim), the shared embedding daemon, the Claude Code install (the plugin regime or the hooks regime, whichever owns it), and Cursor's standalone-server install. Every finding prints a pass/warn/fail/info verdict, and warn/fail findings name the fix.",
       "The doctor is advice only: it never modifies your install or configuration. Repairs go through thatch setup.",
-      "Exit code 0 when no check fails, 1 when any check fails (warnings do not affect it). Color only on a terminal; pipes and NO_COLOR get plain text.",
+      "Exit code 0 when no check fails, 1 when any check fails (warnings do not affect it). Color only on a terminal; when output is piped, or NO_COLOR is set, text is plain.",
     ],
   }),
   async run(_args, ctx) {

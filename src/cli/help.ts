@@ -67,7 +67,7 @@ export function renderGlobal(commands: Subcommand[]): string {
     { form: "thatch help [sub]", description: "Print help for thatch or one subcommand" },
     {
       form: "thatch -h, --help",
-      description: "Print help (top-level help before a subcommand; that subcommand's help after it)",
+      description: "Print help (`thatch -h` for the top level; `thatch <sub> -h` for that subcommand)",
     },
     ...commands.map((c) => ({ form: `thatch ${c.name}`, description: c.summary })),
   ];

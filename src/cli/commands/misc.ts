@@ -15,11 +15,11 @@ import type { Subcommand } from "../types";
 
 export const mcp: Subcommand = {
   name: "mcp",
-  summary: "Start the stdio MCP server (for Claude Code, Cursor, etc.)",
+  summary: "Start the MCP server (for Claude Code, Cursor, and other MCP harnesses)",
   usage: () => ({
     synopsis: "thatch mcp [--bundled]",
     flags: [
-      { long: "--bundled", short: null, description: "Run as the Claude Code plugin regime's bundled component: no sideband socket, no version file, no auto-refresh, no behavior seeding (see McpServerMode in src/mcp.ts). The fallback regime's `thatch mcp` (no flag) stays byte-identical." },
+      { long: "--bundled", short: null, description: "Internal: run as part of the Claude Code plugin install, which already provides the sideband socket, the version file, auto-refresh, and behavior seeding. Only the plugin sets this flag; a plain `thatch mcp` run is unchanged." },
     ],
   }),
   async run(args, ctx) {
@@ -34,13 +34,13 @@ export const mcp: Subcommand = {
 
 export const embedDaemon: Subcommand = {
   name: "embed-daemon",
-  summary: "Run the shared embedding daemon (normally spawned automatically)",
+  summary: "Run the shared embedding daemon by hand (thatch normally spawns it automatically)",
   usage: () => ({
     synopsis: "thatch embed-daemon",
     flags: [],
     notes: [
-      "One daemon per database path holds the embedding model and serves embed requests to every MCP session over a Unix socket, so N sessions share one ~1.6 GB model instead of loading N copies (issue #26). MCP servers spawn it on demand; you only need this subcommand to run one by hand.",
-      "Only one daemon runs at a time: a dedicated sqlite file lock beside the socket decides the winner, and a second daemon that starts while one is live exits 0 quietly. The daemon exits after 30 idle minutes (config file embedDaemon.idleExitMinutes, overridden by THATCH_EMBED_DAEMON_IDLE_MS).",
+      "One daemon per database path holds the embedding model and serves embed requests to every MCP session over a Unix socket, so N sessions share one ~1.6 GB model instead of loading N copies. MCP servers spawn it on demand; you only need this subcommand to run one by hand.",
+      "Only one daemon runs at a time: a lock file beside the socket decides which daemon keeps running, and a second daemon that starts while one is live exits 0 quietly. The daemon exits after 30 idle minutes (config key embedDaemon.idleExitMinutes in ~/.config/thatch/config.json, overridden by THATCH_EMBED_DAEMON_IDLE_MS).",
       "Set THATCH_EMBED_DAEMON=off to make every MCP server embed in-process and never spawn or contact the daemon.",
     ],
   }),
@@ -57,7 +57,7 @@ export const embedDaemon: Subcommand = {
 
 export const reminder: Subcommand = {
   name: "reminder",
-  summary: "Print session-start reminder (for SessionStart hook)",
+  summary: "Print the session-start reminder (normally run by a host hook, not by hand)",
   usage: () => ({
     synopsis: "thatch reminder [--json]",
     flags: [{ long: "--json", short: null, description: "Wrap the reminder as { additional_context } for hook hosts." }],
@@ -106,7 +106,7 @@ export const reminder: Subcommand = {
 
 export const hygiene: Subcommand = {
   name: "hygiene",
-  summary: "Print the hygiene report (standalone)",
+  summary: "Print the store-maintenance report (the one that normally runs at session start)",
   usage: () => ({ synopsis: "thatch hygiene", flags: [] }),
   async run(_args, ctx) {
     const repo = await ctx.defaultStore();
@@ -118,7 +118,7 @@ export const hygiene: Subcommand = {
 
 export const prime: Subcommand = {
   name: "prime",
-  summary: "Prime project memory (runs the primer skill via opencode, cursor, or claude)",
+  summary: "Fill a new project's memory store (spawns an agent via opencode, cursor, or claude to map the code base)",
   usage: () => ({ synopsis: "thatch prime", flags: [] }),
   async run() {
     const primerPrompt = "Load the thatch-project-primer skill and follow its instructions to prime this project's memory store.";

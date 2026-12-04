@@ -166,13 +166,13 @@ const list: Subcommand = {
   usage: () => ({
     synopsis: "thatch chat list [--recent] [--stale N|all] [--json] [--host-id ID]...",
     flags: [
-      { long: "--recent", short: null, description: "Also show Recent sessions (fresh heartbeat, no open tab)." },
-      { long: "--stale", short: null, description: "Also show Stale sessions; N bounds the window to N days (default 1), all shows every stale one." },
+      { long: "--recent", short: null, description: "Also show Recent sessions: the session is alive but its tab is closed." },
+      { long: "--stale", short: null, description: "Also show Stale sessions (the host process has probably stopped); N limits the list to sessions seen in the last N days (default 1), all shows every stale one." },
       { long: "--json", short: null, description: "One JSON object per row (name, session_id, host_kind, project, topic, status, last_seen, unread) instead of the table." },
-      { long: "--host-id", short: null, description: "Look up rows by the HOST session id a launcher already knows (repeatable; point query, staleness filter does not apply; JSON rows echo the id in host_id)." },
+      { long: "--host-id", short: null, description: "Look up rows by the opencode session id (repeatable; finds that one row even when stale; JSON rows echo the id in host_id)." },
     ],
     notes: [
-      "Default shows only open sessions (plus MCP rows, which read mail at their next prompt). Tab-less fresh sessions collapse into a hidden-count note; --recent shows them.",
+      "Default shows only open sessions (plus MCP rows, which read mail at their next prompt). Alive sessions with no open tab are hidden behind --recent; a note under the table says how many are hidden.",
     ],
   }),
   async run(args, ctx) {
@@ -280,14 +280,14 @@ const list: Subcommand = {
 
 const tail: Subcommand = {
   name: "tail",
-  summary: "Follow cross-session chat as a JSONL event log",
+  summary: "Follow cross-session chat as a JSONL event log (one JSON object per line)",
   usage: () => ({
     synopsis: "thatch chat tail [--once] [--pretty] [--limit N|all] [--match RE] [--from NAME] [--to NAME] [--since DT] [--until DT]",
     flags: [
       { long: "--once", short: null, description: "Print the backlog and exit instead of following." },
-      { long: "--pretty", short: null, description: "Render each event as an email-style card (markdown bodies through glow when installed; color only on a terminal, NO_COLOR disables it)." },
+      { long: "--pretty", short: null, description: "Render each event as an email-style card (message bodies render as markdown when the glow tool is installed; color only on a terminal, NO_COLOR disables it)." },
       { long: "--limit", short: null, description: `Backlog size: N messages, or all (default: the last ${CHAT_TAIL_DEFAULT_LIMIT}).` },
-      { long: "--match", short: null, description: "Filter message bodies by regular expression (repeatable, ANDed)." },
+      { long: "--match", short: null, description: "Filter message bodies by regular expression; repeat the flag to require every pattern to match." },
       { long: "--from", short: null, description: "Filter by sender name (substring)." },
       { long: "--to", short: null, description: "Filter by recipient name (substring)." },
       { long: "--since", short: null, description: "Start of the window (\"YYYY-MM-DD [HH:MM]\" local time)." },
@@ -430,18 +430,18 @@ const tail: Subcommand = {
 
 const broadcast: Subcommand = {
   name: "broadcast",
-  summary: "Send a message from you (the human user, at a terminal) to the active chat sessions",
+  summary: "Send a message from you (the human, at a terminal) to your agent sessions that are active right now",
   usage: () => ({
     synopsis: "thatch chat broadcast <msg> [--project P]... [--closed] [--stale]",
     flags: [
-      { long: "--project", short: null, description: "Narrow the audience to those projects (exact match; repeatable)." },
-      { long: "--closed", short: null, description: "Also deliver to closed-tab sessions (fresh heartbeat, no open tab): one wake nudge, then they read at their next prompt." },
-      { long: "--stale", short: null, description: "Also queue the message for stale sessions the opencode session database can still resume (no wake; delivered when the session next runs)." },
+      { long: "--project", short: null, description: "Narrow the audience to these projects (exact match; repeatable)." },
+      { long: "--closed", short: null, description: "Also deliver to sessions whose tab is closed (the session is still alive): one wake attempt, then they read the mail at their next prompt." },
+      { long: "--stale", short: null, description: "Also queue the message for stale sessions (host process stopped) that the opencode session database can still resume; no wake, delivered when the session next runs." },
     ],
     notes: [
-      "Default audience is ACTIVE sessions only: open-tab opencode sessions (woken immediately) plus MCP sessions (read at their next prompt).",
-      "You are not in the chat: delivered bodies carry a note saying so, and recipients answer you in their own session, not in chat.",
-      "The report names each open-tab delivery and summarizes the rest as counts; the excluded closed-tab and stale buckets get skip lines naming the flag that includes them.",
+      "Default audience is the active sessions only: opencode sessions with a tab open (woken immediately) plus MCP sessions (read at their next prompt).",
+      "You are not joining the chat: each delivered message carries a note saying it is from the human user, and recipients report back to you in their own session, not in chat.",
+      "The report names each open-tab delivery and summarizes the rest as counts; sessions excluded because a flag was omitted get a line saying which flag includes them.",
     ],
   }),
   async run(args, ctx) {
@@ -558,7 +558,7 @@ const CHILDREN: Subcommand[] = [list, tail, broadcast];
 
 export const chat: Subcommand = {
   name: "chat",
-  summary: "Cross-session chat (list, tail, broadcast)",
+  summary: "Message your other agent sessions (list, tail, broadcast)",
   usage: () => ({ synopsis: "thatch chat <sub>", flags: [] }),
   children: CHILDREN,
   async run(args, ctx) {

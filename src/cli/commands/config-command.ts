@@ -11,7 +11,7 @@ import { runConfigCli } from "../../config-cli";
 
 export const config: Subcommand = {
   name: "config",
-  summary: "Read and set thatch config values (validated key paths)",
+  summary: "Read and set thatch config values (invalid keys and values are rejected)",
   usage: () => ({
     synopsis: "thatch config [<section>[.<field>[.<field>]]] [<value>] [--unset]",
     flags: [
@@ -22,9 +22,9 @@ export const config: Subcommand = {
       },
     ],
     notes: [
-      "With no arguments, lists every section plus the read-only environment knobs. A bare section name prints that section; a dotted key prints one value (alerts keys are three parts, e.g. alerts.pause.mode).",
-      "A value sets one field with field-level merge - other fields keep their values - and echoes the resulting section. Free-text values (locutus.profile) may contain spaces: quote them in the shell.",
-      "The environment section is read-only (export knobs in your shell). The config file lives beside thatch.db and is also hand-editable; the thatch config_get/config_set tools reach the same file.",
+      "With no arguments, lists every section plus the read-only environment variables (the THATCH_* knobs). A bare section name prints that section; a dotted key prints one value (alerts keys are three parts, e.g. alerts.pause.mode).",
+      "A value sets one field; other fields keep their values, and the updated section prints. Free-text values (for example locutus.profile, your agent's drafting-voice profile) may contain spaces: quote them in the shell.",
+      "The environment section is read-only (export the variables in your shell). The config file lives beside thatch.db (default ~/.config/thatch/) and is also hand-editable; the thatch config_get/config_set tools reach the same file.",
     ],
   }),
   async run(args, ctx) {

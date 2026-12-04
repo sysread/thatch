@@ -22,7 +22,7 @@ import type { Subcommand } from "../types";
 
 export const bufferBatch: Subcommand = {
   name: "buffer-batch",
-  summary: "Append a PostToolBatch payload to the queue (Claude Code hook only)",
+  summary: "Queue tool activity for fact extraction (run automatically by a Claude Code hook, not by hand)",
   usage: () => ({ synopsis: "thatch buffer-batch", flags: [] }),
   async run(_args, ctx) {
     const hh = createHookHelpers(ctx.dbPath);
@@ -45,7 +45,7 @@ export const bufferBatch: Subcommand = {
 
 export const bufferTool: Subcommand = {
   name: "buffer-tool",
-  summary: "Append a single postToolUse interaction to the queue (Cursor hook only)",
+  summary: "Queue one tool call for fact extraction (run automatically by a Cursor hook, not by hand)",
   usage: () => ({ synopsis: "thatch buffer-tool", flags: [] }),
   async run(_args, ctx) {
     const hh = createHookHelpers(ctx.dbPath);
@@ -89,7 +89,7 @@ export const bufferTool: Subcommand = {
 
 export const flushTools: Subcommand = {
   name: "flush-tools",
-  summary: "Peek the queue + print an extraction nudge (hook only)",
+  summary: "Print the queued tool activity and a reminder to extract facts from it (run by a hook, not by hand)",
   usage: () => ({
     synopsis: "thatch flush-tools [--json]",
     flags: [{ long: "--json", short: null, description: "Wrap output as { additional_context } for Cursor hooks." }],
@@ -267,7 +267,7 @@ export const flushTools: Subcommand = {
 
 export const chatNotify: Subcommand = {
   name: "chat-notify",
-  summary: "Print a chat follow-up message when mail is unread (Cursor stop hook)",
+  summary: "Print unread cross-session chat mail as a follow-up prompt (run by a host's stop hook)",
   usage: () => ({ synopsis: "thatch chat-notify", flags: [] }),
   async run(_args, ctx) {
     const hh = createHookHelpers(ctx.dbPath);
@@ -363,7 +363,7 @@ export const chatNotify: Subcommand = {
 
 export const flushPredictions: Subcommand = {
   name: "flush-predictions",
-  summary: "Query predictions for the prompt (hook only)",
+  summary: "Match the user's prompt against learned decision preferences (run by a hook, not by hand)",
   usage: () => ({
     synopsis: "thatch flush-predictions [--json]",
     flags: [{ long: "--json", short: null, description: "Wrap output as { additional_context } for Cursor hooks." }],

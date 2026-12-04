@@ -25,7 +25,7 @@ export const notifications: Subcommand = {
       },
     ],
     notes: [
-      "Every banner/voice delivery attempt lands in the journal - the tool calls, the automatic alerts, and suppressed attempts (THATCH_NO_NOTIFY). Each line is time, source, channel, and message; a row whose outcome is not delivered is marked [failed], [suppressed], or [unsupported] at the end of its line.",
+      "Every banner and voice delivery attempt lands in the journal: calls of the thatch_notify_user tool, the automatic alerts, and attempts silenced by THATCH_NO_NOTIFY. Each line is time, source, channel, and message; a delivery that did not go out is marked [failed], [suppressed], or [unsupported] at the end of its line.",
     ],
   }),
   async run(args, ctx) {
