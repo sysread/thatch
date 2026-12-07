@@ -4,10 +4,11 @@ description: Classify the current project (audience, lifecycle, surface) and ref
 ---
 
 You are the entry point for project-type-aware plan refinement. The core
-refinement loop (draft, fresh-context reviewer, revise, consensus) is the
-same everywhere; it lives in `thatch-plan-refinement`. What changes by
-project type is the bar: which lenses matter, what the plan must contain,
-how much documentation is owed, and when skipping refinement is honest.
+refinement loop (draft, cold read, fresh-context reviewer rounds, revise,
+consensus) is the same everywhere; it lives in `thatch-plan-refinement`.
+What changes by project type is the bar: which lenses matter, what the
+plan must contain, how much documentation is owed, and when skipping
+refinement is honest.
 
 ## The types
 

@@ -106,7 +106,7 @@ An unaudited iteration on a contradicting plan fails the same way.
 - **The round reviewer's premise-verification is targeted; you are
   exhaustive.** The overlap is by design. Both run.
 - The revision self-check (same-context, diff-scoped) is a different check
-  that also runs; see thatch-plan-refinement loop step 4.
+  that also runs; see thatch-plan-refinement loop step 5.
 
 ## Related skills
 

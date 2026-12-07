@@ -94,7 +94,7 @@ An unaudited iteration on a contradicting plan fails the same way.
 
 ## Boundaries
 
-- The revision self-check (thatch-plan-refinement loop step 4) is a
+- The revision self-check (thatch-plan-refinement loop step 5) is a
   same-context check of the revision DIFF against the plan it edits; you are
   a whole-plan read. Both run.
 - Citation truth is out of scope: a wrong citation is the Evidence audit's
@@ -104,6 +104,6 @@ An unaudited iteration on a contradicting plan fails the same way.
 
 - **`thatch-plan-refinement`** - the refinement loop that runs this audit
   every round and gates consensus on its verdict. Its revision self-check
-  (loop step 4) is the same-context diff check this audit complements.
+  (loop step 5) is the same-context diff check this audit complements.
 - **`thatch-plan-evidence`** - the sibling audit (exhaustive citation
   sweep). Consensus requires evidence audit PASS and consistency audit PASS.

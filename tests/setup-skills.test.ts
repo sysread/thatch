@@ -544,6 +544,30 @@ describe("skill artifact registry parity", () => {
     for (const phrase of DRIFT_LENS_PINS) {
       expect(skill.content).toContain(phrase);
     }
+    // The cold read (added December 2026, after an external zero-context
+    // review of a heavily refined plan found real defects the full loop
+    // and editorial passes had missed): runs once before round one in
+    // every mode, a zero-context reviewer whose entire input is the plan
+    // and the problem statement, six doubt classes, and coordinator-side
+    // triage that separates real soundness gaps from genre-fine
+    // missing-context complaints. Pins are exact statements.
+    const COLD_READ_PINS = [
+      "## The cold read",
+      "whose entire input is the plan text and the problem statement",
+      "does this plan make sense on its face",
+      "**Assumption as fact**",
+      "**Missing prerequisite**",
+      "**Unhandled failure**",
+      "**Non sequitur**",
+      "**Unsourced number**",
+      "**Circular support**",
+      "makes sense on its face, or makes sense with gaps, or does not hold together",
+      "verify its findings against the code and the plan",
+      "a future session reading only the plan needs what the step relies on",
+    ];
+    for (const phrase of COLD_READ_PINS) {
+      expect(skill.content).toContain(phrase);
+    }
   });
 
   test("the thatch-plan-evidence skill carries the evidence audit contract", () => {
