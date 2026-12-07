@@ -253,3 +253,77 @@ describe("withCwdFallback", () => {
     expect(seen).toEqual(["/dead/wt"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// One-shot double-fire dedup (watcherId). A fired one-shot can be live in a
+// second registry copy: reload rehydration, adoption, and dormant rearm all
+// re-add journaled definitions. The second copy's fire must not queue a
+// second notification. Reported live 2026-12-07 (PLAT-654 session): a
+// one-shot command watch delivered two command_exit events in one block -
+// the legacy type:target:summary dedup missed them because the summaries
+// carried different run durations (2.2s vs 1.7s).
+// ---------------------------------------------------------------------------
+
+describe("one-shot double-fire dedup", () => {
+  const makeReg = (results: CommandRunResult[]) => {
+    let runs = 0;
+    const reg = new WatcherRegistry({
+      deliver: async () => {},
+      // False keeps every event pending so the queue is inspectable.
+      canDeliver: () => false,
+      ghRunner: quietGh(),
+      commandRunner: async () => results[runs++] ?? { exitCode: 0, timedOut: false, stderr: "", durationMs: 1000 },
+      pollIntervalMs: 60_000,
+    });
+    return reg;
+  };
+
+  test("a rehydrated copy of a fired one-shot does not queue a second event", async () => {
+    // Baseline exit 1 (not watched, so registration proceeds), then two
+    // genuine watched runs with different durations - two registry copies
+    // each polling the same watch once.
+    const reg = makeReg([
+      { exitCode: 1, timedOut: false, stderr: "", durationMs: 900 },
+      { exitCode: 0, timedOut: false, stderr: "", durationMs: 2200 },
+      { exitCode: 0, timedOut: false, stderr: "", durationMs: 1700 },
+    ]);
+    await reg.createCommand("s1", "true", "/tmp");
+    const def = reg.listForSession("s1")[0];
+
+    // First fire: one event queued, the one-shot cancelled.
+    await reg.poll();
+    expect(reg.pendingCount("s1")).toBe(1);
+    expect(reg.listForSession("s1")).toHaveLength(0);
+
+    // The resurrection: a second registry copy re-adds the journaled
+    // definition (reload rehydration, adoption, or dormant rearm).
+    reg.hydrate([def]);
+    await reg.poll();
+
+    // Exactly one notification survives: the second fire - a genuine second
+    // run whose summary differs (1.7s vs 2.2s) - is dropped by watcherId.
+    const events = reg.pendingEvents("s1");
+    expect(events).toHaveLength(1);
+    expect(events[0].watcherId).toBe(def.id);
+    expect(events[0].summary).toContain("2.2s");
+    reg.dispose();
+  });
+
+  test("hydratePending collapses same-watch events, keeps the legacy key for old rows", () => {
+    const reg = makeReg([]);
+    reg.hydratePending("s1", [
+      { event: { type: "command_exit", target: "true", summary: "command exited 0 (took 2.2s)", url: "", watcherId: "w1" }, queuedAt: 1 },
+      { event: { type: "command_exit", target: "true", summary: "command exited 0 (took 1.7s)", url: "", watcherId: "w1" }, queuedAt: 2 },
+    ]);
+    expect(reg.pendingEvents("s1")).toHaveLength(1);
+
+    // Rows journaled before watcherId existed dedup on the summary key
+    // alone: differing summaries stay distinct (pre-existing behavior).
+    reg.hydratePending("s2", [
+      { event: { type: "command_exit", target: "true", summary: "command exited 0 (took 2.2s)", url: "" }, queuedAt: 1 },
+      { event: { type: "command_exit", target: "true", summary: "command exited 0 (took 1.7s)", url: "" }, queuedAt: 2 },
+    ]);
+    expect(reg.pendingEvents("s2")).toHaveLength(2);
+    reg.dispose();
+  });
+});

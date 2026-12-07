@@ -112,6 +112,15 @@ export interface WatcherEvent {
   /** Short summary: who/what/where plus machine status (CI conclusions) - never body text or other external content. */
   summary: string;
   url: string;
+  /**
+   * The id of the watch that produced this event. Absent on events journaled
+   * before the field existed. The pending-queue dedup keys on it: a one-shot
+   * that fired in a second registry copy (reload rehydration, adoption,
+   * dormant rearm all re-add journaled definitions) must deliver ONE
+   * notification, and the summary is not a stable key - command summaries
+   * carry the run duration, which differs between fires.
+   */
+  watcherId?: string;
 }
 
 /** A comment seen on the PR. Only identifying fields - never comment text. */
@@ -1453,14 +1462,26 @@ export class WatcherRegistry {
           const { events, stateChanged } = await this.#pollOne(watcher);
           if (events.length > 0) {
             const queue = this.#pending.get(watcher.sessionID) ?? [];
-            queue.push(...events);
-            this.#pending.set(watcher.sessionID, queue);
-            this.#journalPendingNow(watcher.sessionID);
+            // A fired one-shot can be live in a second registry copy (reload
+            // rehydration, adoption, and dormant rearm all re-add journaled
+            // definitions). The queue may already hold that copy's event for
+            // this watch - dedup on watcherId, not the summary, because
+            // command summaries carry the run duration and differ between
+            // fires.
+            const alreadyQueued = new Set(queue.map((e) => e.watcherId).filter(Boolean));
+            const fresh = events.filter((e) => !e.watcherId || !alreadyQueued.has(e.watcherId));
+            if (fresh.length > 0) {
+              queue.push(...fresh);
+              this.#pending.set(watcher.sessionID, queue);
+              this.#journalPendingNow(watcher.sessionID);
+            }
             // One-shot watchers end at first detection, not first delivery:
             // the queued events deliver through the normal pending path even
             // if the session is busy. Cancellation at detection time keeps
             // "wait for this run to finish" from leaving a standing watch
-            // polling a target nobody is waiting on anymore.
+            // polling a target nobody is waiting on anymore. A fully deduped
+            // fire (another copy's event is already queued) still cancels -
+            // every copy of the watch is spent.
             if (watcher.once) {
               this.#watchers.delete(id);
               this.#emit(watcher.sessionID);
@@ -1494,6 +1515,7 @@ export class WatcherRegistry {
       const after = await fetchPrState(this.#opts.ghRunner, watcher.repo, watcher.pr);
       const events = diffPrState(watcher.state, after, watcherTarget(watcher), this.#prUrl(watcher))
         .filter((e) => watcher.events.includes(e.type as PrWatcherEventType));
+      for (const e of events) e.watcherId = watcher.id;
       const stateChanged = JSON.stringify(watcher.state) !== JSON.stringify(after);
       watcher.state = after;
       return { events, stateChanged };
@@ -1524,6 +1546,7 @@ export class WatcherRegistry {
           target: watcherTarget(watcher),
           summary: `command exited ${result.exitCode} (took ${(result.durationMs / 1000).toFixed(1)}s)`,
           url: "",
+          watcherId: watcher.id,
         }],
         stateChanged,
       };
@@ -1539,11 +1562,10 @@ export class WatcherRegistry {
       e.type !== "branch_workflow" ||
       watcher.workflows.length === 0 ||
       watcher.workflows.some((wf) => e.summary.toLowerCase().includes(wf.toLowerCase()));
-    return {
-      events: all
-        .filter((e) => watcher.events.includes(e.type as BranchWatcherEventType) && matchesFilter(e)),
-      stateChanged,
-    };
+    const events = all
+      .filter((e) => watcher.events.includes(e.type as BranchWatcherEventType) && matchesFilter(e));
+    for (const e of events) e.watcherId = watcher.id;
+    return { events, stateChanged };
   }
 
   /**
@@ -1640,9 +1662,21 @@ export class WatcherRegistry {
   hydratePending(sessionID: string, pending: { event: WatcherEvent; queuedAt: number }[]): void {
     if (!pending || pending.length === 0) return;
     const queue = this.#pending.get(sessionID) ?? [];
-    const seen = new Set(queue.map((e) => `${e.type}:${e.target}:${e.summary}`));
+    // Two dedup keys: the legacy type:target:summary (events journaled
+    // before watcherId existed), and the watcher id - a one-shot fired in
+    // two registry copies produces two events whose summaries differ
+    // (command run durations vary) and must collapse to one.
+    const seen = new Set<string>();
+    const seenWatchers = new Set<string>();
+    for (const e of queue) {
+      seen.add(`${e.type}:${e.target}:${e.summary}`);
+      if (e.watcherId) seenWatchers.add(e.watcherId);
+    }
     for (const { event, queuedAt } of pending) {
+      if (event.watcherId && seenWatchers.has(event.watcherId)) continue;
       if (seen.has(`${event.type}:${event.target}:${event.summary}`)) continue;
+      if (event.watcherId) seenWatchers.add(event.watcherId);
+      seen.add(`${event.type}:${event.target}:${event.summary}`);
       queue.push(event);
       const existing = this.#firstPendingAt.get(sessionID);
       if (existing === undefined || queuedAt < existing) this.#firstPendingAt.set(sessionID, queuedAt);
