@@ -61,6 +61,8 @@ Each complaint has two parts and no more:
 - **The exact text** it is about, quoted.
 - **The stumble**: where a reader stops, re-reads, or guesses, and why.
 
+The floor rules the reviewer runs are complaint grounds too, not just literal reader stumbles. The clearest case: a more precise but harder-to-cognize phrase - jargon the audience must decode, or a colloquialism they must translate - where a simpler, more direct phrasing says the same thing for this audience at the abstraction level the text intends. When that simpler phrasing exists, it is the finding: name it in the complaint. This is not a hunt for the best possible style. Precision earns its place when the audience needs it: a term of art is the simple phrasing for the audience that shares it. The audience profile and the text's intended level of abstraction decide which phrasing counts as the simple one.
+
 No generic style advice ("consider shorter sentences"). No praise padding. No restating the rules back at the author. A complaint must be tied to a passage; a passage with no stumble gets no complaint. Zero complaints is a valid, expected output for a clean draft - report the verdict and stop. The reviewer's own output follows the AI-writing rules too: no hedging, no filler, no tidy triads - the same patterns thatch-review-no-slop flags in a diff.
 
 Close the review with:
