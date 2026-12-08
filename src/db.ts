@@ -234,8 +234,29 @@ export class ThatchDB {
       mkdirSync(dirname(path), { recursive: true });
     }
     const db = new Database(path, { create: true });
-    db.run("PRAGMA journal_mode = WAL");
+    // busy_timeout FIRST, before any other statement: everything that
+    // follows (the WAL switch, schema creation) then waits for a lock
+    // instead of failing at once. With no wait configured, a concurrent
+    // open of the same database failed instantly with SQLITE_BUSY (issue
+    // #30: observed 1 of 6 and 2 of 8 parallel opens failing this way on a
+    // service that shares one store across agent sessions).
     db.run("PRAGMA busy_timeout = 5000");
+    // The WAL switch itself also needs a bounded retry: it takes a short
+    // exclusive lock, and the busy handler does not reliably cover that
+    // transition - marker-synchronized opens of a fresh database still
+    // threw instant SQLITE_BUSY here with busy_timeout already set
+    // (verified while fixing issue #30). The switch is idempotent, so a
+    // retry that lands after another process finished the switch is
+    // harmless.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        db.run("PRAGMA journal_mode = WAL");
+        break;
+      } catch (err) {
+        if (attempt >= 50 || !isBusyError(err)) throw err;
+        Bun.sleepSync(10);
+      }
+    }
     // Enforce FK constraints per connection. The prediction tables use
     // ON DELETE CASCADE for edges and provenance; enabling this pragma
     // ensures those cascades fire. Also enforces the entries table's

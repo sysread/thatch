@@ -1193,3 +1193,47 @@ describe("ThatchDB lazy reopen", () => {
     db.unregisterChatSession("ses_chat");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Concurrent opens of one database (issue #30)
+// ---------------------------------------------------------------------------
+
+describe("concurrent opens of one database", () => {
+  test("eight processes opening the same fresh database at the same moment all succeed", async () => {
+    // Issue #30: journal_mode = WAL ran before busy_timeout, so the WAL
+    // switch - which needs a short exclusive lock - had no wait configured,
+    // and a simultaneous open failed instantly with SQLITE_BUSY (observed
+    // 1 of 6 and 2 of 8 in the wild, on a service that runs one agent
+    // session per PR review against a shared store). The fix has two
+    // parts, both verified by this test: busy_timeout moves first so every
+    // later statement waits, and the WAL switch gains a bounded retry
+    // because the busy handler alone does not cover that transition
+    // (marker-synced children still failed there with the wait set). The
+    // children synchronize on a marker file so their opens land in the
+    // same instant: staggered opens never contend, and the test would
+    // pass for the wrong reason.
+    const dir = mkdtempSync(join(tmpdir(), "thatch-concurrent-"));
+    const sharedPath = join(dir, "shared.db");
+    const marker = join(dir, "start");
+    const DB_MODULE = join(import.meta.dir, "..", "src", "db");
+    const script = `
+      const fs = require("fs");
+      while (!fs.existsSync(${JSON.stringify(marker)})) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      const { ThatchDB } = await import(${JSON.stringify(DB_MODULE)});
+      const db = new ThatchDB(${JSON.stringify(sharedPath)});
+      db.close();
+    `;
+    const procs = Array.from({ length: 8 }, () =>
+      Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" }));
+    await Bun.write(marker, "go");
+    const results = await Promise.all(procs.map(async (p) => ({
+      code: await p.exited,
+      err: await new Response(p.stderr).text(),
+    })));
+    const failures = results.filter((r) => r.code !== 0);
+    expect(failures.map((f) => f.err.slice(0, 200))).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
+  }, 30_000);
+});
