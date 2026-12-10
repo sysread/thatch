@@ -378,6 +378,15 @@ A blocking command is not
 refused: the per-run timeout kills it each cycle, wasting up to 30s of
 the shared poll cycle, so never register "gh run watch", "tail -f", or
 "sleep" as a watched command.
+Conditions on the results of MCP tool calls (a Slack reply, a Notion
+change, anything readable only through the MCP connection) do not
+belong to watchers: the command runner executes shell commands only and
+cannot invoke MCP tools. Use the host's scheduled-task system instead -
+opencode automations, or the host's equivalent - as a repeating job
+whose action calls the tool and tests its output against the condition.
+Watchers own GitHub events, exit-code conditions, and delivery that
+knows the session's state; scheduled tasks own tool-output conditions
+and cron schedules.
 Notifications carry a short machine summary - event type, actor, and for
 CI the check name and conclusion - never external content; use the gh CLI
 for logs and further details. When the user asks you to watch something,

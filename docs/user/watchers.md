@@ -233,3 +233,13 @@ restarts:
   (60 seconds by default), not instantly.
 - **No delivery during an active turn.** If the agent is mid-turn when
   an event fires, the notification waits until the turn ends.
+- **MCP tool results are out of scope.** The command runner executes
+  shell commands only; it cannot call MCP tools, so a condition that
+  lives in a tool's output (a Slack reply, a Notion change, anything
+  readable only through the MCP connection) never reaches a watcher.
+  Use the host's scheduled-task system instead (opencode automations, or
+  the host's equivalent): a repeating job whose action calls the tool
+  and tests its output against the condition, steering the waiting
+  session when it trips. Watchers own GitHub events, exit-code
+  conditions on local commands, and delivery that knows the session's
+  state; scheduled tasks own tool-output conditions and cron schedules.

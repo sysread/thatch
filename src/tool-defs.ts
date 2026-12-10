@@ -2685,7 +2685,10 @@ const watchCreateDef: ToolDef = {
     "machine summary (event type, actor, and for CI the check name and " +
     "conclusion); use the gh CLI only for logs and further details. Watches " +
     "live until cancelled, the session ends, or opencode restarts. Requires " +
-    "the gh CLI.",
+    "the gh CLI. For conditions on the results of MCP tool calls (anything " +
+    "readable only through the MCP connection), do not use watchers - the " +
+    "command runner cannot invoke MCP tools; see the boundary note in " +
+    "watch_command_create.",
   args: {
     pr: z.number().int().positive().describe(
       "The PR number to watch.",
@@ -2917,7 +2920,14 @@ const watchCommandCreateDef: ToolDef = {
     "refused too. A one-shot that has not fired after 30 minutes sends a " +
     "single verification nudge, so a never-matching condition (a typo'd " +
     "name or URL in the command) is not silent for its whole TTL. " +
-    "Counts against the per-session watcher limit; expires " +
+    "CONDITIONS ON MCP TOOL RESULTS ARE OUT OF SCOPE: the " +
+    "runner executes shell commands only and cannot call MCP tools, so a " +
+    "tool's output never reaches a watcher (a Slack reply, a Notion " +
+    "change - anything readable only through the MCP connection). Use the " +
+    "host's scheduled-task system instead (opencode automations, or the " +
+    "host's equivalent): a repeating job whose action calls the tool and " +
+    "tests its output against the condition. Counts against the " +
+    "per-session watcher limit; expires " +
     "with the session's other watchers.",
   args: {
     command: z.string().min(1).describe(
