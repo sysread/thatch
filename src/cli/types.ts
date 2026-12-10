@@ -12,6 +12,19 @@ export interface FlagSpec {
 }
 
 /**
+ * True for flag-shaped tokens: anything longer than a bare "-" that starts
+ * with a dash. Free-text positionals and flag values must reject these - a
+ * typo'd flag reaching a command that joins args into content goes out AS
+ * that content (observed 2026-12-10: `thatch chat broadcast -hj` delivered
+ * "-hj" to ten live sessions). Guards written as `startsWith("--")` miss
+ * single-dash typos like `-hj`, so use this instead. Callers that support
+ * end-of-flags handle `--` themselves before consulting this.
+ */
+export function flagShaped(token: string): boolean {
+  return token.length > 1 && token.startsWith("-");
+}
+
+/**
  * Everything the shared help renderer needs to print one subcommand's
  * page: the full usage line, the flag triplets, and any paragraph docs
  * that do not fit a flag description (the renderer prints notes after

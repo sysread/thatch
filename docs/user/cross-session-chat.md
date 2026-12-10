@@ -129,6 +129,12 @@ thatch chat broadcast "main just moved, rebase if you are based on it"
 thatch chat broadcast "deploy halted" --project acme/payments
 ```
 
+A token that looks like a flag is treated as one: `thatch chat broadcast
+-hj` exits with an unknown-flag error instead of sending the text, so a
+typo'd flag can never reach your sessions as a message. To send a message
+that itself starts with a dash, put a bare `--` before it (`thatch chat
+broadcast -- --deploy halted`).
+
 The message goes out under your name (from `git config user.name` or
 your OS username). The default audience is the ACTIVE sessions:
 opencode sessions with a tab open right now are woken immediately, and

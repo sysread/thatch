@@ -7,7 +7,7 @@
 import { createEmbeddingModel, DEFAULT_EMBEDDING_MODEL } from "../../embeddings";
 import { MEMORY_DISPLAY_STAMP } from "../../extraction";
 import { printCommandHelp } from "../help";
-import type { Subcommand } from "../types";
+import { flagShaped, type Subcommand } from "../types";
 
 export const stores: Subcommand = {
   name: "stores",
@@ -100,7 +100,7 @@ export const tombstones: Subcommand = {
     const clearIdx = args.indexOf("--clear");
     if (clearIdx >= 0) {
       const label = args[clearIdx + 1];
-      if (!label || label.startsWith("--")) {
+      if (!label || flagShaped(label)) {
         printCommandHelp(tombstones);
         process.exit(1);
       }

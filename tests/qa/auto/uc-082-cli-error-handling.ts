@@ -32,6 +32,8 @@ const useCase: UseCase = {
     "9. Run `thatch session get -h` (per-subcommand help, short form).",
     "10. Run `thatch help chat list` (help by name, nested path).",
     "11. Run `thatch -h chat list` (help flag BEFORE the subcommand).",
+    "12. Run `thatch chat broadcast -hj` (flag-shaped token as the message).",
+    "13. Run `thatch chat broadcast -- --escape-hatch check` (a message beginning with a dash, sent via the end-of-flags separator).",
   ].join("\n"),
   expected: [
     "- Step 1 exits non-zero with an error message telling the user to quote the query.",
@@ -43,6 +45,8 @@ const useCase: UseCase = {
     "  (synopsis contains the command path); steps 7 and 11 show the global",
     "  list (contains `thatch stores`).",
     "- No command produces a stack trace or silent success on bad input.",
+    "- Step 12 exits 1 with an unknown-flag error naming the token: a typo'd flag never broadcasts as message text (the 2026-12-10 bug - `-hj` reached ten live sessions).",
+    "- Step 13 exits 0: the bare `--` puts every later token in the message, so dash-prefixed text is sendable on purpose.",
   ].join("\n"),
 
   async run(ctx: QaContext) {
@@ -128,6 +132,27 @@ const useCase: UseCase = {
         console.log(`  FAIL: \`${label}\` should produce no stdout (subcommand ran?): ${r.stdout.toString()}`);
         return "FAIL";
       }
+    }
+
+    // Step 12: a flag-shaped token as the broadcast message dies at the
+    // CLI instead of going out as message text.
+    const r12 = await $`${bin} chat broadcast -hj`.env(env).quiet().nothrow();
+    if (r12.exitCode === 0) {
+      console.log("  FAIL: `thatch chat broadcast -hj` should exit non-zero");
+      return "FAIL";
+    }
+    const err12 = r12.stderr.toString();
+    if (!err12.includes('unknown flag "-hj"') || !err12.includes("--")) {
+      console.log(`  FAIL: flag-shaped broadcast error should name the token and the -- escape hatch: ${err12}`);
+      return "FAIL";
+    }
+
+    // Step 13: the end-of-flags separator makes dash-prefixed text
+    // sendable on purpose.
+    const r13 = await $`${bin} chat broadcast -- --escape-hatch check`.env(env).quiet().nothrow();
+    if (r13.exitCode !== 0) {
+      console.log(`  FAIL: \`thatch chat broadcast -- --escape-hatch check\` should exit 0, got ${r13.exitCode}: ${r13.stderr.toString()}`);
+      return "FAIL";
     }
 
     return "PASS";

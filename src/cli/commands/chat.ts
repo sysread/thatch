@@ -39,7 +39,7 @@ import { chatEnabled, loadConfig } from "../../config";
 import { chatOpenTabs as chatOpenTabsProvider } from "../../tab-state";
 import { flagValue, flagValues } from "../args";
 import { printCommandHelp } from "../help";
-import type { Subcommand } from "../types";
+import { flagShaped, type Subcommand } from "../types";
 import { sleep, spawnSync } from "../../runtime-ops";
 
 /** Column headers for the `chat list` roster, in display order. */
@@ -204,15 +204,14 @@ const list: Subcommand = {
     // in host_id so a multi-id lookup is joinable. No match prints
     // nothing (JSON) or a diagnostic line (text).
     const hostIds = args.flatMap((a, i) => (a === "--host-id" ? [args[i + 1]] : []))
-      .filter((v): v is string => v !== undefined && !v.startsWith("--"));
+      .filter((v): v is string => v !== undefined && !flagShaped(v));
     const showRecent = args.includes("--recent");
     const showStale = args.includes("--stale");
     const staleIdx = args.indexOf("--stale");
     const rawNext = showStale ? args[staleIdx + 1] : undefined;
-    // A token starting with "--" is a sibling flag (e.g. "--stale
-    // --recent"), not --stale's value: --stale stays bare instead of
-    // eating the flag.
-    const staleNext = rawNext !== undefined && rawNext.startsWith("--") ? undefined : rawNext;
+    // A flag-shaped token is a sibling flag (e.g. "--stale --recent"),
+    // not --stale's value: --stale stays bare instead of eating the flag.
+    const staleNext = rawNext !== undefined && flagShaped(rawNext) ? undefined : rawNext;
     let staleCapMs: number | null = 24 * 60 * 60 * 1000;
     if (staleNext !== undefined) {
       if (staleNext === "all") staleCapMs = null;
@@ -480,9 +479,9 @@ const broadcast: Subcommand = {
         includeStale = true;
       } else if (arg === "--project") {
         const value = args[++i];
-        // The sibling-flag rule (the --stale precedent): a token
-        // starting with `--` is a flag, not this flag's value.
-        if (value === undefined || value.startsWith("--")) {
+        // The sibling-flag rule (the --stale precedent): a flag-shaped
+        // token is a flag, not this flag's value.
+        if (value === undefined || flagShaped(value)) {
           console.error("error: --project expects a value");
           process.exit(1);
         }
@@ -498,8 +497,8 @@ const broadcast: Subcommand = {
           process.exit(1);
         }
         projects.push(value.trim());
-      } else if (arg.startsWith("--")) {
-        console.error(`error: unknown flag "${arg}" (supported: --project, --closed, --stale; put -- before the message to send text that starts with --)`);
+      } else if (flagShaped(arg)) {
+        console.error(`error: unknown flag "${arg}" (supported: --project, --closed, --stale; put -- before the message to send text that starts with -)`);
         process.exit(1);
       } else {
         message.push(arg);
