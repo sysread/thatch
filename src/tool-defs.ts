@@ -2821,7 +2821,7 @@ const watchBranchCreateDef: ToolDef = {
       "Which event types to watch. Omit for all branch event types.",
     ),
     workflows: z.array(z.string()).optional().describe(
-      "Only notify for workflow runs whose name contains one of these substrings (case-insensitive). Omit for all workflows.",
+      "Only notify for workflow runs whose name contains one of these substrings (case-insensitive). Omit for all workflows. Cross-checked at registration against the branch's recent workflow runs: a filter matching nothing returns a warning with the names that do exist (it may be a typo, or a new workflow whose first run has not happened).",
     ),
     once: z.boolean().optional().describe(
       "Fire only once: after the first matching event happens, the watcher " +
@@ -2851,6 +2851,7 @@ const watchBranchCreateDef: ToolDef = {
     if (!result.ok) return `Watcher not created: ${result.error}`;
     const w = result.watcher;
     const ciNote = w.events.includes("branch_ci") ? describeBaselineCheckRuns(w.state.checkRuns, w.state.headSha) : null;
+    const filterWarnings = (result.warnings ?? []).map((warning) => `warning: ${warning}`).join("\n");
     return (
       `[watching] ${w.repo}@${w.branch}\n` +
       `id: ${w.id}\n` +
@@ -2858,6 +2859,7 @@ const watchBranchCreateDef: ToolDef = {
       (w.workflows.length > 0 ? `workflow filter: ${w.workflows.join(", ")}\n` : "") +
       (w.once ? `mode: one-shot - auto-cancels after the first event\n` : "") +
       `head: ${w.state.headSha.slice(0, 7)}\n\n` +
+      (filterWarnings ? `${filterWarnings}\n\n` : "") +
       (ciNote ? `${ciNote}\n\n` : "") +
       `The baseline is captured now - only changes from this point notify, ` +
       `and the first poll lands within ~${ctx.watchers.pollSeconds}s. ` +
@@ -2912,7 +2914,10 @@ const watchCommandCreateDef: ToolDef = {
     "The command runs once at registration as validation: if it " +
     "already exits a watched code the watcher is refused (the condition is " +
     "already met - proceed instead), and a command-not-found (exit 127) is " +
-    "refused too. Counts against the per-session watcher limit; expires " +
+    "refused too. A one-shot that has not fired after 30 minutes sends a " +
+    "single verification nudge, so a never-matching condition (a typo'd " +
+    "name or URL in the command) is not silent for its whole TTL. " +
+    "Counts against the per-session watcher limit; expires " +
     "with the session's other watchers.",
   args: {
     command: z.string().min(1).describe(

@@ -55,7 +55,7 @@ export type CommandWatcherEventType = "command_exit";
  * passed its TTL and was dropped. Delivered to the owning session instead of
  * vanishing silently.
  */
-export type LifecycleWatcherEventType = "watch_expired";
+export type LifecycleWatcherEventType = "watch_expired" | "watch_stalled";
 
 export type WatcherEventType =
   | PrWatcherEventType
@@ -93,12 +93,23 @@ export const COMMAND_EVENT_TYPES: CommandWatcherEventType[] = ["command_exit"];
  */
 export const DEFAULT_COMMAND_EXIT_CODES: number[] = [0];
 
+/**
+ * How long a one-shot watcher polls without its event firing before it
+ * sends the single verification nudge. A never-matching condition (a typo'd
+ * check-run name in the condition command, a wrong URL, always-false logic)
+ * is otherwise silent until the TTL expires - 8 hours by default - and two
+ * such incidents (2026-11-11, 2026-12-14) were found only by luck. The
+ * nudge is informational: the watch keeps waiting.
+ */
+export const STALL_NUDGE_MS = 30 * 60_000;
+
 /** Every event type across all sources plus registry lifecycle events - for diagnostics and tests. */
 export const WATCHER_EVENT_TYPES: WatcherEventType[] = [
   ...PR_EVENT_TYPES,
   ...BRANCH_EVENT_TYPES,
   ...COMMAND_EVENT_TYPES,
   "watch_expired",
+  "watch_stalled",
 ];
 
 /**
@@ -1022,6 +1033,9 @@ export class WatcherRegistry {
   #pending = new Map<string, WatcherEvent[]>();
   /** sessionID -> queuedAt of the oldest still-pending event (death-test clock). */
   #firstPendingAt = new Map<string, number>();
+  /** Watcher ids that already sent the stalled one-shot nudge (in-memory only:
+   * transient runtime state, never journaled with the watcher definition). */
+  #stallNudged = new Set<string>();
   /** sessionID -> consecutive THROWN delivery attempts; skips and successes reset. */
   #consecutiveDeliveryThrows = new Map<string, number>();
   #timer: ReturnType<typeof setInterval> | null = null;
@@ -1130,6 +1144,7 @@ export class WatcherRegistry {
     if (WatcherRegistry.#live.get(this.#liveKey) === this) WatcherRegistry.#live.delete(this.#liveKey);
     this.#watchers.clear();
     this.#pending.clear();
+    this.#stallNudged.clear();
     this.#firstPendingAt.clear();
     this.#consecutiveDeliveryThrows.clear();
   }
@@ -1253,9 +1268,34 @@ export class WatcherRegistry {
   }
 
   /**
+   * Cross-checks workflow filter entries against the names in the baseline
+   * state, using the poll-time match semantics (case-insensitive substring).
+   * A filter matching no recent workflow run can never fire its
+   * branch_workflow events - the classic silent never-fires (2026-12-14: a
+   * filter for "Tests" on a repo whose workflows are lowercase; CI went
+   * green in 2 minutes, the watcher never woke). Returned as registration
+   * warnings, never refusals: a brand-new workflow whose first run has not
+   * happened yet is the legitimate-miss case, so always-allow stands.
+   */
+  #workflowFilterWarnings(workflows: string[], state: BranchState): string[] {
+    if (workflows.length === 0) return [];
+    const available = [...new Set(Object.values(state.workflowRuns).map((r) => r.name))];
+    const lower = available.map((n) => n.toLowerCase());
+    const unmatched = workflows.filter((wf) => !lower.some((n) => n.includes(wf.toLowerCase())));
+    if (unmatched.length === 0) return [];
+    const shown = available.length > 8 ? `${available.slice(0, 8).join(", ")}, +${available.length - 8} more` : available.join(", ");
+    return [
+      `workflow filter ${unmatched.map((w) => `"${w}"`).join(", ")} matches no workflow run in ${state.headSha.slice(0, 7)}'s recent history ` +
+        `(recent runs: ${shown || "none"}) - it may be a typo, or a new workflow whose first run has not happened; ` +
+        `the watcher would never fire its workflow events for that filter. Verify the filter or cancel this watcher.`,
+    ];
+  }
+
+  /**
    * Registers a branch watcher (typically main): commit landings, check-run
    * completions on the head, and workflow runs on the branch. Same baseline
-   * validation as createPr.
+   * validation as createPr. Workflow filters that match no recent run are
+   * returned as warnings (see #workflowFilterWarnings) rather than refused.
    */
   async createBranch(
     sessionID: string,
@@ -1264,7 +1304,7 @@ export class WatcherRegistry {
     events: BranchWatcherEventType[],
     workflows: string[] = [],
     opts: { once?: boolean } = {},
-  ): Promise<{ ok: true; watcher: BranchWatcher } | { ok: false; error: string }> {
+  ): Promise<{ ok: true; watcher: BranchWatcher; warnings?: string[] } | { ok: false; error: string }> {
     const limit = this.#checkLimit(sessionID);
     if (limit) return { ok: false, error: limit };
     if (events.length === 0) return { ok: false, error: "No events to watch - pass at least one event type." };
@@ -1278,6 +1318,7 @@ export class WatcherRegistry {
     if (!state.headSha) {
       return { ok: false, error: `Could not resolve a head SHA for ${repo}@${branch}. Does the branch exist and have commits?` };
     }
+    const warnings = this.#workflowFilterWarnings(workflows, state);
 
     const watcher: BranchWatcher = {
       id: `watch_${Math.random().toString(36).slice(2, 10)}`,
@@ -1294,7 +1335,7 @@ export class WatcherRegistry {
     };
     this.#watchers.set(watcher.id, watcher);
     this.#emit(sessionID);
-    return { ok: true, watcher };
+    return { ok: true, watcher, ...(warnings.length > 0 ? { warnings } : {}) };
   }
 
   /**
@@ -1494,6 +1535,28 @@ export class WatcherRegistry {
           // the journaled state back in verbatim. A journal that lags the
           // poller replays already-delivered events on the next diff.
           if (stateChanged) this.#emit(watcher.sessionID);
+
+          // The stalled one-shot nudge: a never-matching condition is
+          // otherwise silent until the TTL expires (8h default) - two live
+          // incidents of exactly that (2026-11-11, 2026-12-14), both found
+          // by luck. Informational only; the watch keeps waiting. No
+          // watcherId on the event: the delivery dedup keys on it, and the
+          // real event that follows this nudge must not be swallowed as its
+          // duplicate.
+          if (watcher.once && !this.#stallNudged.has(id) && now - watcher.createdAt >= STALL_NUDGE_MS) {
+            this.#stallNudged.add(id);
+            const target = watcherTarget(watcher);
+            const queue = this.#pending.get(watcher.sessionID) ?? [];
+            queue.push({
+              type: "watch_stalled",
+              target,
+              summary: `one-shot watch on ${target} has not fired in ${Math.round((now - watcher.createdAt) / 60_000)} min. If its condition can never match, it stays silent until its TTL expires - verify the condition or cancel this watcher`,
+              url: this.#watchUrl(watcher),
+            });
+            this.#pending.set(watcher.sessionID, queue);
+            this.#journalPendingNow(watcher.sessionID);
+            this.#emit(watcher.sessionID);
+          }
         } catch (err) {
           console.error(`[thatch] watcher ${id} poll failed: ${err}`);
         }

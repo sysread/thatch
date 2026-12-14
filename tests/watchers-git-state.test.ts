@@ -265,9 +265,9 @@ describe("fetchPrState", () => {
 
 describe("watcher event types", () => {
   test("covers the documented vocabulary", () => {
-    const expected: WatcherEventType[] = [...PR_EVENT_TYPES, ...BRANCH_EVENT_TYPES, ...COMMAND_EVENT_TYPES, "watch_expired"];
+    const expected: WatcherEventType[] = [...PR_EVENT_TYPES, ...BRANCH_EVENT_TYPES, ...COMMAND_EVENT_TYPES, "watch_expired", "watch_stalled"];
     expect(WATCHER_EVENT_TYPES).toEqual(expected);
-    expect(expected).toHaveLength(14);
+    expect(expected).toHaveLength(15);
   });
 });
 

@@ -44,7 +44,11 @@ Branch watched events:
   on the branch, optionally filtered by workflow name: pass the
   `workflows` argument to `thatch_watch_branch_create` with one or more
   name substrings (case-insensitive) to limit notifications to matching
-  workflow runs
+  workflow runs. The filter is cross-checked at registration against
+  the branch's recent workflow runs: a filter matching none of them
+  returns a warning with the names that do exist, because it can never
+  fire (it may be a typo, or a new workflow whose first run has not
+  happened yet - the watcher is still created either way).
 
 Command watched events:
 
@@ -173,6 +177,12 @@ restarts:
   recovery dialog), the watch keeps
   running from the session's new location. The move itself is silent -
   the watch continues as if it never happened.
+- A one-shot watch that has not fired after 30 minutes sends a single
+  verification nudge: "the condition may never match - verify it or
+  cancel the watch." A never-matching condition (a typo'd check name in
+  the command, a wrong URL) is otherwise silent until the watch's TTL
+  expires, and two such incidents were found only by luck. The nudge is
+  informational: the watch keeps waiting afterward.
 - Watch definitions whose 8-hour TTL expired while the session was
   away are not re-armed; the re-arm notice reports how many expired.
 - If a watched session's tab is closed, its watchers are not cancelled

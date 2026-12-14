@@ -50,9 +50,11 @@ const useCase: UseCase = {
       return "FAIL";
     }
 
-    // The event vocabulary is stable and documented.
-    if (WATCHER_EVENT_TYPES.length !== 14) {
-      console.log(`  FAIL: expected 14 event types, got ${WATCHER_EVENT_TYPES.length}`);
+    // The event vocabulary is stable and documented. 15 = the 13 source
+    // events plus the two lifecycle events (watch_expired, watch_stalled -
+    // the stalled one-shot nudge added 2026-12-14).
+    if (WATCHER_EVENT_TYPES.length !== 15) {
+      console.log(`  FAIL: expected 15 event types, got ${WATCHER_EVENT_TYPES.length}`);
       return "FAIL";
     }
 

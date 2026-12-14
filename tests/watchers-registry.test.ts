@@ -1,6 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import {
   WatcherRegistry,
+  type CommandRunResult,
   type Watcher,
   type WatcherEvent,
   type WatcherRegistryOptions,
@@ -1011,6 +1012,131 @@ describe("command watchers in the registry", () => {
     expect(second.ok).toBe(false);
     if (second.ok) return;
     expect(second.error).toContain("Watcher limit reached");
+    reg.dispose();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Registration-time workflow-filter cross-check (2026-12-14: a "Tests"
+// filter on a lowercase-named repo never fired; CI went green silently)
+// and the stalled one-shot nudge (never-matching conditions were silent
+// for the whole 8h TTL).
+// ---------------------------------------------------------------------------
+
+describe("workflow filter cross-check at registration", () => {
+  const HEAD = "abcd1234efgh5678";
+  const branchRoutes: Array<[RegExp, unknown]> = [
+    [/\/branches\/main$/, { commit: { sha: HEAD } }],
+    [/actions\/runs/, {
+      workflow_runs: [
+        { id: 1, name: "Publish", status: "completed", conclusion: "success", html_url: "https://example.com/1", event: "push", head_branch: "main", head_sha: HEAD },
+        { id: 2, name: "test", status: "completed", conclusion: "success", html_url: "https://example.com/2", event: "push", head_branch: "main", head_sha: HEAD },
+        { id: 3, name: "sync-supabase", status: "completed", conclusion: "success", html_url: "https://example.com/3", event: "push", head_branch: "other", head_sha: "ffff0000" },
+      ],
+    }],
+    [/check-runs/, { check_runs: [] }],
+  ];
+
+  test("a filter matching no recent workflow run warns with the available names", async () => {
+    const reg = new WatcherRegistry({
+      deliver: async () => {},
+      canDeliver: () => false,
+      ghRunner: mockGh(branchRoutes),
+      pollIntervalMs: 60_000,
+    });
+    const result = await reg.createBranch("s1", "acme/widgets", "main", ["branch_workflow"], ["Tests"]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.warnings).toBeDefined();
+    const warning = result.warnings!.join(" ");
+    // Names on OTHER branches (sync-supabase ran on "other") must not be
+    // offered as available: the filter only ever sees this branch's runs.
+    expect(warning).toContain('"Tests"');
+    expect(warning).toContain("Publish");
+    expect(warning).toContain("test");
+    expect(warning).not.toContain("sync-supabase");
+    reg.dispose();
+  });
+
+  test("case-insensitive substring matches stay silent (poll-time semantics)", async () => {
+    const reg = new WatcherRegistry({
+      deliver: async () => {},
+      canDeliver: () => false,
+      ghRunner: mockGh(branchRoutes),
+      pollIntervalMs: 60_000,
+    });
+    // "publish" matches "Publish" case-insensitively; "Pub" is a substring.
+    const lower = await reg.createBranch("s1", "acme/widgets", "main", ["branch_workflow"], ["publish"]);
+    const partial = await reg.createBranch("s2", "acme/widgets", "main", ["branch_workflow"], ["Pub"]);
+    expect(lower.ok && (lower.warnings ?? []).length).toBe(0);
+    expect(partial.ok && (partial.warnings ?? []).length).toBe(0);
+    reg.dispose();
+  });
+});
+
+describe("stalled one-shot nudge", () => {
+  const makeReg = (results: CommandRunResult[]) => {
+    let runs = 0;
+    const reg = new WatcherRegistry({
+      deliver: async () => {},
+      canDeliver: () => false,
+      ghRunner: quietGh(),
+      commandRunner: async () => results[runs++] ?? { exitCode: 1, timedOut: false, stderr: "", durationMs: 100 },
+      pollIntervalMs: 60_000,
+    });
+    return reg;
+  };
+
+  const ageWatcher = (reg: WatcherRegistry, sessionID: string, minutes: number) => {
+    const w = reg.listForSession(sessionID)[0];
+    if (!w) throw new Error("no watcher to age");
+    w.createdAt = Date.now() - minutes * 60_000;
+  };
+
+  test("a one-shot past 30 minutes without firing gets exactly one nudge", async () => {
+    // Baseline exit 1 (not watched), polls exit 1 forever: never fires.
+    const reg = makeReg([{ exitCode: 1, timedOut: false, stderr: "", durationMs: 100 }]);
+    await reg.createCommand("s1", "true", "/tmp");
+    ageWatcher(reg, "s1", 31);
+    await reg.poll();
+    const afterFirst = reg.pendingEvents("s1").filter((e) => e.type === "watch_stalled");
+    expect(afterFirst).toHaveLength(1);
+    expect(afterFirst[0]!.summary).toContain("has not fired");
+    // The nudge fires once, not every cycle.
+    await reg.poll();
+    const afterSecond = reg.pendingEvents("s1").filter((e) => e.type === "watch_stalled");
+    expect(afterSecond).toHaveLength(1);
+    // Informational only: the watch itself is still armed.
+    expect(reg.listForSession("s1")).toHaveLength(1);
+    reg.dispose();
+  });
+
+  test("a young one-shot and a fired one-shot never nudge", async () => {
+    // Runner results in call order: s1 baseline (exit 1), s1 poll (exit 1 -
+    // young watcher, no fire), s2 baseline (exit 1), then the final poll
+    // visits s1 first (still live, exit 1, still young - no fire) and s2
+    // second (exit 0 - the aged watcher FIRES, one minute past the nudge
+    // threshold).
+    const reg = makeReg([
+      { exitCode: 1, timedOut: false, stderr: "", durationMs: 100 },
+      { exitCode: 1, timedOut: false, stderr: "", durationMs: 100 },
+      { exitCode: 1, timedOut: false, stderr: "", durationMs: 100 },
+      { exitCode: 1, timedOut: false, stderr: "", durationMs: 100 },
+      { exitCode: 0, timedOut: false, stderr: "", durationMs: 100 },
+    ]);
+    await reg.createCommand("s1", "true", "/tmp");
+    // Young (created moments ago): no nudge even though the poll runs.
+    await reg.poll();
+    expect(reg.pendingEvents("s1").filter((e) => e.type === "watch_stalled")).toHaveLength(0);
+
+    // Fired: aged past the threshold but the event fired this cycle - the
+    // one-shot deletes itself and never reaches the nudge.
+    await reg.createCommand("s2", "true2", "/tmp");
+    ageWatcher(reg, "s2", 31);
+    await reg.poll();
+    const s2 = reg.pendingEvents("s2");
+    expect(s2.map((e) => e.type)).toEqual(["command_exit"]);
+    expect(s2.filter((e) => e.type === "watch_stalled")).toHaveLength(0);
     reg.dispose();
   });
 });
