@@ -502,9 +502,40 @@ describe("memory tombstones", () => {
     expect(result.error).not.toContain("[saved]");
     expect(result.error).toContain('label "Named"');
     expect(result.error).toContain('store "s"');
-    expect(result.error).toContain("thatch tombstones --clear Named s");
+    expect(result.error).toContain('thatch tombstones --clear "Named" s');
     expect(result.error).toContain("deliberately deleted on");
     expect(result.error).toContain("do not retry this write");
+  });
+
+  test("same content forgotten under two labels: the held message counts the guards, and one clear removes all of them", () => {
+    // The failed-overwrite pattern: label drift saves the same content
+    // twice, and forgetting both leaves two same-hash guards. Clearing
+    // only the named one left the survivor holding the documented
+    // clear-then-re-save recovery (reported live 2026-12-14, twice).
+    db.remember("s", "Twin A", "twin body", base, "m");
+    db.remember("s", "Twin B", "twin body", base, "m");
+    db.forgetEntry("s", "Twin A");
+    db.forgetEntry("s", "Twin B");
+    const held = db.remember("s", "Twin C", "twin body", base, "m") as { ok: false; error: string };
+    expect(held.error).toContain("held by 2 guards");
+    expect(db.listMemoryTombstones("s").length).toBe(2);
+    // Clearing by EITHER twin's label removes both same-content guards.
+    expect(db.clearMemoryTombstones("s", "Twin A")).toBe(2);
+    expect(db.listMemoryTombstones("s").length).toBe(0);
+    const saved = db.remember("s", "Twin C", "twin body", base, "m");
+    expect(saved.ok).toBe(true);
+  });
+
+  test("clearing one guard leaves a different-content guard in place", () => {
+    db.remember("s", "Solo A", "solo body one", base, "m");
+    db.remember("s", "Solo B", "solo body two", below, "m");
+    db.forgetEntry("s", "Solo A");
+    db.forgetEntry("s", "Solo B");
+    expect(db.clearMemoryTombstones("s", "Solo A")).toBe(1);
+    expect(db.listMemoryTombstones("s").length).toBe(1);
+    // The survivor still holds ITS content.
+    const heldB = db.remember("s", "Solo C", "solo body two", below, "m") as { ok: false; error: string };
+    expect(heldB.error.startsWith(MEMORY_HELD_MARKER)).toBe(true);
   });
 
   test("a near-identical re-derivation (hash miss, cosine above the bar) is held", () => {

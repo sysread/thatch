@@ -79,18 +79,29 @@ function isBusyError(err: any): boolean {
  * resolves it positionally and defaults to the project store: a
  * global-store guard cleared without the store argument clears nothing.
  */
+function shellQuoteLabel(label: string): string {
+  // Double quotes with embedded double quotes escaped: copy-paste safe for
+  // multi-word labels (the [held] message's clear command previously
+  // printed them bare, and the CLI space-split the label - reported live
+  // 2026-12-14: the command failed as typed and read token 2 as the store).
+  return `"${label.replace(/"/g, '\\"')}"`;
+}
+
 function heldMessage(
   store: string,
   label: string,
-  guard: { label: string; forgotten_at: string },
+  guard: { label: string; forgotten_at: string; held_count?: number },
 ): string {
   const date = guard.forgotten_at.slice(0, 10);
+  const siblings = (guard.held_count ?? 1) > 1
+    ? ` (this content is held by ${guard.held_count} guards from earlier deletes; the clear below removes all of them)`
+    : "";
   return (
     `${MEMORY_HELD_MARKER} ${store} :: ${label} - nothing was saved: this content matches a memory ` +
-    `deliberately deleted on ${date} (label "${guard.label}", store "${store}").\n` +
+    `deliberately deleted on ${date} (label "${guard.label}", store "${store}").${siblings}\n` +
     `If the deletion was right, no action is needed - do not retry this write.\n` +
     `To deliberately re-admit this knowledge: clear the guard first with ` +
-    `\`thatch tombstones --clear ${guard.label} ${store}\` (omit the store argument for the ` +
+    `\`thatch tombstones --clear ${shellQuoteLabel(guard.label)} ${store}\` (omit the store argument for the ` +
     `project store; a live memory sharing the label, if any, is untouched), then repeat this remember.`
   );
 }
@@ -1385,10 +1396,17 @@ export class ThatchDB {
     store: string,
     content: string,
     embedding: Float32Array,
-  ): { label: string; forgotten_at: string } | null {
+  ): { label: string; forgotten_at: string; held_count?: number } | null {
+    // held_count (exact path only): how many tombstone rows share this
+    // content hash. The same content forgotten under two labels - the
+    // failed-overwrite pattern (label drift saves a second entry, then
+    // both get forgotten) - leaves two guards, and a label-keyed clear
+    // removed only one, so the documented clear-then-re-save recovery
+    // failed (reported live 2026-12-14, twice). The count rides the held
+    // message; clearMemoryTombstones removes the siblings.
     const exact = this.#db
-      .query("SELECT label, forgotten_at FROM memory_tombstones WHERE store = ? AND content_hash = ?")
-      .get(store, contentHash(content)) as { label: string; forgotten_at: string } | undefined;
+      .query("SELECT label, forgotten_at, (SELECT COUNT(*) FROM memory_tombstones t2 WHERE t2.store = memory_tombstones.store AND t2.content_hash = memory_tombstones.content_hash) AS held_count FROM memory_tombstones WHERE store = ? AND content_hash = ?")
+      .get(store, contentHash(content)) as { label: string; forgotten_at: string; held_count: number } | undefined;
     if (exact) return exact;
 
     const rows = this.#db
@@ -1427,7 +1445,21 @@ export class ThatchDB {
    */
   clearMemoryTombstones(store: string, label: string): number {
     const slug = this.slugify(label);
-    this.#db.run("DELETE FROM memory_tombstones WHERE store = ? AND slug = ?", [store, slug]);
+    // Same-content siblings go with the named guard: the same content
+    // forgotten under two labels leaves two rows (PRIMARY KEY is store,
+    // slug, content_hash), and clearing only the named one left the
+    // documented clear-then-re-save recovery failing on the survivor
+    // (reported live 2026-12-14, twice). Rows with genuinely different
+    // content are untouched even when they share the label.
+    const hashes = (this.#db
+      .query("SELECT DISTINCT content_hash FROM memory_tombstones WHERE store = ? AND slug = ?")
+      .all(store, slug) as Array<{ content_hash: string }>).map((r) => r.content_hash);
+    if (hashes.length === 0) return 0;
+    const placeholders = hashes.map(() => "?").join(",");
+    this.#db.run(
+      `DELETE FROM memory_tombstones WHERE store = ? AND (slug = ? OR content_hash IN (${placeholders}))`,
+      [store, slug, ...hashes],
+    );
     const changed = this.#db.query("SELECT changes() AS n").get() as { n: number };
     return changed.n;
   }

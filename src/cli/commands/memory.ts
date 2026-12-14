@@ -99,18 +99,34 @@ export const tombstones: Subcommand = {
   async run(args, ctx) {
     const clearIdx = args.indexOf("--clear");
     if (clearIdx >= 0) {
-      const label = args[clearIdx + 1];
-      if (!label || flagShaped(label)) {
+      const tokens = args.slice(clearIdx + 1);
+      if (tokens.length === 0 || flagShaped(tokens[0]!)) {
         printCommandHelp(tombstones);
         process.exit(1);
       }
-      const positional = args.filter((_, i) => i !== clearIdx && i !== clearIdx + 1);
-      const store = positional[0] ?? await ctx.defaultStore();
-      const n = ctx.db.clearMemoryTombstones(store, label);
+      // Tail-join: a multi-word label printed unquoted by an older held
+      // message arrives space-split, and the naive parse read token 2 as
+      // the store (reported live 2026-12-14: the clear command failed as
+      // typed). When the LAST token names a known store, everything before
+      // it is the label; a multi-token tail naming no store is the whole
+      // label with the store defaulting.
+      const knownStores = new Set(ctx.db.listStores());
+      let label: string;
+      let store: string | undefined;
+      if (tokens.length >= 2 && knownStores.has(tokens[tokens.length - 1]!)) {
+        label = tokens.slice(0, -1).join(" ");
+        store = tokens[tokens.length - 1]!;
+      } else if (tokens.length >= 2) {
+        label = tokens.join(" ");
+      } else {
+        label = tokens[0]!;
+      }
+      const resolved = store ?? await ctx.defaultStore();
+      const n = ctx.db.clearMemoryTombstones(resolved, label);
       console.log(
         n > 0
-          ? `[tombstone-cleared] ${store} :: ${label} (${n} guard${n === 1 ? "" : "s"} removed; entries untouched)`
-          : `No tombstone for "${label}" in "${store}".`,
+          ? `[tombstone-cleared] ${resolved} :: ${label} (${n} guard${n === 1 ? "" : "s"} removed; entries untouched)`
+          : `No tombstone for "${label}" in "${resolved}".`,
       );
       return;
     }

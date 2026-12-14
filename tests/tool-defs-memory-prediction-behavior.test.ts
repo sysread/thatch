@@ -300,7 +300,7 @@ describe("tool-defs execute functions", () => {
     expect(result.startsWith(MEMORY_HELD_MARKER)).toBe(true);
     expect(result).not.toContain(MEMORY_SAVED_MARKER);
     expect(result).toContain("deliberately deleted on");
-    expect(result).toContain(`thatch tombstones --clear Held One ${defaultStore}`);
+    expect(result).toContain(`thatch tombstones --clear \"Held One\" ${defaultStore}`);
     // Nothing was saved: the label reads as absent again.
     expect(await show.execute({ label: "Held One" }, ctx)).toContain("No memory labeled");
   });

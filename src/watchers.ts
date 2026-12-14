@@ -1550,7 +1550,7 @@ export class WatcherRegistry {
             queue.push({
               type: "watch_stalled",
               target,
-              summary: `one-shot watch on ${target} has not fired in ${Math.round((now - watcher.createdAt) / 60_000)} min. If its condition can never match, it stays silent until its TTL expires - verify the condition or cancel this watcher`,
+              summary: `one-shot watch ${id} (condition: ${target}) has not fired in ${Math.round((now - watcher.createdAt) / 60_000)} min. If the condition can never match, it stays silent until its TTL expires - verify it or cancel with watch_cancel ${id}`,
               url: this.#watchUrl(watcher),
             });
             this.#pending.set(watcher.sessionID, queue);

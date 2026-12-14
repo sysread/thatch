@@ -67,7 +67,7 @@ const useCase: UseCase = {
       console.log(`  FAIL: held message must name the guard:\n${mintErr}`);
       return "FAIL";
     }
-    if (!mintErr.includes("thatch tombstones --clear uc143-memory test-org/test-repo")) {
+    if (!mintErr.includes("thatch tombstones --clear \"uc143-memory\" test-org/test-repo")) {
       console.log(`  FAIL: held message must name the un-guard command:\n${mintErr}`);
       return "FAIL";
     }
@@ -157,7 +157,7 @@ const useCase: UseCase = {
       console.log(`  FAIL: global guard should hold the global echo:\n${(await globalMint).stderr.toString()}`);
       return "FAIL";
     }
-    if (!(await globalMint).stderr.toString().includes("thatch tombstones --clear uc143-global global")) {
+    if (!(await globalMint).stderr.toString().includes("thatch tombstones --clear \"uc143-global\" global")) {
       console.log(`  FAIL: global held message must name the global un-guard:\n${(await globalMint).stderr.toString()}`);
       return "FAIL";
     }

@@ -1097,10 +1097,18 @@ describe("stalled one-shot nudge", () => {
     // Baseline exit 1 (not watched), polls exit 1 forever: never fires.
     const reg = makeReg([{ exitCode: 1, timedOut: false, stderr: "", durationMs: 100 }]);
     await reg.createCommand("s1", "true", "/tmp");
+    const id = reg.listForSession("s1")[0]!.id;
     ageWatcher(reg, "s1", 31);
     await reg.poll();
     const afterFirst = reg.pendingEvents("s1").filter((e) => e.type === "watch_stalled");
     expect(afterFirst).toHaveLength(1);
+    // The nudge leads with the watcher id (the actionable identifier for
+    // watch_cancel) and carries the condition as parenthesized context,
+    // never as the header (2026-12-14 feedback: the raw command string is
+    // unreadable as an identifier and leaks the condition into every
+    // surface the notification lands on).
+    expect(afterFirst[0]!.summary).toContain(`watch ${id} (condition:`);
+    expect(afterFirst[0]!.summary).toContain(`watch_cancel ${id}`);
     expect(afterFirst[0]!.summary).toContain("has not fired");
     // The nudge fires once, not every cycle.
     await reg.poll();
