@@ -303,8 +303,13 @@ export async function rehydrateOwnWatchers(
     if (row.sessionID !== sessionID) continue;
     try {
       if (row.kind === "watchers" && Array.isArray(row.value)) {
-        await watchers.rearm(sessionID, row.value as never);
-        rearmed += (row.value as unknown[]).length;
+        // Count what rearm ACTUALLY re-armed, not the row's raw length:
+        // rearm drops expired definitions (with expiry notices), and the
+        // old count reported dropped definitions as restored - a session
+        // told "watchers=2 restored" then found none, with no expiry word
+        // (the 2026-12-15 report).
+        const result = (await watchers.rearm(sessionID, row.value as never)) as { rearmed: unknown[] };
+        rearmed += result.rearmed.length;
       } else if (row.kind === "watcher_pending" && Array.isArray(row.value)) {
         watchers.hydratePending(sessionID, row.value as never);
       }

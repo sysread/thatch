@@ -131,7 +131,11 @@ describe("rehydrateOwnWatchers (the hijack fix)", () => {
     // row on the machine, rewriting pid/directory on rows owned by LIVE
     // opencode daemons. The own-session scope is the fix; this pins it.
     const rows = [
-      { kind: "watchers", sessionID: "own-session", value: [{ id: "w1" }] },
+      // The row lists TWO definitions; rearm drops one as expired and
+      // re-arms one. The count that reaches the restore banner must be
+      // what rearm ACTUALLY re-armed (1), not the row's length (2) - the
+      // 2026-12-15 "watchers=2 restored" then "No active watchers" report.
+      { kind: "watchers", sessionID: "own-session", value: [{ id: "w1" }, { id: "w-expired" }] },
       { kind: "watcher_pending", sessionID: "own-session", value: [{ event: { type: "pr_ci" }, queuedAt: 1 }] },
       // The foreign rows: the opencode daemon's live watchers.
       { kind: "watchers", sessionID: "daemon-session", value: [{ id: "w2" }] },
@@ -141,7 +145,7 @@ describe("rehydrateOwnWatchers (the hijack fix)", () => {
     const watchers = {
       rearm: async (sid: string) => {
         touched.push(`rearm:${sid}`);
-        return {};
+        return { rearmed: [{ id: "w1" }], expired: 1, failed: 0 };
       },
       hydratePending: (sid: string) => {
         touched.push(`hydrate:${sid}`);

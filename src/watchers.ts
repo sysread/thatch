@@ -1156,12 +1156,36 @@ export class WatcherRegistry {
     this.#journal?.(sessionID, this.listForSession(sessionID));
   }
 
-  /** Restore persisted watchers (same-process reload rehydration). */
-  hydrate(watchers: Watcher[]): void {
+  /**
+   * Restore persisted watchers (reload rehydration). Returns the number of
+   * definitions actually re-armed. Expired definitions are NOT resurrected
+   * - a stale journal row re-adding a DOA watcher counted as restored while
+   * the poller expired it again; instead each expired definition gets the
+   * shared expiry notice, the row is rewritten without it, and only live
+   * definitions join the registry. Do not clobber a watcher created after
+   * the journal was written.
+   */
+  hydrate(watchers: Watcher[]): number {
+    const now = Date.now();
+    let rearmed = 0;
+    const expiredSessions = new Set<string>();
     for (const w of watchers) {
-      // Do not clobber a watcher created after the journal was written.
-      if (!this.#watchers.has(w.id)) this.#watchers.set(w.id, w);
+      if (now > w.expiresAt) {
+        this.#reportExpiry(w);
+        expiredSessions.add(w.sessionID);
+        continue;
+      }
+      if (!this.#watchers.has(w.id)) {
+        this.#watchers.set(w.id, w);
+        rearmed++;
+      }
     }
+    // The expired definitions' notices journal a pending row, but the
+    // WATCHER row itself still lists them until re-emitted - without this,
+    // every later hydrate (the watch tools' reconcile runs on every call)
+    // would re-report the same expiry.
+    for (const sessionID of expiredSessions) this.#emit(sessionID);
+    return rearmed;
   }
 
   /**
@@ -1201,6 +1225,12 @@ export class WatcherRegistry {
   async rearm(sessionID: string, defs: Watcher[]): Promise<{ rearmed: Watcher[]; expired: number; failed: number }> {
     const now = Date.now();
     const fresh = defs.filter((w) => now <= w.expiresAt).sort((a, b) => b.createdAt - a.createdAt);
+    const stale = defs.filter((w) => now > w.expiresAt);
+    // Same reporting contract as the live poller: a watch that outlived its
+    // TTL while the session was away is DROPPED (never re-armed onto a stale
+    // baseline) but never silently - each one gets the expiry notice, or the
+    // session sees its watches vanish with no word (the 2026-12-15 report).
+    for (const w of stale) this.#reportExpiry(w);
     const budget = Math.max(0, this.#opts.maxPerSession - this.listForSession(sessionID).length);
     const rearmed: Watcher[] = [];
     let failed = 0;
@@ -1473,6 +1503,31 @@ export class WatcherRegistry {
    * than the interval) are dropped - overlapping diffs against the same
    * baseline would queue duplicate events.
    */
+  /**
+   * Queues the TTL-expiry notice for a watcher and journals both the
+   * notice and the (now watcher-less) session row. The single shared
+   * emitter for every expiry site: the live poller (since 8d850ad), the
+   * restore paths' expired-definition drops (hydrate and rearm - added
+   * 2026-12-15 after a live report: "watchers=2 restored" followed by "No
+   * active watchers" and no notice, because both restore paths dropped
+   * expired definitions silently), so an expiring watch is never a silent
+   * death regardless of which path discovers it.
+   */
+  #reportExpiry(watcher: Watcher): void {
+    const minutes = Math.max(1, Math.round((watcher.expiresAt - watcher.createdAt) / 60_000));
+    const target = watcherTarget(watcher);
+    const queue = this.#pending.get(watcher.sessionID) ?? [];
+    queue.push({
+      type: "watch_expired",
+      target,
+      summary: `watch on ${target} expired after ${minutes} min - no further notifications will arrive from it`,
+      url: this.#watchUrl(watcher),
+    });
+    this.#pending.set(watcher.sessionID, queue);
+    this.#journalPendingNow(watcher.sessionID);
+    this.#emit(watcher.sessionID);
+  }
+
   async poll(): Promise<void> {
     if (this.#polling) return;
     this.#polling = true;
@@ -1485,18 +1540,7 @@ export class WatcherRegistry {
           // notification that just stops arriving looks identical to a
           // broken poller, and a session waiting on a watch that gated
           // greenlit work must be told the wait ended without the event.
-          const minutes = Math.max(1, Math.round((watcher.expiresAt - watcher.createdAt) / 60_000));
-          const target = watcherTarget(watcher);
-          const queue = this.#pending.get(watcher.sessionID) ?? [];
-          queue.push({
-            type: "watch_expired",
-            target,
-            summary: `watch on ${target} expired after ${minutes} min - no further notifications will arrive from it`,
-            url: this.#watchUrl(watcher),
-          });
-          this.#pending.set(watcher.sessionID, queue);
-          this.#journalPendingNow(watcher.sessionID);
-          this.#emit(watcher.sessionID);
+          this.#reportExpiry(watcher);
           continue;
         }
         try {

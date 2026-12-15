@@ -1043,6 +1043,10 @@ export async function createRuntime(input: {
   const rehostGrace = new Map<string, number>();
   const rehydrated: Record<string, number> = {};
   for (const row of db.runtimeStateAll()) {
+    // Per-row contribution to the reload banner's counts: 1 row for most
+    // kinds; the watchers kind counts DEFINITIONS actually re-armed (see
+    // the hydrate call below).
+    let rowDelta = 1;
     const samePid = row.pid === process.pid;
     const ownDirectory = row.directory === directory;
     const isStartup = inheritSession !== undefined && row.sessionID === inheritSession;
@@ -1130,7 +1134,14 @@ export async function createRuntime(input: {
       if (!samePid) extraction.hydrate(row.value as ToolInteraction[], []);
       else extraction.hydrate([], row.value as ToolInteraction[]);
     } else if (row.kind === "watchers") {
-      watchers.hydrate((row.value ?? []) as Watcher[]);
+      // The count that reaches the reload banner: hydrate returns the
+      // definitions actually re-armed (expired ones get expiry notices and
+      // never join the registry), so "watchers=N" counts definitions, not
+      // journal rows - the old row-count banner read as "N watchers
+      // restored" while meaning "N sessions' rows seen" (the 2026-12-15
+      // report: a session read watchers=2 as its two expired watches back).
+      const restoredDefs = watchers.hydrate((row.value ?? []) as Watcher[]);
+      rowDelta = restoredDefs;
     } else if (row.kind === "hosted") {
       // Same-pid reload: re-host permanently (the plugin re-ran in place;
       // the sessions may still be running). Foreign-pid rows were graced
@@ -1229,7 +1240,7 @@ export async function createRuntime(input: {
     } else {
       continue; // unknown kind - leave it for a future version
     }
-    rehydrated[row.kind] = (rehydrated[row.kind] ?? 0) + 1;
+    rehydrated[row.kind] = (rehydrated[row.kind] ?? 0) + rowDelta;
     rehydratedSessions.add(row.sessionID);
   }
   if (Object.keys(rehydrated).length > 0) {

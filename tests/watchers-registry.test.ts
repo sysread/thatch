@@ -1148,3 +1148,78 @@ describe("stalled one-shot nudge", () => {
     reg.dispose();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Restore-path expiry reporting (2026-12-15: "watchers=2 restored" followed
+// by "No active watchers" with no notice - both restore paths dropped
+// expired definitions silently, and the banner counted rows/definitions
+// that were never re-armed).
+// ---------------------------------------------------------------------------
+
+describe("restore-path expiry reporting", () => {
+  const makeReg = (journalCalls: unknown[][] = []) => {
+    const reg = new WatcherRegistry({
+      deliver: async () => {},
+      canDeliver: () => false,
+      ghRunner: quietGh(),
+      commandRunner: async () => ({ exitCode: 1, timedOut: false, stderr: "", durationMs: 100 }),
+      journal: (sessionID: string, list: unknown[]) => journalCalls.push([sessionID, list]),
+      pollIntervalMs: 60_000,
+    });
+    return reg;
+  };
+
+  const expiredDef = (): Watcher => {
+    // A command watcher definition whose TTL passed while the session was
+    // away - the exact shape a stale journal row delivers to hydrate/rearm.
+    const then = Date.now() - 9 * 60 * 60 * 1000;
+    return {
+      id: "watch_expireddef",
+      source: "command",
+      sessionID: "s1",
+      command: "test -f marker",
+      cwd: "/tmp",
+      timeoutMs: 30_000,
+      events: ["command_exit"],
+      exitCodes: [0],
+      once: true,
+      expiresAt: then + 8 * 60 * 60 * 1000,
+      createdAt: then,
+      state: { lastExit: 1 },
+    } as unknown as Watcher;
+  };
+
+  const liveDef = (): Watcher => ({
+    ...expiredDef(),
+    id: "watch_livedef",
+    expiresAt: Date.now() + 60 * 60_000,
+  });
+
+  test("hydrate skips expired definitions, reports the expiry, and returns the true re-armed count", () => {
+    const journal: unknown[][] = [];
+    const reg = makeReg(journal);
+    const reArmed = reg.hydrate([expiredDef(), liveDef()]);
+    expect(reArmed).toBe(1);
+    expect(reg.listForSession("s1").map((w) => w.id)).toEqual(["watch_livedef"]);
+    const notices = reg.pendingEvents("s1").filter((e) => e.type === "watch_expired");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.summary).toContain("expired after 480 min");
+    // The row rewrite is part of the contract: without it, the next
+    // reconcile's hydrate re-reports the same expiry.
+    const watcherEmits = journal.filter(([sid]) => sid === "s1");
+    expect(watcherEmits.length).toBeGreaterThanOrEqual(1);
+    const last = watcherEmits.at(-1)![1] as Array<{ id: string }>;
+    expect(last.map((w) => w.id)).toEqual(["watch_livedef"]);
+    reg.dispose();
+  });
+
+  test("rearm drops expired definitions WITH the expiry notice", async () => {
+    const reg = makeReg();
+    const result = await reg.rearm("s1", [expiredDef(), liveDef()]);
+    expect(result.expired).toBe(1);
+    expect(result.rearmed.map((w) => w.id)).toEqual(["watch_livedef"]);
+    const notices = reg.pendingEvents("s1").filter((e) => e.type === "watch_expired");
+    expect(notices).toHaveLength(1);
+    reg.dispose();
+  });
+});
