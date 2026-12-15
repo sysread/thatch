@@ -1728,7 +1728,7 @@ const behaviorListDef: ToolDef = {
       const matchers = b.matchers.map((m) => `    - "${m.description}" (w:${m.weight})`).join("\n");
       const provenance = ctx.db.getBehaviorProvenance(b.id);
       const provLines = provenance.map((pr) => `    - [${pr.created_at.slice(0, 10)}] ${pr.signal}: ${pr.detail ?? ""}`).join("\n");
-      return `[${b.confidence.toFixed(2)} conf, ${b.evidence_count} tests] ${b.statement}` +
+      return `[${b.confidence.toFixed(2)} conf, ${b.evidence_count} tests] (id: ${b.id}) ${b.statement}` +
         (b.rationale ? `\n  rationale: ${b.rationale}` : "") +
         (matchers ? `\n  matchers:\n${matchers}` : "") +
         (provLines ? `\n  provenance:\n${provLines}` : "");

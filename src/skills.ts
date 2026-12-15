@@ -57,6 +57,7 @@ function loadSharedSkills(): SkillDef[] {
     "thatch-fact-extractor",
     "thatch-dedup-classifier",
     "thatch-project-primer",
+    "thatch-user-model-curator",
     // The specialist roster (order and count) comes from prompts.ts so the
     // install set and the review-mode commands' inline procedure cannot
     // diverge.
