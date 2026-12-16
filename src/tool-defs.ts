@@ -3539,12 +3539,15 @@ const chatBroadcastDef: ToolDef = {
       `the whole message is capped at ${CHAT_MAX_BODY_CHARS} characters - longer is refused with the attempted count. ` +
       "Keep it short and self-contained - the recipients may lack your context.",
     ),
+    projects: z.array(z.string()).optional().describe(
+      "Narrow the audience to these projects (exact match on the session's registered project; repeatable). Omit to reach every session. Out-of-scope sessions are never woken and never appear in the skipped report - the filter runs before the fan-out.",
+    ),
     as: mcpIdentityArg(),
   },
   async execute(args, ctx, host) {
     const identity = await resolveChatIdentity(ctx, host, args.as);
     if (!identity.ok) return identity.error;
-    const result = ctx.db.broadcastChatMessage(identity.sessionID, args.body as string);
+    const result = ctx.db.broadcastChatMessage(identity.sessionID, args.body as string, args.projects as string[] | undefined);
     if (!result.ok) return `Not sent: ${result.error}`;
     const lines = [
       `[broadcast] to ${result.recipients.length} session${result.recipients.length === 1 ? "" : "s"}`,

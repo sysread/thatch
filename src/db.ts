@@ -1808,8 +1808,8 @@ export class ThatchDB {
     return this.#chat.leaveSuperseded(sessionID, project);
   }
 
-  broadcastChatMessage(fromSession: string, body: string) {
-    return this.#chat.broadcast(fromSession, body, this.#chatOpenTabs?.());
+  broadcastChatMessage(fromSession: string, body: string, projects?: string[]) {
+    return this.#chat.broadcast(fromSession, body, this.#chatOpenTabs?.(), projects);
   }
 
   /** The CLI's user-voiced broadcast: sentinel sender, optional project

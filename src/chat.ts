@@ -1384,13 +1384,14 @@ export class ChatStore {
     fromSession: string,
     body: string,
     openTabs?: ReadonlySet<string>,
+    projects?: string[],
   ): BroadcastResult | { ok: false; error: string } {
     const sender = this.#find(fromSession);
     if (!sender) return { ok: false, error: "You are not registered - call chat_register first." };
     return this.#fanOut(
       { sessionID: fromSession, name: sender.name },
       body,
-      { openTabs, requireOpen: true, includeStale: true },
+      { openTabs, requireOpen: true, includeStale: true, ...(projects && projects.length > 0 ? { projects } : {}) },
     );
   }
 
