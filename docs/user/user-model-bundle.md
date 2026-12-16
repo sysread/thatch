@@ -19,7 +19,8 @@ codebase. The bundle carries the global store's contents only:
   memory. The tombstone travels, so a memory you deleted on purpose stays
   deleted after an import on the new machine.
 - **Dedup pairs** - the record of which memories a previous cleanup pass
-  already compared, so the new machine's cleanup does not re-surface them.
+  already compared, so the new machine's cleanup does not re-propose
+  those pairs for review.
 - **Predictions** - the learned model of how you make decisions (what you
   tend to approve, reject, or defer), for the global store.
 - **Behaviors** - the working rules you codified for the agents (how to
@@ -41,8 +42,9 @@ include them anyway.
 "Global" is a convention, not a guarantee: an agent CAN save a
 project-flavored prediction into the global store, and nothing structural
 prevents it. `thatch user-model status` shows row counts per category
-(memories, predictions, behaviors, locutus rules), so a polluted global
-store is visible before you export.
+(memories, predictions, behaviors, locutus rules) - an unexpectedly large
+count is your cue to look closer before you export; the counts cannot
+tell you which rows are project-flavored.
 
 ## Exporting
 
@@ -51,10 +53,14 @@ thatch user-model export ~/backups/user-model.db
 ```
 
 This spawns a headless agent session (via `opencode`, `agent`, or
-`claude` - the first one of those found on your PATH) that loads the
-`thatch-user-model-curator` skill, reviews every row, and decides what
-travels. The agent writes an include-list of rows; the bundle is built
-from that list verbatim - content is never rewritten.
+`claude` - the first one of those found on your PATH; if none is
+installed, export fails and tells you, so use `--skip-curation` or
+install one) that loads the `thatch-user-model-curator` skill, reviews
+every row, and decides what travels. The agent writes an include-list of
+rows; the bundle is built from that list verbatim - content is never
+rewritten. Rows can change between the agent's review and the build, so
+include-list entries that no longer resolve are skipped and counted in
+the output.
 
 Flags:
 
@@ -63,7 +69,9 @@ Flags:
 
 The output prints row counts per category and, if the include-list named
 a row that no longer exists in the live store, a count of those skipped
-rows.
+rows. A manifest that selected nothing prints a warning - if that is not
+what you intended, the manifest is saved beside the bundle for
+inspection.
 
 ## Importing
 
@@ -75,21 +83,27 @@ thatch user-model import ~/backups/user-model.db --dry-run
 Import is mechanical - no agent. Per row it prints one outcome:
 
 - `[created]` - new here.
-- `[updated]` - existed here, and the bundle's copy was newer.
-- `[unchanged]` - existed here and was already current.
+- `[updated]` - existed here, and the bundle's copy was newer, so the
+  bundle's text fields won.
+- `[unchanged]` - existed here and was already current, or the local copy
+  was newer - the local text fields stayed.
 - `[held]` - a tombstone guard matches the content: someone deleted it on
   purpose - either this machine or the machine the bundle came from - so
   the import refuses to resurrect it. The message names the guard, and
   `thatch tombstones --clear <label> global` removes it if the delete was
   a mistake.
 
-Text fields take whichever side was edited more recently. Evidence
-counters (confirms, disconfirms) take the higher number, so a merge never
-loses what the counters learned on either machine. Rows that exist only
-locally are untouched, and import never deletes anything.
+The newer side is decided per row by each machine's own timestamp for
+that row (the time of its last write). Clock skew between machines can
+pick the wrong side for text, but the merge never erases data: evidence
+counters (confirms, disconfirms, recall counts) always take the higher
+number from either side, and rows that exist only locally are untouched.
+Import never deletes anything.
 
 Rows saved under a different embedding model are re-embedded from their
-stored text, so they stay searchable after import.
+stored text, so they stay searchable after import. A bundle whose schema
+version this binary does not read is refused outright with the remedy in
+the error message - nothing lands partially.
 
 ## Inspecting
 
