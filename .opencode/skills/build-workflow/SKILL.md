@@ -1,15 +1,16 @@
 ---
 name: build-workflow
-description: The workflow for making ANY code or artifact change in the thatch repo, from worktree to landing, whether by a delegate session or directly. Load when the change starts so the process shapes the work from the first edit; the same skill is the finish-line gate before committing or claiming done. Covers the worktree (always), the quality gate, test coverage, QA use cases, documentation two-tier with cold-read gating, the no-clobber isolation audit, and the self-review report. Prevents the coordinator from having to ask "are docs up to date" after the fact.
+description: The workflow for making ANY change in the thatch repo, from worktree to landing, whether by a delegate session or directly. Load when the change starts so the process shapes the work from the first edit; the same skill is the finish-line gate before committing or claiming done. Covers the worktree (always), plan refinement, the quality gate, test coverage, QA use cases, documentation two-tier with cold-read gating, the no-clobber isolation audit, and the structured self-review with report format. One skill for delegates and direct sessions alike.
 ---
 
 # How to build changes in this repo
 
 This is the workflow, not a checklist you retro-fit at the end. Load it
 when the change starts; load it again at the finish line. The workflow
-is the same for a delegate session in a worktree and for a session
-editing directly - the delegate's report to its coordinator names each
-surface and its verdict.
+is the same whether you are a delegate session reporting to a
+coordinator or a session working directly - the only difference is
+where your done-report goes (chat to the coordinator, or directly to
+the user).
 
 ## Step 1: Worktree - always, no exceptions
 
@@ -110,12 +111,11 @@ fix; fix what is real, decline what is not with a reason.
 Your own first pass (re-reading the diff as someone who did not write
 it) happens BEFORE the battery - it catches the obvious so the lenses
 can catch the subtle. A self-review with zero findings on a substantial
-change is a self-review that did not happen. Report the findings from
-both passes, what you fixed, and what you declined.
+change is a self-review that did not happen.
 
 ## The report
 
-When you report done - to the coordinator over chat, or to Jeff
+When you report done - to the coordinator over chat, or to the user
 directly - name each surface and its verdict:
 
 - Gate: pass/fail (and what you did about any failure)
