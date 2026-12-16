@@ -166,10 +166,12 @@ const importCmd: Subcommand = {
       for (const line of report.echo) {
         const name = line.kind === "memory" ? line.name : `${line.name} (${line.kind})`;
         const detail = line.detail ? ` - held by ${line.detail}` : "";
-        console.log(`[${would}${line.outcome}] ${name}${detail}`);
+        // "would create" reads as a verb phrase; the outcome word after
+        // it stays grammatical in both modes.
+        const outcomeText = dryRun ? `would ${line.outcome === "created" ? "create" : line.outcome}` : line.outcome;
+        console.log(`[${outcomeText}] ${name}${detail}`);
       }
-      const n = (k: number) => `${would}${k}`;
-      console.log(`\n${dryRun ? "Dry run: " : ""}created: ${n(report.createdCount)}  updated: ${n(report.updatedCount)}  unchanged: ${n(report.unchangedCount)}  held: ${n(report.heldCount)}`);
+      console.log(`\n${dryRun ? "Dry run: " : ""}created: ${report.createdCount}  updated: ${report.updatedCount}  unchanged: ${report.unchangedCount}  held: ${report.heldCount}`);
       if (report.prunedMatchers > 0) console.log(`matchers skipped (all their rows were held): ${report.prunedMatchers}`);
       if (report.skipped > 0) console.log(`family rows skipped (missing counterpart): ${report.skipped}`);
       if (report.reembedded > 0) console.log(`rows re-embedded under the local model: ${report.reembedded}`);
