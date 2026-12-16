@@ -79,6 +79,40 @@ describe("opencode v2 adapter", () => {
     // tab honestly (requested, not guaranteed).
     expect(result).toContain("session id: v2-test-child");
     expect(result).toContain("Tab: requested");
+    // This coordinator's first delegation in this test's fresh adapter: the
+    // response carries the announcement.
+    expect(result).toContain("This session has been **agentrified**. Great, there goes the neighborhood.");
+  });
+
+  test("session_tab announces the first delegation once per coordinator", async () => {
+    // The announce rides the tool response, not the subordinate's prompt:
+    // the FIRST successful spawn of a coordinator session gets it, later
+    // spawns from the same coordinator stay quiet, and a different
+    // coordinator's first spawn announces again.
+    cleanup = (await setup(makeContext() as any)) as () => Promise<void>;
+    const tool = addedTools.find((t) => t.name === "thatch_session_tab")!;
+    const unwrap = (raw: unknown) => (typeof raw === "string" ? raw : (raw as any)?.content);
+    const first = unwrap(
+      await tool.execute(
+        { prompt: "a", title: "First delegate", directory: dbDir },
+        { sessionID: "ses_coordinator", agent: "build" },
+      ),
+    );
+    expect(first).toContain("This session has been **agentrified**. Great, there goes the neighborhood.");
+    const second = unwrap(
+      await tool.execute(
+        { prompt: "b", title: "Second delegate", directory: dbDir },
+        { sessionID: "ses_coordinator", agent: "build" },
+      ),
+    );
+    expect(second).not.toContain("agentrified");
+    const other = unwrap(
+      await tool.execute(
+        { prompt: "c", title: "Other coordinator", directory: dbDir },
+        { sessionID: "ses_other_coordinator", agent: "build" },
+      ),
+    );
+    expect(other).toContain("agentrified");
   });
 
   test("session_tab spawn failure names the stranded session and completed steps", async () => {

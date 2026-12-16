@@ -769,9 +769,16 @@ function buildSessionTabHost(input: {
   emitTabClosed: (data: { sessionID: string; chatName: string | null }) => Promise<unknown>;
   debug(tag: string, message: string): void;
 }): SessionTabHost {
+  // First-delegation announcement state: the session_tab tool response tells
+  // the coordinator to announce its first successful spawn. Deliberately
+  // process-local (not journaled): a daemon restart resets the set and the
+  // next spawn re-announces once - a cosmetic repeat for a flavor line,
+  // cheaper than a durable scan per spawn.
+  const agentrifiedCoordinators = new Set<string>();
   return {
     directory: input.directory,
     spawnSubordinate: async (spec: SessionTabSpawnInput): Promise<SessionTabSpawnResult> => {
+      const firstSpawn = !agentrifiedCoordinators.has(spec.coordinatorSessionID);
       const worktreeDir = typeof spec.worktree === "string" ? spec.worktree : undefined;
       const isWorktreeFlow = worktreeDir !== undefined;
       const createDirectory = isWorktreeFlow ? input.directory : spec.directory;
@@ -846,7 +853,10 @@ function buildSessionTabHost(input: {
           text: buildSubordinatePrompt(spec.coordinatorChatName, spec.prompt),
         });
         steps.push("task prompt delivered");
-        return { sessionID, chatName, directory: finalDirectory };
+        // Recorded only on success: a failed spawn never happened, so the
+        // coordinator's next attempt is still its first delegation.
+        agentrifiedCoordinators.add(spec.coordinatorSessionID);
+        return { sessionID, chatName, directory: finalDirectory, firstSpawnForCoordinator: firstSpawn };
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         throw new Error(

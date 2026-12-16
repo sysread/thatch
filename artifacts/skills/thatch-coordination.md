@@ -33,6 +33,11 @@ Reconcile your task list against reality every turn:
 
 - `chat_read` drains mail from subordinates; answer questions, send
   corrections, and record status changes in the task list.
+- Feed state changes down as well as up: when your plan pivots in a way that
+  touches a subordinate's work - scope cuts, changed acceptance criteria, a
+  sibling delegate's completion - message the subordinate the same turn.
+  Subordinates are spawn-instructed to do the same upward, and to report
+  user decisions that bypassed you.
 - A subordinate that goes quiet is not necessarily dead — but the watcher
   machinery sends a death notice to YOU when a subordinate you spawned
   dies (the notice reads the `thatch.coordinatorSessionID` link written

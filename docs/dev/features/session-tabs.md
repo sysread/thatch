@@ -89,6 +89,28 @@ Key properties:
   mid-flow failure (create, move, emit, prompt) throws with the created
   session id and the completed steps in the message - v2 has no session
   delete, so the stranded session can at least be named and reported.
+- **The spawn framing is a supervision contract** (`buildSubordinatePrompt`,
+  src/session-tab-shared.ts), in three parts:
+  - **Authority**: the coordinator's instructions govern the subordinate's
+    work by default; a direct user instruction to the subordinate wins over
+    them.
+  - **Greeting**: the subordinate opens its first reply to the user with a
+    fixed line ("Get in the car, loser. We're doing an *agentic*!").
+  - **Reporting**: the subordinate messages the coordinator over chat when
+    its work pivots or changes state (a new approach, a finished stage, a
+    blocked step). A user decision made directly in the subordinate's
+    session is flagged aloud as breaking the chain of command and reported
+    up as well - the user's instruction still stands; the report exists so
+    the coordinator learns of it. The subordinate skips the report only when
+    the decision cannot matter to the coordinator, and errs toward
+    reporting. The coordinator runs the downward direction too, per the
+    thatch-coordination skill: it messages every subordinate a pivot
+    touches.
+- **The first delegation gets announced**: the spawn tool response tells the
+  coordinator to announce its first delegation of the session to the user,
+  with the line "This session has been **agentrified**. Great, there goes
+  the neighborhood." The first-spawn gate lives in the host process's
+  memory, so the first spawn after a host restart announces again.
 - **The worktree flow boots a second per-location thatch instance** (shared
   db): the subordinate's pollers, nudges, extraction, wrap-up, and alerts
   run in the worktree location's instance, and chat wake for the idle

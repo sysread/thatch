@@ -9,6 +9,7 @@ import {
   EXIT_TAB_CLOSED_EVENT,
   TOAST_EVENT,
   buildSubordinatePrompt,
+  SUBORDINATE_GREETING,
   validateTitle,
   validateLocationArgs,
   isSameMainCheckout,
@@ -85,6 +86,21 @@ describe("buildSubordinatePrompt", () => {
     expect(prompt.startsWith("Your work session was created by wanda-warpdrive-00009, who is coordinating your actions.")).toBe(true);
     expect(prompt).toContain("supersede the coordinating LLM's.");
     expect(prompt.endsWith(task)).toBe(true);
+  });
+
+  test("opens with the greeting instruction, verbatim", () => {
+    const prompt = buildSubordinatePrompt("wanda-warpdrive-00009", "task");
+    expect(prompt).toContain(`Open your first reply to the user with this line: "${SUBORDINATE_GREETING}"`);
+    expect(SUBORDINATE_GREETING).toBe("Get in the car, loser. We're doing an *agentic*!");
+  });
+
+  test("carries the supervision contract: chain-of-command reporting and state-change reporting, both directions", () => {
+    const prompt = buildSubordinatePrompt("wanda-warpdrive-00009", "task");
+    expect(prompt).toContain("note aloud that the chain of command was broken");
+    expect(prompt).toContain("report that decision to wanda-warpdrive-00009 over cross-session chat");
+    expect(prompt).toContain("err on the side of reporting");
+    expect(prompt).toContain("every pivot or state change in your work gets reported to wanda-warpdrive-00009");
+    expect(prompt).toContain("The coordinator mirrors this downward");
   });
 });
 

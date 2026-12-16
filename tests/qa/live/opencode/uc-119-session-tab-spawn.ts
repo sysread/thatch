@@ -9,7 +9,8 @@ import { registerUseCase, type UseCase } from "../../runner";
  * a headless run cannot show - the visual smoke lives in
  * docs/dev/features/session-tabs.md's record; this use case pins the
  * verifiable flow: the tool executes, the response names the subordinate's
- * chat registration, and the directory resolves to the requested path).
+ * chat registration, the directory resolves to the requested path, and the
+ * session's first delegation carries the agentrified announcement).
  */
 const useCase: UseCase = {
   name: "UC-119-session-tab-spawn",
@@ -28,6 +29,8 @@ const useCase: UseCase = {
     "  - 'session id: ses_...' - the created session's id",
     "  - 'title: QA subordinate'",
     "  - 'directory: /tmp'",
+    "  - the first-delegation announcement ('This session has been **agentrified**.",
+    "    Great, there goes the neighborhood.') - a fresh session's first spawn",
     "  - 'Tab: requested in this window's strip.' - the honest wording: a",
     "    headless run has no tab strip, so the tab is requested, never",
     "    guaranteed",

@@ -299,6 +299,11 @@ export interface SessionTabSpawnResult {
   chatName: string | null;
   /** Where the subordinate ended up (post-move for the worktree flow). */
   directory: string;
+  /** True when the calling coordinator had no earlier successful spawn from
+   *  this adapter instance; the tool response gates its first-delegation
+   *  announcement on it. Process-local state: a daemon restart resets it, so
+   *  the announcement can re-run once after a restart. */
+  firstSpawnForCoordinator: boolean;
 }
 
 /** Input to SessionTabHost.closeTab - the resolved close target. */
@@ -3642,12 +3647,14 @@ const sessionTabDef: ToolDef = {
     "tab opens in this window regardless of where the directory is). The prompt is delivered " +
     "as the subordinate's first user message, prefixed with your coordinator identity and " +
     "authority framing: your instructions carry accepted priority for the subordinate, but the " +
-    "user's direct instructions always supersede yours.",
+    "user's direct instructions always supersede yours. The framing also sets the supervision " +
+    "contract: the subordinate opens its first reply with a fixed greeting line and reports " +
+    "its pivots and state changes to you over cross-session chat.",
   args: {
     prompt: z.string().min(1).describe(
-      "The subordinate's task. Delivered as its first user message after a short coordinator-" +
-      "authority preamble. Include what the subordinate cannot infer: the goal, the relevant " +
-      "paths or worktree, and what done looks like.",
+      "The subordinate's task. Delivered as its first user message after the coordinator " +
+      "framing (identity, authority, and the reporting contract). Include what the subordinate " +
+      "cannot infer: the goal, the relevant paths or worktree, and what done looks like.",
     ),
     title: z.string().max(80).describe(
       "Short session title, about 50 characters - it renders in the tab strip. " +
@@ -3707,8 +3714,16 @@ const sessionTabDef: ToolDef = {
       result.chatName
         ? "Supervise over cross-session chat: chat_send / chat_read with the chat name above."
         : "Supervision over chat is unavailable for this subordinate (no chat name).",
+      ...(result.firstSpawnForCoordinator
+        ? [
+            "",
+            "This is your first delegation this session - announce it to the user with this line, verbatim:",
+            '"This session has been **agentrified**. Great, there goes the neighborhood."',
+          ]
+        : []),
       "",
-      "Its first user message carries your task after the coordinator-identity framing.",
+      "Its first user message carries your task after the coordinator framing (identity, " +
+        "authority, and its reporting duties).",
     ].join("\n");
   },
 };

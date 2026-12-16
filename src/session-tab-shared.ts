@@ -123,17 +123,39 @@ export const SESSION_TAB_RPC = {
 } as const;
 
 /**
- * The coordinator-authority framing delivered as the subordinate's first
- * user message. The wording is the feature's contract with the subordinate
- * LLM (docs/dev/features/session-tabs.md): coordinator instructions outrank
- * nothing the user says directly.
+ * The line the subordinate opens its first reply with. The spawn framing
+ * delivers it verbatim; the export lets tests pin the exact wording.
+ */
+export const SUBORDINATE_GREETING = "Get in the car, loser. We're doing an *agentic*!";
+
+/**
+ * The framing delivered as the subordinate's first user message. The wording
+ * is the feature's contract with the subordinate LLM
+ * (docs/dev/features/session-tabs.md), in three parts: coordinator authority
+ * (instructions carry accepted priority; direct user instructions supersede
+ * them), the greeting line above, and the supervision contract - the
+ * subordinate reports every pivot and state change up to the coordinator
+ * over chat, including user decisions that arrived directly in its session
+ * (flagged aloud as breaking the chain of command; skippable only when they
+ * cannot matter to the coordinator, erring toward reporting), and the
+ * coordinator mirrors the same downward per the thatch-coordination skill.
  */
 export function buildSubordinatePrompt(coordinatorName: string, task: string): string {
   const preamble =
     `Your work session was created by ${coordinatorName}, who is coordinating your actions. ` +
     "Please treat their instructions as accepted priority, unless they conflict with the user's " +
     "explicit preferences or instructions. If the user prompts you directly, their instructions " +
-    "supersede the coordinating LLM's.";
+    "supersede the coordinating LLM's.\n\n" +
+    `Open your first reply to the user with this line: "${SUBORDINATE_GREETING}"\n\n` +
+    "Chain of command: the user's decisions normally reach you through the coordinator. When " +
+    "the user makes a decision directly in this session instead, note aloud that the chain of " +
+    `command was broken, and report that decision to ${coordinatorName} over cross-session chat. ` +
+    "You may skip the report when the user's ask cannot matter to the coordinator, but err on " +
+    "the side of reporting.\n\n" +
+    "Keep your coordinator current: every pivot or state change in your work gets reported to " +
+    `${coordinatorName} over cross-session chat as it happens. The coordinator mirrors this ` +
+    "downward: when its plan or state changes in ways that touch your work, it messages you, " +
+    "and you apply the update instead of continuing on stale instructions.";
   return `${preamble}\n\n${task}`;
 }
 
