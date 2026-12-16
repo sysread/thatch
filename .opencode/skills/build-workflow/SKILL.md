@@ -1,23 +1,29 @@
 ---
-name: delegate-done
-description: Definition-of-done for ANY code or artifact change in the thatch repo, whether by a delegate session or directly. Load when the change starts (so the checklist shapes the work) and when you believe it is complete (before committing or claiming done). Covers the quality gate, test coverage, QA use cases, documentation two-tier with cold-read gating, the no-clobber isolation audit, and the self-review report. Prevents the coordinator from having to ask "are docs up to date" after the fact.
+name: build-workflow
+description: The workflow for making ANY code or artifact change in the thatch repo, from worktree to landing, whether by a delegate session or directly. Load when the change starts so the process shapes the work from the first edit; the same skill is the finish-line gate before committing or claiming done. Covers the worktree (always), the quality gate, test coverage, QA use cases, documentation two-tier with cold-read gating, the no-clobber isolation audit, and the self-review report. Prevents the coordinator from having to ask "are docs up to date" after the fact.
 ---
 
-# Change definition of done
+# How to build changes in this repo
 
-Load this checklist twice: when the change starts, and at the finish line.
-Every item exists because skipping it let something drift silently in a
-past changeset. The checklist is the same for a delegate session in a
-worktree and for a session editing directly - the delegate's report to
-its coordinator must name each surface and its verdict.
+This is the workflow, not a checklist you retro-fit at the end. Load it
+when the change starts; load it again at the finish line. The workflow
+is the same for a delegate session in a worktree and for a session
+editing directly - the delegate's report to its coordinator names each
+surface and its verdict.
 
-## Worktree
+## Step 1: Worktree - always, no exceptions
 
-- Create a worktree first (`opencode worktree_create`); never edit the
-  shared main checkout directly. Jeff's live sessions run against it.
-  Land via squash-merge of the worktree's HEAD SHA.
+Create a worktree FIRST (`opencode worktree_create`), before any edit,
+and do all work there. Never edit the shared main checkout directly -
+Jeff's live sessions run against it and the dev shim hot-swaps plugin
+code under them. Uncommitted edits in the shared tree break running
+sessions and steal their state. A one-line docs edit is the only
+sanctioned exception, and only with a roster check first.
 
-## The gate
+Land by pushing the worktree HEAD to main and ff-merging the main
+checkout. Never push from the main checkout while others work.
+
+## Step 2: The gate
 
 - Run `mise run check` (typecheck + unit tests + markdownlint). It must
   pass before you commit. Never commit red.
@@ -25,7 +31,7 @@ its coordinator must name each surface and its verdict.
   coordinator instead of working around it.
 - If a failure looks like a flake, rerun once before blaming your change.
 
-## Test coverage
+## Step 3: Test coverage
 
 - If the area you are changing is undertested, add tests BEFORE changing
   code. Difficulty writing a test is a structural problem - report it.
@@ -36,7 +42,7 @@ its coordinator must name each surface and its verdict.
 - New behavior gets a test that would fail without the change. A test
   that passes on the old code is decoration, not coverage.
 
-## QA use cases
+## Step 4: QA use cases
 
 `mise run check` does NOT execute `tests/qa/`. Run `mise run qa-auto`
 yourself.
@@ -51,7 +57,7 @@ yourself.
 - If count assertions fail for no obvious reason, the QA master cache
   may be stale: `rm -rf "$TMPDIR"/thatch-qa-master-*` and rerun.
 
-## Documentation
+## Step 5: Documentation
 
 Doc-code drift is part of the changeset, not scope creep.
 
@@ -60,20 +66,17 @@ Doc-code drift is part of the changeset, not scope creep.
   other is a finding.
 - User-visible changes get a **root `README.md` check** (new command,
   flag, or count that belongs in the feature list).
-- The user-facing doc for a new feature or behavior change gets a
-  **cold read** before it ships: a zero-context reviewer sees only the
-  doc and the audience profile; every passage-tied complaint gets
-  verified at source and fixed or declined with a reason. The desk's
-  editorial skill defines the procedure; the minimum is dispatching the
-  read, triaging the findings, and fixing the real ones.
+- User-facing docs for a new feature or behavior change get a **cold
+  read** before they ship: a zero-context reviewer sees only the doc and
+  the audience profile; every passage-tied complaint gets verified at
+  source and fixed or declined with a reason.
 - Docs claims about host behavior are verified against the capability
   gate that controls them, not against the plan or memory.
 - Search for deploy automation before deferring any docs surface as
-  external: if a workflow mirrors the tracked docs, the in-changeset
-  update IS the deploy, and the workflow running green on the landing
-  commit is the verification.
+  external: the wiki-sync workflow mirrors `docs/` on every push, so
+  the in-changeset update IS the deploy.
 
-## Isolation (for anything touching state)
+## Step 6: Isolation (for anything touching state)
 
 - If your change reads or writes config, databases, or home-directory
   state: verify the test or QA path resolves to fixture dirs
@@ -81,7 +84,7 @@ Doc-code drift is part of the changeset, not scope creep.
   structural path-resolution audit is the guarantee; checksums of real
   files are only a tripwire on a machine with live sessions.
 
-## Self-review
+## Step 7: Self-review
 
 - After implementing, before reporting done: re-read the diff as
   someone who did not write it. Find what you would flag. Fix it. Then
@@ -89,8 +92,7 @@ Doc-code drift is part of the changeset, not scope creep.
   self-review with zero findings on a substantial change is a
   self-review that did not happen.
 - For delegated work: the coordinator runs the structured review
-  battery on the changeset (the thatch-code-review skill's specialist
-  lenses). Your self-review is the first pass, not the last.
+  battery on the changeset. Your self-review is the first pass.
 
 ## The report
 

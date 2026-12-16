@@ -7,6 +7,6 @@
 - Counts drift. Skill counts, tool counts, and table entries live in docs/dev/, docs/user/, tests/qa/, and the root README. The `thatch-docs` skill lists the touch points. Grep for old numbers after any count change.
 - Run `mise run lint-md` before committing doc changes. The gate lints `README.md` and `docs/**/*.md`.
 - After every user-visible change, update existing QA test cases and add new ones as appropriate. A task is not complete until the QA tests are updated and passing.
-- Before you claim a coding task complete in this repo, load the `dev-done` skill. These bullets are its summary; the skill is the working checklist.
-- Before starting ANY change (delegated or direct), load the `delegate-done` skill: it is the definition-of-done contract covering the quality gate, test coverage, QA use cases, docs two-tier with cold-read gating, the isolation audit, and the self-review report. Your done-report names each surface with its verdict.
+- Before you claim a coding task complete in this repo, load the `dev-workflow` skill and the `build-workflow` skill. These bullets are their summary; the skills are the working workflow from worktree to landing.
+- Before starting ANY change (delegated or direct), load the `build-workflow` skill: it is the workflow for making changes in this repo covering the quality gate, test coverage, QA use cases, docs two-tier with cold-read gating, the isolation audit, and the self-review report. Your done-report names each surface with its verdict.
 - If your current project no longer matches the session's name, ALWAYS update the session name to match your current high level project or task.
