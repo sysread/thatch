@@ -33,14 +33,14 @@ const useCase: UseCase = {
     "  appends a thatch block to `CLAUDE.md` bracketed by start/end markers (replaced, not",
     "  duplicated, on re-run), writes `.claude/settings.json` hooks (`SessionStart` -> `thatch reminder`,",
     "  `PostToolBatch` -> `thatch buffer-batch`, `UserPromptSubmit` -> `thatch flush-tools`), and installs",
-    "  `thatch flush-tools --json`; and installs 43 shared skills (the code-review coordinator included - it is SHARED) to the repo's `.claude/skills/` - the directory holds 44 entries, the shared set plus the repo's tracked `thatch-plugin-qa` skill.",
+    "  `thatch flush-tools --json`; and installs 44 shared skills (the code-review coordinator included - it is SHARED) to the repo's `.claude/skills/` - the directory holds 45 entries, the shared set plus the repo's tracked `thatch-plugin-qa` skill.",
     "- `--cursor` project-local writes `.cursor/mcp.json`, appends to `AGENTS.md`, writes",
     "  `.cursor/hooks.json` in the **flat format** (`{version:1, hooks:{...}}`): `sessionStart` ->",
     "  `thatch reminder --json`, `postToolUse` -> `thatch buffer-tool`, `beforeSubmitPrompt` ->",
-    "  `thatch flush-tools --json`; and installs 43 shared skills to the repo's `.cursor/skills/`.",
+    "  `thatch flush-tools --json`; and installs 44 shared skills to the repo's `.cursor/skills/`.",
     "- Setup reports where skills were installed plus per-run counts",
-    "  (added / updated / removed / unchanged). A fresh install prints `43 added`; a re-run",
-    "  prints `43 unchanged` and identical file contents.",
+    "  (added / updated / removed / unchanged). A fresh install prints `44 added`; a re-run",
+    "  prints `44 unchanged` and identical file contents.",
     "- When the opposite scope holds thatch skills (e.g. user-scope copies left over from an",
     "  older setup), setup prints a note naming that directory and leaves the copies alone.",
     "- Re-run is idempotent: instructions are not duplicated, thatch hooks are replaced (not appended),",
@@ -127,7 +127,7 @@ const useCase: UseCase = {
       return "FAIL";
     }
 
-    // Claude skills dir: 44 entries - the 43 shared skills (coordinator
+    // Claude skills dir: 45 entries - the 44 shared skills (coordinator
     // included) plus the repo's tracked thatch-plugin-qa skill.
     const claudeSkillsDir = join(dir, ".claude", "skills");
     if (!existsSync(claudeSkillsDir)) {
@@ -138,8 +138,8 @@ const useCase: UseCase = {
       .filter((d) => d.isDirectory() || d.isSymbolicLink())
       .map((d) => d.name)
       .filter((n) => n.startsWith("thatch-"));
-    if (claudeSkillNames.length !== 44) {
-      console.log(`  FAIL: Claude skills count is ${claudeSkillNames.length}, expected 44`);
+    if (claudeSkillNames.length !== 45) {
+      console.log(`  FAIL: Claude skills count is ${claudeSkillNames.length}, expected 45`);
       return "FAIL";
     }
     if (!claudeSkillNames.includes("thatch-code-review")) {
@@ -153,8 +153,8 @@ const useCase: UseCase = {
       console.log("  FAIL: setup stdout does not name the Claude skills dir");
       return "FAIL";
     }
-    if (!out1.includes("43 added")) {
-      console.log("  FAIL: setup stdout does not report '43 added' on fresh install");
+    if (!out1.includes("44 added")) {
+      console.log("  FAIL: setup stdout does not report '44 added' on fresh install");
       return "FAIL";
     }
     // A project-local run must not create user-scoped skills.
@@ -220,7 +220,7 @@ const useCase: UseCase = {
       return "FAIL";
     }
 
-    // Cursor skills dir: 43 entries - the shared skills, coordinator included.
+    // Cursor skills dir: 44 entries - the shared skills, coordinator included.
     const cursorSkillsDir = join(dir, ".cursor", "skills");
     if (!existsSync(cursorSkillsDir)) {
       console.log("  FAIL: Cursor skills dir not created in the repo");
@@ -230,8 +230,8 @@ const useCase: UseCase = {
       .filter((d) => d.isDirectory() || d.isSymbolicLink())
       .map((d) => d.name)
       .filter((n) => n.startsWith("thatch-"));
-    if (cursorSkillNames.length !== 43) {
-      console.log(`  FAIL: Cursor skills count is ${cursorSkillNames.length}, expected 43`);
+    if (cursorSkillNames.length !== 44) {
+      console.log(`  FAIL: Cursor skills count is ${cursorSkillNames.length}, expected 44`);
       return "FAIL";
     }
     if (!cursorSkillNames.includes("thatch-code-review")) {
@@ -243,8 +243,8 @@ const useCase: UseCase = {
       console.log("  FAIL: setup stdout does not name the Cursor skills dir");
       return "FAIL";
     }
-    if (!out2.includes("43 added")) {
-      console.log("  FAIL: setup stdout does not report '43 added' on fresh install");
+    if (!out2.includes("44 added")) {
+      console.log("  FAIL: setup stdout does not report '44 added' on fresh install");
       return "FAIL";
     }
     // A project-local run must not create user-scoped skills.
@@ -281,12 +281,12 @@ const useCase: UseCase = {
     }
 
     // Reporting: a no-op re-run reports every skill as unchanged.
-    if (!r3c.stdout.toString().includes("43 unchanged")) {
-      console.log("  FAIL: re-run stdout does not report '43 unchanged' for Claude (the report counts the install set; the repo-local QA skill is not in it)");
+    if (!r3c.stdout.toString().includes("44 unchanged")) {
+      console.log("  FAIL: re-run stdout does not report '44 unchanged' for Claude (the report counts the install set; the repo-local QA skill is not in it)");
       return "FAIL";
     }
-    if (!r3x.stdout.toString().includes("43 unchanged")) {
-      console.log("  FAIL: re-run stdout does not report '43 unchanged' for Cursor");
+    if (!r3x.stdout.toString().includes("44 unchanged")) {
+      console.log("  FAIL: re-run stdout does not report '44 unchanged' for Cursor");
       return "FAIL";
     }
 

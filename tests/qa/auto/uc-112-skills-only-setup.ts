@@ -31,8 +31,8 @@ const useCase: UseCase = {
   ].join("\n"),
   expected: [
     "- `--skills-only` installs **only** the skill files: the repo's `.claude/skills/`",
-    "  `.claude/skills/` (Claude) gets 44; `.cursor/skills/` (Cursor) 43 - reported via",
-    "  the skills dir plus `43 added` on a fresh install and `43 unchanged` on re-run.",
+    "  `.claude/skills/` (Claude) gets 45; `.cursor/skills/` (Cursor) 44 - reported via",
+    "  the skills dir plus `44 added` on a fresh install and `44 unchanged` on re-run.",
     "- No MCP config (`.mcp.json` / `.cursor/mcp.json`), no instructions",
     "  (`CLAUDE.md` written; the repo's own tracked `AGENTS.md` left",
     "  byte-for-byte unchanged), no hooks (`.claude/settings.json` /",
@@ -72,15 +72,15 @@ const useCase: UseCase = {
       return "FAIL";
     }
 
-    // Skills installed to the repo, exactly 44, none else.
+    // Skills installed to the repo, exactly 45, none else.
     const claudeSkillsDir = join(dir, ".claude", "skills");
     if (!existsSync(claudeSkillsDir)) {
       console.log("  FAIL: --skills-only did not create the repo .claude/skills dir");
       return "FAIL";
     }
     const claudeSkillCount = countThatchSkills(claudeSkillsDir);
-    if (claudeSkillCount !== 44) {
-      console.log(`  FAIL: --skills-only Claude skills count is ${claudeSkillCount}, expected 44`);
+    if (claudeSkillCount !== 45) {
+      console.log(`  FAIL: --skills-only Claude skills count is ${claudeSkillCount}, expected 45`);
       return "FAIL";
     }
     if (!existsSync(join(claudeSkillsDir, "thatch-review-pedantic", "SKILL.md"))) {
@@ -103,11 +103,11 @@ const useCase: UseCase = {
 
     // Reporting: skills dir named, fresh-install counts, other-scope note.
     const out1 = r1.stdout.toString();
-    // The REPORT counts setup's additions (43 - the tracked repo-local QA
+    // The REPORT counts setup's additions (44 - the tracked repo-local QA
     // skill pre-exists in the master copy and is never "added"); the DIR
-    // count is 44 (43 + thatch-plugin-qa).
-    if (!out1.includes(claudeSkillsDir) || !out1.includes("43 added")) {
-      console.log("  FAIL: --skills-only stdout does not report the skills dir + '43 added'");
+    // count is 45 (44 + thatch-plugin-qa).
+    if (!out1.includes(claudeSkillsDir) || !out1.includes("44 added")) {
+      console.log("  FAIL: --skills-only stdout does not report the skills dir + '44 added'");
       return "FAIL";
     }
     if (!out1.includes(userSkills)) {
@@ -135,8 +135,8 @@ const useCase: UseCase = {
       return "FAIL";
     }
     const cursorSkillsDir = join(dir, ".cursor", "skills");
-    if (countThatchSkills(cursorSkillsDir) !== 43) {
-      console.log("  FAIL: --skills-only Cursor skills count is not 43");
+    if (countThatchSkills(cursorSkillsDir) !== 44) {
+      console.log("  FAIL: --skills-only Cursor skills count is not 44");
       return "FAIL";
     }
     for (const [label, path] of [
@@ -156,8 +156,8 @@ const useCase: UseCase = {
 
     // Idempotence: a re-run reports unchanged, not re-added.
     const r2b = await run(["setup", "--cursor", "--skills-only"]);
-    if (!r2b.stdout.toString().includes("43 unchanged")) {
-      console.log("  FAIL: --skills-only re-run does not report '43 unchanged'");
+    if (!r2b.stdout.toString().includes("44 unchanged")) {
+      console.log("  FAIL: --skills-only re-run does not report '44 unchanged'");
       return "FAIL";
     }
 
@@ -181,8 +181,8 @@ const useCase: UseCase = {
       return "FAIL";
     }
     const cursorGlobalSkills = join(env.HOME, ".cursor", "skills");
-    if (countThatchSkills(cursorGlobalSkills) !== 43) {
-      console.log("  FAIL: global --skills-only did not install 43 skills to ~/.cursor/skills");
+    if (countThatchSkills(cursorGlobalSkills) !== 44) {
+      console.log("  FAIL: global --skills-only did not install 44 skills to ~/.cursor/skills");
       return "FAIL";
     }
     for (const [label, path] of [
@@ -201,12 +201,12 @@ const useCase: UseCase = {
       console.log("  FAIL: `thatch setup --claude --global --skills-only` exited non-zero");
       return "FAIL";
     }
-    // The GLOBAL fixture dir is fresh: 43 (the tracked repo-local QA
+    // The GLOBAL fixture dir is fresh: 44 (the tracked repo-local QA
     // skill exists only in the REPO's .claude/skills, which only the
     // project-local count sees).
     const claudeGlobalSkills = join(env.CLAUDE_CONFIG_DIR, "skills");
-    if (countThatchSkills(claudeGlobalSkills) !== 43) {
-      console.log("  FAIL: global --skills-only did not install 43 skills to $CLAUDE_CONFIG_DIR/skills");
+    if (countThatchSkills(claudeGlobalSkills) !== 44) {
+      console.log("  FAIL: global --skills-only did not install 44 skills to $CLAUDE_CONFIG_DIR/skills");
       return "FAIL";
     }
     for (const [label, path] of [
@@ -236,10 +236,10 @@ const useCase: UseCase = {
         return "FAIL";
       }
     }
-    // The REPORT counts the install SET (43 - the tracked repo-local QA
+    // The REPORT counts the install SET (44 - the tracked repo-local QA
     // skill is never in it, added or unchanged).
-    if (!r5.stdout.toString().includes("43 unchanged")) {
-      console.log("  FAIL: full setup does not report skills '43 unchanged' after --skills-only");
+    if (!r5.stdout.toString().includes("44 unchanged")) {
+      console.log("  FAIL: full setup does not report skills '44 unchanged' after --skills-only");
       return "FAIL";
     }
 
