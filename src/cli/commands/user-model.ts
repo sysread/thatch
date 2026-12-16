@@ -6,7 +6,8 @@
  * doing the work is src/user-model-bundle.ts - these commands only wire
  * up the arguments, the model, and the output.
  */
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { createEmbeddingModel, DEFAULT_EMBEDDING_MODEL } from "../../embeddings";
 import { loadConfig, locutusEnabled } from "../../config";
 import { spawnSync, which } from "../../runtime-ops";
@@ -91,6 +92,19 @@ const exportCmd: Subcommand = {
     const skipCuration = args.includes("--skip-curation");
 
     const manifestPath = manifestPathFor(outFile!);
+    // H1 footgun guard: export writes <file>.tmp and renames it over
+    // <file> - pointing <file> at the live database would destroy it.
+    const resolveExisting = (p: string): string => {
+      try {
+        return realpathSync(p);
+      } catch {
+        return resolve(p); // not on disk yet: the resolved path is the truth
+      }
+    };
+    if (resolveExisting(outFile!) === resolveExisting(ctx.dbPath)) {
+      console.error(`error: refusing to write the bundle over the live database (${ctx.dbPath}). Pick a different output path.`);
+      process.exit(1);
+    }
     let manifest = null;
     if (skipCuration) {
       console.error("Skipping curation: bundling every eligible row.");
@@ -103,6 +117,10 @@ const exportCmd: Subcommand = {
         console.error(`error: the curation agent exited ${code}; no bundle written.`);
         process.exit(code);
       }
+      if (!existsSync(manifestPath)) {
+        console.error(`error: the curation agent wrote no manifest at ${manifestPath}.`);
+        process.exit(1);
+      }
       try {
         manifest = parseManifest(readFileSync(manifestPath, "utf8"));
       } catch (err) {
@@ -110,8 +128,7 @@ const exportCmd: Subcommand = {
           console.error(`error: ${err.message}`);
           process.exit(1);
         }
-        console.error(`error: the curation agent wrote no manifest at ${manifestPath}.`);
-        process.exit(1);
+        throw err;
       }
     }
 
@@ -124,6 +141,12 @@ const exportCmd: Subcommand = {
         locutusAll: !locutusEnabled(loadConfig().config),
       });
       printSummary(outFile!, summary);
+      if (manifest) {
+        const total = summary.counts.entries + summary.counts.items + summary.counts.matchers;
+        if (total === 0) {
+          console.error("warning: the curation manifest selected nothing - the bundle is empty. If that is unexpected, inspect the manifest saved beside the bundle.");
+        }
+      }
     } catch (err) {
       console.error(`error: ${err instanceof Error ? err.message : err}`);
       process.exit(1);
@@ -162,18 +185,19 @@ const importCmd: Subcommand = {
         model,
         locutusEnabledLocally: locutusEnabled(loadConfig().config),
       });
-      const would = dryRun ? "would be " : "";
+      const wouldBe = dryRun ? "would be " : "";
       for (const line of report.echo) {
         const name = line.kind === "memory" ? line.name : `${line.name} (${line.kind})`;
-        const detail = line.detail ? ` - held by ${line.detail}` : "";
-        console.log(`[${would}${line.outcome}] ${name}${detail}`);
+        const detail = line.detail ? ` - ${line.detail}` : "";
+        console.log(`[${wouldBe}${line.outcome}] ${name}${detail}`);
       }
       console.log(`\n${dryRun ? "Dry run: " : ""}created: ${report.createdCount}  updated: ${report.updatedCount}  unchanged: ${report.unchangedCount}  held: ${report.heldCount}`);
-      if (report.prunedMatchers > 0) console.log(`matchers skipped (all their rows were held): ${report.prunedMatchers}`);
-      if (report.skipped > 0) console.log(`family rows skipped (missing counterpart): ${report.skipped}`);
-      if (report.reembedded > 0) console.log(`rows re-embedded under the local model: ${report.reembedded}`);
+      if (report.plantedTombstones > 0) console.log(`tombstones planted: ${wouldBe}${report.plantedTombstones}`);
+      if (report.prunedMatchers > 0) console.log(`matchers left out (every row they point at was held): ${wouldBe}${report.prunedMatchers}`);
+      if (report.skipped > 0) console.log(`linked rows left out (their other half was missing on both sides): ${wouldBe}${report.skipped}`);
+      if (report.reembedded > 0) console.log(`rows re-embedded under the local model: ${wouldBe}${report.reembedded}`);
       if (report.locutusDisabledLocally) {
-        console.log("note: the locutus feature is disabled locally; imported drafting-voice rows are stored but locutus_list will not show them until it is enabled.");
+        console.log("note: the drafting-voice feature (locutus) is off here - its rules were imported and saved, but they stay invisible until the feature is enabled in your config.");
       }
     } catch (err) {
       if (err instanceof BundleError) {

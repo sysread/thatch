@@ -23,9 +23,10 @@ Exclude: project architecture, repo layout, ticket or PR state, branch-scoped
 WIP, point-in-time facts (migration numbers, file counts, commit hashes,
 release versions), anything re-derivable from a codebase.
 
-When unsure, **exclude**. Under-curation self-corrects: prediction and
-behavior engines refine through feedback on the new machine, and memories
-correct at use time. Over-curation pollutes a clean install instead.
+When unsure, **exclude**. The new machine's own feedback will adjust what
+it learns: prediction and behavior engines refine through feedback there,
+and memories correct at use time. Over-curation pollutes a clean install
+instead.
 
 ## Workflow
 

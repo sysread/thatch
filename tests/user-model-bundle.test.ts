@@ -4,14 +4,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
+import { Database as CompatDatabase } from "../src/sqlite-compat";
 import { ThatchDB } from "../src/db";
 import {
+  applyPlan,
   BUNDLE_SCHEMA_VERSION,
   BundleError,
   exportUserModelBundle,
   importUserModelBundle,
   inspectUserModelBundle,
   parseManifest,
+  planImport,
 } from "../src/user-model-bundle";
 import { MockEmbeddingModel } from "./mocks/embeddings";
 import type { EmbeddingModel } from "../src/embeddings";
@@ -157,6 +160,17 @@ function dbPathOf(db: ThatchDB): string {
 // ---------------------------------------------------------------------------
 // parseManifest
 // ---------------------------------------------------------------------------
+
+describe("export over the live database (H1)", () => {
+  test("export refuses an output path that resolves to the live db", () => {
+    // The bundle path IS the live db path: writeBundleFile renames its tmp
+    // file over it, which would destroy the live store.
+    const bundlePath = sourcePath; // the live source db itself
+    expect(() => exportFromSource(null, bundlePath)).toThrow(/live database/);
+    // The live db survives.
+    expect(sourceDb.listStores()).toContain("global");
+  });
+});
 
 describe("parseManifest", () => {
   test("accepts a well-formed manifest", () => {
@@ -356,6 +370,9 @@ describe("import tombstone holds", () => {
     const bundlePath = join(dir, "bundle.db");
     exportFromSource(null, bundlePath);
 
+    const first = await importIntoTarget(bundlePath);
+    // M4: the summary reports the guards the bundle planted.
+    expect(first.plantedTombstones).toBe(1);
     await importIntoTarget(bundlePath);
     // The target then forgets what it imported; the bundle (still carrying
     // the live row) re-imports - the local tombstone must win.
@@ -536,32 +553,155 @@ describe("import merge semantics", () => {
     }
   });
 
-  test("import is atomic: a mid-merge failure leaves the target logically unchanged", async () => {
+  test("M1 freshness re-check: a forget between the phases demotes the created row to held", async () => {
+    await seedMemory(sourceDb, "Raced memory", "Content raced against a concurrent forget.");
+    const bundlePath = join(dir, "bundle.db");
+    exportFromSource(null, bundlePath);
+
+    // Phase A runs, deciding the entry is a clean creation...
+    const bundle = new CompatDatabase(bundlePath, { readonly: true });
+    let plan: Awaited<ReturnType<typeof planImport>>;
+    try {
+      plan = await planImport(bundle, targetPath, { model, locutusEnabledLocally: true });
+    } finally {
+      bundle.close();
+    }
+    expect(plan.entryDecisions.get("raced-memory")?.outcome).toBe("created");
+
+    // ...and THEN a concurrent forget lands (the race the re-check exists
+    // for): a tombstone for the raced content is planted directly - the
+    // same content hash the created row would carry. Phase B must demote
+    // the creation to held - no resurrection.
+    const racedEmb = await model.passageEmbed("Content raced against a concurrent forget.");
+    seedTombstoneVector(targetDb, "raced-memory", "Raced guard", "Content raced against a concurrent forget.", racedEmb);
+
+    const live = new CompatDatabase(targetPath);
+    try {
+      live.run("PRAGMA foreign_keys = ON");
+      live.run("BEGIN IMMEDIATE");
+      applyPlan(live, plan);
+      live.run("COMMIT");
+    } finally {
+      live.close();
+    }
+    expect(plan.entryDecisions.get("raced-memory")?.outcome).toBe("held");
+    expect(targetDb.listEntries("global").map((e) => e.slug)).not.toContain("raced-memory");
+  });
+
+  test("M2 freshness re-check: a concurrent save between the phases is not clobbered", async () => {
+    const prediction = await seedPrediction(sourceDb, "Raced matcher", "raced-side statement");
+    const bundlePath = join(dir, "bundle.db");
+    exportFromSource(manifestWith({ predictions: [{ id: prediction.id }] }), bundlePath);
+
+    // Phase A decides the incoming side is newer (fresh local update wins
+    // nothing yet - the target has no row)... for the UPDATE race we need
+    // both sides present: import once, then update the SOURCE, re-export,
+    // run Phase A, then bump the TARGET's updated_at past the incoming
+    // side before Phase B applies.
+    await importIntoTarget(bundlePath);
+    sourceDb.adjustConfidence(prediction.id, "confirm");
+    exportFromSource(manifestWith({ predictions: [{ id: prediction.id }] }), bundlePath);
+
+    const { Database } = await import("bun:sqlite");
+    const bundle = new CompatDatabase(bundlePath, { readonly: true });
+    let plan: Awaited<ReturnType<typeof planImport>>;
+    try {
+      plan = await planImport(bundle, targetPath, { model, locutusEnabledLocally: true });
+    } finally {
+      bundle.close();
+    }
+    expect(plan.itemDecisions.prediction.get(prediction.id)?.outcome).toBe("updated");
+
+    // The concurrent save: the target's row moves past the incoming side.
+    {
+      const rawT = new Database(targetPath);
+      try {
+        rawT.run("UPDATE predictions SET updated_at = '2028-01-01T00:00:00.000Z', statement = 'target raced ahead' WHERE id = ?", [prediction.id]);
+      } finally { rawT.close(); }
+    }
+
+    const live = new CompatDatabase(targetPath);
+    try {
+      live.run("PRAGMA foreign_keys = ON");
+      live.run("BEGIN IMMEDIATE");
+      applyPlan(live, plan);
+      live.run("COMMIT");
+    } finally {
+      live.close();
+    }
+    expect(plan.itemDecisions.prediction.get(prediction.id)?.outcome).toBe("unchanged");
+    expect(targetDb.getPrediction(prediction.id)!.statement).toBe("target raced ahead");
+  });
+
+  test("rollback: a mid-merge failure undoes everything that landed before it", async () => {
+    await seedMemory(sourceDb, "Rollback one", "First rollback body.");
+    await seedMemory(sourceDb, "Rollback two", "Second rollback body.");
+    const bundlePath = join(dir, "bundle.db");
+    exportFromSource(null, bundlePath);
+
+    // Tamper the PLAN (the same power a bug would have): the second
+    // entry's store names no known store, violating entries' FK at insert
+    // time - after the first entry already landed inside the transaction.
+    const bundle = new CompatDatabase(bundlePath, { readonly: true });
+    let plan: Awaited<ReturnType<typeof planImport>>;
+    try {
+      plan = await planImport(bundle, targetPath, { model, locutusEnabledLocally: true });
+    } finally {
+      bundle.close();
+    }
+    const tampered = plan.entryDecisions.get("rollback-two")!;
+    tampered.row = { ...tampered.row, store: "no-such-store" };
+
+    const live = new CompatDatabase(targetPath);
+    try {
+      live.run("PRAGMA foreign_keys = ON");
+      live.run("BEGIN IMMEDIATE");
+      try {
+        applyPlan(live, plan);
+        live.run("COMMIT");
+        throw new Error("the mid-merge failure did not fire");
+      } catch {
+        live.run("ROLLBACK");
+      }
+    } finally {
+      live.close();
+    }
+    expect(targetDb.listEntries("global")).toHaveLength(0);
+  });
+
+  test("import under lock contention: nothing lands, nothing echoes", async () => {
     await seedMemory(sourceDb, "Atomic one", "First content body for atomicity.");
     await seedMemory(sourceDb, "Atomic two", "Second content body for atomicity.");
     const bundlePath = join(dir, "bundle.db");
     exportFromSource(null, bundlePath);
 
-    // Hand-tamper the bundle: one entry names a store that does not exist,
-    // violating entries' FK (foreign_keys=ON in Phase B). The whole merge
-    // must roll back - including the entry that would have landed cleanly.
-    const raw = new Database(bundlePath);
+    // A concurrent process holds the write lock (BEGIN EXCLUSIVE on a raw
+    // second connection - the chat subsystem's multi-connection pattern
+    // run to its locking conclusion). Phase B's BEGIN IMMEDIATE times out
+    // on busy_timeout, the busy arm converts it to a clean error, and the
+    // merge applies nothing.
+    const { Database } = await import("bun:sqlite");
+    const holder = new Database(targetPath);
+    holder.run("BEGIN EXCLUSIVE");
     try {
-      raw.run("UPDATE um_entries SET store = 'no-such-store' WHERE slug = 'atomic-one'");
+      await expect(importIntoTarget(bundlePath)).rejects.toThrow(/holds the write lock/);
+      expect(targetDb.listEntries("global")).toHaveLength(0);
+      const rawTarget = new Database(targetPath, { readonly: true });
+      try {
+        const tombCount = (rawTarget.query("SELECT COUNT(*) AS n FROM memory_tombstones").get() as any).n;
+        expect(tombCount).toBe(0);
+      } finally {
+        rawTarget.close();
+      }
     } finally {
-      raw.close();
+      try {
+        holder.run("ROLLBACK");
+      } catch {
+        /* the holder's transaction may already be unwound */
+      }
+      holder.close();
     }
-
-    await expect(importIntoTarget(bundlePath)).rejects.toThrow();
-    expect(targetDb.listEntries("global")).toHaveLength(0);
-    const rawTarget = new Database(targetPath, { readonly: true });
-    try {
-      const tombCount = (rawTarget.query("SELECT COUNT(*) AS n FROM memory_tombstones").get() as any).n;
-      expect(tombCount).toBe(0);
-    } finally {
-      rawTarget.close();
-    }
-  });
+  }, 20000);
 });
 
 // ---------------------------------------------------------------------------

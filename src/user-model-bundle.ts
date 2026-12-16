@@ -18,7 +18,8 @@
  */
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
-import { renameSync } from "node:fs";
+import { realpathSync, renameSync } from "node:fs";
+import { resolve } from "node:path";
 import { Database } from "./sqlite-compat";
 import { blobToVector, cosineSimilarity } from "./vector-math";
 import { MEMORY_TOMBSTONE_THRESHOLD } from "./db";
@@ -183,6 +184,8 @@ export interface ImportReport {
   skipped: number;
   reembedded: number;
   prunedMatchers: number;
+  /** Guards planted from the bundle's tombstones (deletes travel). */
+  plantedTombstones: number;
   locutusDisabledLocally: boolean;
 }
 
@@ -241,6 +244,23 @@ export function exportUserModelBundle(
     locutusAll?: boolean;
   },
 ): ExportSummary {
+  // H1 footgun guard: export writes <outFile>.tmp and renames it over
+  // <outFile> - pointing <outFile> at the live database would destroy it.
+  // Resolve both paths (the bundle may not exist yet, so the db side is
+  // the only one guaranteed resolvable) and refuse the collision.
+  const resolveForGuard = (p: string): string => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  if (resolveForGuard(dbPath) === resolveForGuard(outFile)) {
+    throw new BundleError(
+      `refusing to write the bundle over the live database (${dbPath}). Pick a different output path.`,
+    );
+  }
+
   const live = new Database(dbPath, { readonly: true });
   live.run("PRAGMA busy_timeout = 5000");
   try {
@@ -625,38 +645,6 @@ export function inspectUserModelBundle(bundlePath: string): BundleInfo {
 // ---------------------------------------------------------------------------
 
 /**
- * The decision record for one incoming row. `row` (on created/updated) is
- * the complete Phase-B write - every field already resolved, vectors
- * already re-embedded or carried verbatim.
- */
-interface MergeDecision {
-  outcome: "created" | "updated" | "unchanged" | "held";
-  row?: any;
-  heldLabel?: string;
-  heldAt?: string;
-}
-
-/**
- * Everything Phase B writes, decided in Phase A. Phase B applies exactly
- * what is in here - no deciding under the lock.
- */
-interface ImportPlan {
-  echo: EchoLine[];
-  tombstones: any[];
-  entryDecisions: Map<string, MergeDecision>;
-  matcherDecisions: Map<string, MergeDecision>;
-  itemDecisions: Map<string, MergeDecision>;
-  edges: Record<Family, any[]>;
-  provenance: Record<Family, any[]>;
-  engineDedup: Record<Family, any[]>;
-  dedupPairs: any[];
-  prunedMatchers: number;
-  skipped: number;
-  reembedded: number;
-  locutusDisabledLocally: boolean;
-}
-
-/**
  * Merges the bundle into the live db. Two-phase: Phase A (no lock) reads
  * the bundle, reads the local rows, computes the merge winners, runs the
  * tombstone guards, and computes every re-embed; Phase B (BEGIN IMMEDIATE)
@@ -688,21 +676,13 @@ export async function importUserModelBundle(
     bundle.close();
   }
 
-  const report: ImportReport = {
-    echo: plan.echo,
-    heldCount: plan.echo.filter((l) => l.outcome === "held").length,
-    createdCount: plan.echo.filter((l) => l.outcome === "created").length,
-    updatedCount: plan.echo.filter((l) => l.outcome === "updated").length,
-    unchangedCount: plan.echo.filter((l) => l.outcome === "unchanged").length,
-    skipped: plan.skipped,
-    reembedded: plan.reembedded,
-    prunedMatchers: plan.prunedMatchers,
-    locutusDisabledLocally: plan.locutusDisabledLocally,
-  };
-
-  if (opts.dryRun) return report;
+  if (opts.dryRun) return buildReport(plan);
 
   // --- Phase B: apply under the write lock --------------------------------
+  // The lock is also the freshness barrier: the tombstone set and every
+  // merge target are re-read INSIDE the transaction, so a concurrent
+  // forget or save that landed between Phase A and the lock cannot be
+  // overridden by stale Phase A decisions.
   const live = new Database(dbPath);
   live.run("PRAGMA busy_timeout = 5000");
   try {
@@ -729,44 +709,122 @@ export async function importUserModelBundle(
   } finally {
     live.close();
   }
-  return report;
+  return buildReport(plan);
 }
 
-async function planImport(
+function buildReport(plan: ImportPlan): ImportReport {
+  // The echo is built from the FINAL decisions - Phase B's freshness
+  // re-checks can demote created/updated rows to held or unchanged, and
+  // the report must show what actually happened.
+  plan.echo = buildEcho(plan);
+  return {
+    echo: plan.echo,
+    heldCount: plan.echo.filter((l) => l.outcome === "held").length,
+    createdCount: plan.echo.filter((l) => l.outcome === "created").length,
+    updatedCount: plan.echo.filter((l) => l.outcome === "updated").length,
+    unchangedCount: plan.echo.filter((l) => l.outcome === "unchanged").length,
+    skipped: plan.skipped,
+    reembedded: plan.reembedded,
+    prunedMatchers: plan.prunedMatchers,
+    plantedTombstones: plan.tombstones.length,
+    locutusDisabledLocally: plan.locutusDisabledLocally,
+  };
+}
+
+/**
+ * The decision record for one incoming row. `row` (on created/updated) is
+ * the complete Phase-B write - every field already resolved, vectors
+ * already re-embedded or carried verbatim. Updated decisions carry the
+ * Phase A inputs (`incoming`, `winnerEmb`, `winnerModel`,
+ * `localUpdatedAt`) so Phase B can recompute against the freshest local
+ * row; created decisions carry the guard inputs for the same reason.
+ * `note` rides the row for echo annotations (row deleted during import).
+ */
+interface MergeDecision {
+  outcome: "created" | "updated" | "unchanged" | "held";
+  row?: any;
+  incoming?: any;
+  winnerEmb?: Float32Array | null;
+  winnerModel?: any;
+  localUpdatedAt?: any;
+  guardText?: string;
+  guardEmb?: Float32Array | null;
+  heldLabel?: string;
+  heldAt?: string;
+}
+
+/**
+ * Everything Phase B writes, decided in Phase A. Phase B applies exactly
+ * what is in here, minus decisions its freshness re-checks demote - no
+ * other deciding happens under the lock.
+ */
+interface ImportPlan {
+  tombstones: any[];
+  entryDecisions: Map<string, MergeDecision>;
+  matcherDecisions: Record<Family, Map<string, MergeDecision>>;
+  itemDecisions: Record<Family, Map<string, MergeDecision>>;
+  edges: Record<Family, any[]>;
+  provenance: Record<Family, any[]>;
+  engineDedup: Record<Family, any[]>;
+  dedupPairs: any[];
+  prunedMatchers: number;
+  skipped: number;
+  reembedded: number;
+  locutusDisabledLocally: boolean;
+  echo: EchoLine[];
+}
+
+/**
+ * Phase A of the import: decide everything, embed everything, touch
+ * nothing. Exported for tests - the Phase B freshness re-checks
+ * (demoteNewlyHeld / demoteMovedUpdates) need a seam between the plan and
+ * its application that public inputs cannot inject deterministically.
+ * @internal
+ */
+export async function planImport(
   bundle: Database,
   dbPath: string,
   opts: { dryRun?: boolean; model: EmbeddingModel; locutusEnabledLocally: boolean },
 ): Promise<ImportPlan> {
-  const echo: EchoLine[] = [];
   let skipped = 0;
   let reembedded = 0;
 
   // --- schema + dim gate -----------------------------------------------------
-  const metaRows = bundle.query("SELECT key, value FROM um_meta").all() as any[];
+  // The not-a-bundle wrap covers ONLY the meta query: a genuine bug later
+  // in the planner must surface as itself, not as a corrupted-file lie.
+  let metaRows: any[];
+  try {
+    metaRows = bundle.query("SELECT key, value FROM um_meta").all() as any[];
+  } catch (err) {
+    throw new BundleError(`not a readable user-model bundle (${err instanceof Error ? err.message : err})`);
+  }
   const meta = new Map(metaRows.map((r) => [r.key as string, r.value as string | null]));
   const version = meta.get("schema_version");
   if (version !== String(BUNDLE_SCHEMA_VERSION)) {
     throw new BundleError(
-      `bundle schema version ${version ?? "(missing)"} is not one this binary reads (it reads ${BUNDLE_SCHEMA_VERSION}); re-export from a binary that can read it`,
+      `bundle schema version ${version ?? "(missing)"} is not one this binary reads (it reads ${BUNDLE_SCHEMA_VERSION}); upgrade this thatch install to a binary that reads version ${version ?? "(missing)"}, or re-export a compatible bundle from the source machine`,
     );
   }
   const dim = meta.get("embedding_dim") == null ? null : Number(meta.get("embedding_dim"));
 
   const readBundle = (sql: string): any[] => bundle.query(sql).all() as any[];
 
+  // The store filter is defensive: the builder writes global only, and a
+  // hand-tampered bundle must not sneak a project-store row past the
+  // boundary.
   const bundleEntries = readBundle(
-    "SELECT slug, store, label, content, embedding, model, branch, confidence, archived, created_at, updated_at, recall_count, last_recalled_at FROM um_entries",
+    "SELECT slug, store, label, content, embedding, model, branch, confidence, archived, created_at, updated_at, recall_count, last_recalled_at FROM um_entries WHERE store = 'global'",
   );
-  const bundleTombstones = readBundle("SELECT store, slug, label, content_hash, forgotten_at FROM um_tombstones");
-  const bundleDedup = readBundle("SELECT store, slug_a, slug_b, status, checked_at FROM um_dedup_pairs");
+  const bundleTombstones = readBundle("SELECT store, slug, label, content_hash, forgotten_at FROM um_tombstones WHERE store = 'global'");
+  const bundleDedup = readBundle("SELECT store, slug_a, slug_b, status, checked_at FROM um_dedup_pairs WHERE store = 'global'");
   const bundleMatchers = emptyFamilyMap<any[]>(() => []);
   const bundleItems = emptyFamilyMap<any[]>(() => []);
   const bundleEdges = emptyFamilyMap<any[]>(() => []);
   const bundleProvenance = emptyFamilyMap<any[]>(() => []);
   const bundleEngineDedup = emptyFamilyMap<any[]>(() => []);
   for (const family of FAMILIES) {
-    bundleMatchers[family] = readBundle(`SELECT id, store, description, embedding, model, created_at, updated_at FROM um_matchers WHERE um_family = '${family}'`);
-    bundleItems[family] = readBundle(`SELECT id, store, statement, rationale, embedding, model, confidence, confirm_count, disconfirm_count, created_at, updated_at FROM um_items WHERE um_family = '${family}'`);
+    bundleMatchers[family] = readBundle(`SELECT id, store, description, embedding, model, created_at, updated_at FROM um_matchers WHERE um_family = '${family}' AND store = 'global'`);
+    bundleItems[family] = readBundle(`SELECT id, store, statement, rationale, embedding, model, confidence, confirm_count, disconfirm_count, created_at, updated_at FROM um_items WHERE um_family = '${family}' AND store = 'global'`);
     bundleEdges[family] = readBundle(`SELECT matcher_id, item_id, weight, created_at FROM um_edges WHERE um_family = '${family}'`);
     bundleProvenance[family] = readBundle(`SELECT id, item_id, signal, detail, created_at FROM um_provenance WHERE um_family = '${family}'`);
     bundleEngineDedup[family] = readBundle(`SELECT store, id_a, id_b, status, checked_at FROM um_engine_dedup WHERE um_family = '${family}'`);
@@ -846,18 +904,16 @@ async function planImport(
   }
 
   // --- the merged tombstone set, for guards ----------------------------------
-  // Bundle tombstones land in Phase B before any live row, and the guard
-  // runs against the POST-insert set: a bundle tombstone holds a
-  // live-looking row the local db has already deleted, and a bundle row
-  // can hold its own siblings from a stale bundle. This in-memory union is
-  // that set - which is also what makes --dry-run faithful.
+  // The guard's Phase A pass runs against this in-memory union; Phase B
+  // re-runs it against the live table (which by then also holds the
+  // bundle's tombstones and anything a concurrent forget added).
   const localTombstoneKeys = new Set(localTombstones.map((t) => `${t.slug}:${t.content_hash}`));
   const tombstonePlan = bundleTombstones.filter((t) => !localTombstoneKeys.has(`${t.slug}:${t.content_hash}`));
   const mergedTombstones = [...localTombstones, ...tombstonePlan];
 
   /**
-   * The #findTombstoneMatch semantics (db.ts:1395) against the merged set:
-   * exact hash first - free, exact, dimension-independent - then the
+   * The #findTombstoneMatch semantics (db.ts:1395) against a tombstone
+   * list: exact hash first - free, exact, dimension-independent - then the
    * dimension-guarded cosine sweep. A NULL guard embedding (a
    * never-embedded incoming row) gets the hash arm only. Engine items'
    * statements are hashed here too, though the hash arm can never fire for
@@ -866,15 +922,16 @@ async function planImport(
    * no separate hash input is invented.
    */
   const tombstoneGuard = (
+    tombstones: any[],
     text: string,
     emb: Float32Array | null,
   ): { label: string; forgotten_at: string } | null => {
     const hash = contentHash(text);
-    for (const t of mergedTombstones) {
+    for (const t of tombstones) {
       if (t.content_hash === hash) return { label: t.label, forgotten_at: t.forgotten_at };
     }
     if (emb == null) return null;
-    for (const t of mergedTombstones) {
+    for (const t of tombstones) {
       if (t.embedding == null) continue;
       const tVec = blobToVector(t.embedding as Uint8Array);
       if (tVec.length !== emb.length) continue;
@@ -898,6 +955,30 @@ async function planImport(
     return { vec: blobToVector(row.embedding as Uint8Array), model: row.model };
   };
 
+  // The winner-vector rule, shared by entries, matchers, and items (the
+  // three merge shapes): local wins on tie or staleness; a newer incoming
+  // side carries its own embedding+model; a newer NULL-vector side over a
+  // live local vector re-embeds from the winning text.
+  const resolveWinnerVector = async (
+    incoming: any,
+    text: string,
+    localRow: any | null,
+  ): Promise<{ emb: Float32Array | null; model: any }> => {
+    if (localRow == null) {
+      const r = await resolveVector(incoming, text);
+      return { emb: r.vec, model: r.model };
+    }
+    if (!newerUpdatedAt(incoming, localRow)) {
+      return { emb: localRow.embedding == null ? null : blobToVector(localRow.embedding as Uint8Array), model: localRow.model };
+    }
+    const resolved = await resolveVector(incoming, text);
+    if (resolved.vec == null && localRow.embedding != null) {
+      reembedded++;
+      return { emb: await opts.model.passageEmbed(text), model: opts.model.name };
+    }
+    return { emb: resolved.vec, model: resolved.model };
+  };
+
   // --- entries -----------------------------------------------------------------
   const entryDecisions = new Map<string, MergeDecision>();
   for (const b of bundleEntries) {
@@ -907,38 +988,21 @@ async function planImport(
       const { vec, model } = await resolveVector(b, b.content as string);
       // Creation-shaped: the tombstone guard applies (guard governs
       // creations, not updates - the remember rule, db.ts:1033-1041).
-      const guard = tombstoneGuard(b.content as string, vec);
+      const guard = tombstoneGuard(mergedTombstones, b.content as string, vec);
       if (guard) {
         entryDecisions.set(slug, { outcome: "held", heldLabel: guard.label, heldAt: guard.forgotten_at });
       } else {
         entryDecisions.set(slug, {
           outcome: "created",
           row: { ...b, embedding: vec == null ? null : vectorToBlob(vec), model },
+          guardText: b.content as string,
+          guardEmb: vec,
         });
       }
       continue;
     }
-    // Field-level merge, never row-replace. Counters take max; everything
-    // else takes the newer-updated_at side per column; a tie keeps local.
     const incomingWins = newerUpdatedAt(b, localRow);
-    let winnerEmb: Float32Array | null;
-    let winnerModel: any;
-    if (incomingWins) {
-      const resolved = await resolveVector(b, b.content as string);
-      winnerEmb = resolved.vec;
-      winnerModel = resolved.model;
-      if (winnerEmb == null && localRow.embedding != null) {
-        // The newer side was never embedded but the local row has a live
-        // vector under old content: re-embed from the winning text so the
-        // row stays searchable.
-        winnerEmb = await opts.model.passageEmbed(b.content as string);
-        winnerModel = opts.model.name;
-        reembedded++;
-      }
-    } else {
-      winnerEmb = localRow.embedding == null ? null : blobToVector(localRow.embedding as Uint8Array);
-      winnerModel = localRow.model;
-    }
+    const { emb: winnerEmb, model: winnerModel } = await resolveWinnerVector(b, b.content as string, localRow);
     entryDecisions.set(slug, {
       outcome: incomingWins ? "updated" : "unchanged",
       row: {
@@ -955,43 +1019,31 @@ async function planImport(
         recall_count: Math.max(Number(localRow.recall_count) || 0, Number(b.recall_count) || 0),
         last_recalled_at: incomingWins ? newerTimestamp(b.last_recalled_at, localRow.last_recalled_at) : localRow.last_recalled_at,
       },
+      incoming: b,
+      winnerEmb,
+      winnerModel,
+      localUpdatedAt: localRow.updated_at,
     });
   }
 
   // --- engine families: matchers (no guard), then items (guarded) -----------
-  // Decisions are keyed `${family}:${id}` - ids are unique per family
-  // table, not globally.
-  const matcherDecisions = new Map<string, MergeDecision>();
-  const itemDecisions = new Map<string, MergeDecision>();
+  // Decisions live in per-family maps - ids are unique per family table,
+  // not globally.
+  const matcherDecisions = emptyFamilyMap<Map<string, MergeDecision>>(() => new Map());
+  const itemDecisions = emptyFamilyMap<Map<string, MergeDecision>>(() => new Map());
   for (const family of FAMILIES) {
     for (const m of bundleMatchers[family]) {
-      const key = `${family}:${m.id}`;
       const localRow = localMatchers[family].get(m.id as string);
+      const { emb: winnerEmb, model: winnerModel } = await resolveWinnerVector(m, m.description as string, localRow);
       if (!localRow) {
-        const { vec, model } = await resolveVector(m, m.description as string);
-        matcherDecisions.set(key, {
+        matcherDecisions[family].set(m.id as string, {
           outcome: "created",
-          row: { ...m, embedding: vec == null ? null : vectorToBlob(vec), model },
+          row: { ...m, embedding: winnerEmb == null ? null : vectorToBlob(winnerEmb), model: winnerModel },
         });
         continue;
       }
       const incomingWins = newerUpdatedAt(m, localRow);
-      let winnerEmb: Float32Array | null;
-      let winnerModel: any;
-      if (incomingWins) {
-        const resolved = await resolveVector(m, m.description as string);
-        winnerEmb = resolved.vec;
-        winnerModel = resolved.model;
-        if (winnerEmb == null && localRow.embedding != null) {
-          winnerEmb = await opts.model.passageEmbed(m.description as string);
-          winnerModel = opts.model.name;
-          reembedded++;
-        }
-      } else {
-        winnerEmb = localRow.embedding == null ? null : blobToVector(localRow.embedding as Uint8Array);
-        winnerModel = localRow.model;
-      }
-      matcherDecisions.set(key, {
+      matcherDecisions[family].set(m.id as string, {
         outcome: incomingWins ? "updated" : "unchanged",
         row: {
           ...localRow,
@@ -1001,41 +1053,32 @@ async function planImport(
           created_at: olderCreatedAt(m, localRow),
           updated_at: incomingWins ? m.updated_at : localRow.updated_at,
         },
+        incoming: m,
+        winnerEmb,
+        winnerModel,
+        localUpdatedAt: localRow.updated_at,
       });
     }
     for (const i of bundleItems[family]) {
-      const key = `${family}:${i.id}`;
       const localRow = localItems[family].get(i.id as string);
       if (!localRow) {
         const { vec, model } = await resolveVector(i, i.statement as string);
-        const guard = tombstoneGuard(i.statement as string, vec);
+        const guard = tombstoneGuard(mergedTombstones, i.statement as string, vec);
         if (guard) {
-          itemDecisions.set(key, { outcome: "held", heldLabel: guard.label, heldAt: guard.forgotten_at });
+          itemDecisions[family].set(i.id as string, { outcome: "held", heldLabel: guard.label, heldAt: guard.forgotten_at });
         } else {
-          itemDecisions.set(key, {
+          itemDecisions[family].set(i.id as string, {
             outcome: "created",
             row: { ...i, embedding: vec == null ? null : vectorToBlob(vec), model },
+            guardText: i.statement as string,
+            guardEmb: vec,
           });
         }
         continue;
       }
       const incomingWins = newerUpdatedAt(i, localRow);
-      let winnerEmb: Float32Array | null;
-      let winnerModel: any;
-      if (incomingWins) {
-        const resolved = await resolveVector(i, i.statement as string);
-        winnerEmb = resolved.vec;
-        winnerModel = resolved.model;
-        if (winnerEmb == null && localRow.embedding != null) {
-          winnerEmb = await opts.model.passageEmbed(i.statement as string);
-          winnerModel = opts.model.name;
-          reembedded++;
-        }
-      } else {
-        winnerEmb = localRow.embedding == null ? null : blobToVector(localRow.embedding as Uint8Array);
-        winnerModel = localRow.model;
-      }
-      itemDecisions.set(key, {
+      const { emb: winnerEmb, model: winnerModel } = await resolveWinnerVector(i, i.statement as string, localRow);
+      itemDecisions[family].set(i.id as string, {
         outcome: incomingWins ? "updated" : "unchanged",
         row: {
           ...localRow,
@@ -1049,6 +1092,10 @@ async function planImport(
           confirm_count: Math.max(Number(localRow.confirm_count) || 0, Number(i.confirm_count) || 0),
           disconfirm_count: Math.max(Number(localRow.disconfirm_count) || 0, Number(i.disconfirm_count) || 0),
         },
+        incoming: i,
+        winnerEmb,
+        winnerModel,
+        localUpdatedAt: localRow.updated_at,
       });
     }
   }
@@ -1060,29 +1107,24 @@ async function planImport(
   // writes and counted in the summary. Matchers that exist locally stay
   // (their merge decision is independent of the held item).
   let prunedMatchers = 0;
+  const existsItem = (family: Family, id: string): boolean =>
+    localItems[family].has(id) || itemDecisions[family].get(id)?.outcome === "created";
+  const existsMatcher = (family: Family, id: string): boolean =>
+    localMatchers[family].has(id) || matcherDecisions[family].get(id)?.outcome === "created";
   for (const family of FAMILIES) {
-    const prefix = `${family}:`;
-    for (const [key, d] of matcherDecisions) {
-      if (!key.startsWith(prefix) || d.outcome !== "created") continue;
-      const matcherId = key.slice(prefix.length);
+    for (const [matcherId, d] of matcherDecisions[family]) {
+      if (d.outcome !== "created") continue;
       const hasSurvivingItem = bundleEdges[family].some(
         (e) => e.matcher_id === matcherId && existsItem(family, e.item_id as string),
       );
       if (!hasSurvivingItem) {
-        matcherDecisions.delete(key);
+        matcherDecisions[family].delete(matcherId);
         prunedMatchers++;
       }
     }
   }
 
   // --- append-only rows: insert-if-absent, both endpoints must exist ---------
-  function existsItem(family: Family, id: string): boolean {
-    return localItems[family].has(id) || itemDecisions.get(`${family}:${id}`)?.outcome === "created";
-  }
-  function existsMatcher(family: Family, id: string): boolean {
-    return localMatchers[family].has(id) || matcherDecisions.get(`${family}:${id}`)?.outcome === "created";
-  }
-
   const edgePlan = emptyFamilyMap<any[]>(() => []);
   const provenancePlan = emptyFamilyMap<any[]>(() => []);
   const engineDedupPlan = emptyFamilyMap<any[]>(() => []);
@@ -1130,17 +1172,7 @@ async function planImport(
     dedupPlan.push(p);
   }
 
-  // --- echo lines --------------------------------------------------------------
-  for (const [slug, d] of entryDecisions) echo.push(echoFor(d, "memory", slug));
-  for (const [key, d] of matcherDecisions) {
-    echo.push(echoFor(d, `${key.split(":")[0]} matcher`, key.slice(key.indexOf(":") + 1)));
-  }
-  for (const [key, d] of itemDecisions) {
-    echo.push(echoFor(d, key.split(":")[0], key.slice(key.indexOf(":") + 1)));
-  }
-
   return {
-    echo,
     tombstones: tombstonePlan,
     entryDecisions,
     matcherDecisions,
@@ -1153,25 +1185,59 @@ async function planImport(
     skipped,
     reembedded,
     locutusDisabledLocally: !opts.locutusEnabledLocally,
+    echo: [],
   };
+}
+
+function buildEcho(plan: ImportPlan): EchoLine[] {
+  const echo: EchoLine[] = [];
+  for (const [slug, d] of plan.entryDecisions) echo.push(echoFor(d, "memory", slug));
+  for (const family of FAMILIES) {
+    for (const [id, d] of plan.matcherDecisions[family]) echo.push(echoFor(d, `${family} matcher`, id));
+    for (const [id, d] of plan.itemDecisions[family]) echo.push(echoFor(d, family, id));
+  }
+  return echo;
 }
 
 function echoFor(d: MergeDecision, kind: string, name: string): EchoLine {
   if (d.outcome === "held") {
     return { outcome: "held", kind, name, detail: `${d.heldLabel} (forgotten ${d.heldAt})` };
   }
-  return { outcome: d.outcome, kind, name };
+  return { outcome: d.outcome, kind, name, detail: d.row?.note };
 }
 
-function applyPlan(live: Database, plan: ImportPlan): void {
-  // Guards already ran (in Phase A, against the merged tombstone set this
-  // insert creates); parents precede children so the FK pragma holds.
+/**
+ * Phase B of the import: apply the plan under an open transaction. The
+ * caller owns BEGIN/COMMIT/ROLLBACK. Exported for tests (same seam as
+ * planImport) - @internal
+ */
+export function applyPlan(live: Database, plan: ImportPlan): void {
+  // Guards first: the bundle's tombstones land, then the freshness
+  // re-checks run against the live table - the tombstone set now includes
+  // the bundle's rows AND anything a concurrent forget added since Phase
+  // A. A created row that newly matches is demoted to held (never
+  // resurrected); an update target whose updated_at moved is re-merged
+  // against the fresh row (never clobbered back to stale).
   for (const t of plan.tombstones) {
     live.run(
       "INSERT OR IGNORE INTO memory_tombstones (store, slug, label, content_hash, embedding, forgotten_at) VALUES (?, ?, ?, ?, ?, ?)",
       [t.store, t.slug, t.label, t.content_hash, null, t.forgotten_at],
     );
   }
+  const freshTombstones = live
+    .query("SELECT store, slug, label, content_hash, embedding, forgotten_at FROM memory_tombstones WHERE store = ?")
+    .all(STORE) as any[];
+
+  demoteNewlyHeld(plan.entryDecisions, freshTombstones);
+  demoteMovedUpdates(live, plan.entryDecisions, "entries", "slug", ["recall_count"]);
+  for (const family of FAMILIES) {
+    const tables = FAMILY_TABLES[family];
+    demoteNewlyHeld(plan.itemDecisions[family], freshTombstones);
+    demoteMovedUpdates(live, plan.matcherDecisions[family], tables.matchers, "id", []);
+    demoteMovedUpdates(live, plan.itemDecisions[family], tables.items, "id", ["confirm_count", "disconfirm_count"]);
+  }
+
+  // Parents precede children so the FK pragma holds.
   for (const [slug, d] of plan.entryDecisions) {
     if (d.outcome === "held" || d.outcome === "unchanged") continue;
     const r = d.row!;
@@ -1196,9 +1262,7 @@ function applyPlan(live: Database, plan: ImportPlan): void {
   }
   for (const family of FAMILIES) {
     const tables = FAMILY_TABLES[family];
-    for (const [key, d] of plan.matcherDecisions) {
-      if (!key.startsWith(`${family}:`)) continue;
-      const id = key.slice(`${family}:`.length);
+    for (const [id, d] of plan.matcherDecisions[family]) {
       if (d.outcome !== "created" && d.outcome !== "updated") continue;
       const r = d.row!;
       if (d.outcome === "created") {
@@ -1213,9 +1277,7 @@ function applyPlan(live: Database, plan: ImportPlan): void {
         );
       }
     }
-    for (const [key, d] of plan.itemDecisions) {
-      if (!key.startsWith(`${family}:`)) continue;
-      const id = key.slice(`${family}:`.length);
+    for (const [id, d] of plan.itemDecisions[family]) {
       if (d.outcome !== "created" && d.outcome !== "updated") continue;
       const r = d.row!;
       if (d.outcome === "created") {
@@ -1256,5 +1318,86 @@ function applyPlan(live: Database, plan: ImportPlan): void {
       "INSERT OR IGNORE INTO dedup_pairs (store, slug_a, slug_b, status, checked_at) VALUES (?, ?, ?, ?, ?)",
       [p.store, p.slug_a, p.slug_b, p.status, p.checked_at],
     );
+  }
+}
+
+/**
+ * M1: re-runs the tombstone guard for every CREATED decision against the
+ * live (post-insert) tombstone set. A concurrent forget between Phase A
+ * and the lock must not resurrect its content: the row is demoted to held
+ * and the echo notes the deletion.
+ */
+function demoteNewlyHeld(decisions: Map<string, MergeDecision>, freshTombstones: any[]): void {
+  for (const [key, d] of decisions) {
+    if (d.outcome !== "created" || d.guardText == null) continue;
+    const guard = tombstoneGuardList(freshTombstones, d.guardText, d.guardEmb ?? null);
+    if (guard) {
+      decisions.set(key, { outcome: "held", heldLabel: guard.label, heldAt: guard.forgotten_at });
+    }
+  }
+}
+
+function tombstoneGuardList(tombstones: any[], text: string, emb: Float32Array | null): { label: string; forgotten_at: string } | null {
+  const hash = contentHash(text);
+  for (const t of tombstones) {
+    if (t.content_hash === hash) return { label: t.label, forgotten_at: t.forgotten_at };
+  }
+  if (emb == null) return null;
+  for (const t of tombstones) {
+    if (t.embedding == null) continue;
+    const tVec = blobToVector(t.embedding as Uint8Array);
+    if (tVec.length !== emb.length) continue;
+    if (cosineSimilarity(emb, tVec) >= MEMORY_TOMBSTONE_THRESHOLD) {
+      return { label: t.label, forgotten_at: t.forgotten_at };
+    }
+  }
+  return null;
+}
+
+/**
+ * M2: re-reads every UPDATE target under the lock. A target touched since
+ * Phase A must not be clobbered back to the stale merge:
+ * - target deleted concurrently: skip the write (never resurrect);
+ * - target now as new as or newer than the incoming side: demote to
+ *   unchanged (the local row is current);
+ * - otherwise: refresh the merged row's base to the fresh row and take
+ *   max() on the counters, so the concurrent write's signal survives. The
+ *   Phase A winner vector is reused, never recomputed under the lock; the
+ *   NULL-winner edge is demoted to unchanged instead (refreshing it needs
+ *   an embed, and a stale vector under new content is the rot this design
+ *   exists to prevent).
+ */
+function demoteMovedUpdates(
+  live: Database,
+  decisions: Map<string, MergeDecision>,
+  table: string,
+  keyColumn: string,
+  counterColumns: string[],
+): void {
+  for (const [key, d] of decisions) {
+    if (d.outcome !== "updated" || d.incoming == null) continue;
+    const fresh = live
+      .query(`SELECT updated_at${counterColumns.map((c) => `, ${c}`).join("")}, embedding FROM ${table} WHERE ${keyColumn} = ?`)
+      .get(key) as any;
+    if (!fresh) {
+      // The row was deleted while we decided - its forget's guard now
+      // polices it; writing would resurrect. Leave it deleted.
+      d.outcome = "unchanged";
+      d.row!.note = "row was deleted during import; left deleted";
+      continue;
+    }
+    if (fresh.updated_at === d.localUpdatedAt) continue; // untouched since Phase A
+    if (String(fresh.updated_at) >= String(d.incoming.updated_at)) {
+      // The concurrent write is as new as or newer than our bundle side.
+      d.outcome = "unchanged";
+      continue;
+    }
+    if (d.winnerEmb == null && fresh.embedding != null) {
+      d.outcome = "unchanged";
+      continue;
+    }
+    for (const c of counterColumns) {
+      d.row![c] = Math.max(Number(fresh[c]) || 0, Number(d.incoming[c]) || 0);
+    }
   }
 }

@@ -25,8 +25,11 @@ codebase. The bundle carries the global store's contents only:
 - **Behaviors** - the working rules you codified for the agents (how to
   react in specific recurring situations), for the global store.
 - **Locutus rules** - how you like prose written, learned from your
-  corrections. All of them travel, every time: locutus rules always live
-  in the global store because they belong to the person, not the repo.
+  corrections. They always live in the global store, so
+  `--skip-curation` takes all of them; with curation on, the agent
+  decides each one. If the locutus feature is disabled in your config,
+  the curation agent cannot see them - they travel wholesale so your
+  drafting voice is never lost.
 
 Project stores stay local. Their memories and their prediction and
 behavior rows are tied to repos the other machine has never seen.
@@ -74,10 +77,11 @@ Import is mechanical - no agent. Per row it prints one outcome:
 - `[created]` - new here.
 - `[updated]` - existed here, and the bundle's copy was newer.
 - `[unchanged]` - existed here and was already current.
-- `[held]` - a tombstone guard on this machine matches the content: this
-  machine deleted it on purpose at some point, so the import refuses to
-  resurrect it. The message names the guard, and `thatch tombstones
-  --clear <label> global` removes it if the delete was a mistake.
+- `[held]` - a tombstone guard matches the content: someone deleted it on
+  purpose - either this machine or the machine the bundle came from - so
+  the import refuses to resurrect it. The message names the guard, and
+  `thatch tombstones --clear <label> global` removes it if the delete was
+  a mistake.
 
 Text fields take whichever side was edited more recently. Evidence
 counters (confirms, disconfirms) take the higher number, so a merge never
@@ -106,6 +110,10 @@ different: never point two machines (or a sync service) at one live
 `thatch.db`. SQLite over network file sync (Drive, Dropbox, NFS) is a
 well-known way to corrupt a database - conflicting writes and torn copies
 lose data. Transport bundles; never share the live store.
+
+The same rule guards the export command itself: it refuses an output path
+that resolves to your live `thatch.db`, because export overwrites the
+file you name.
 
 ## Skills
 
