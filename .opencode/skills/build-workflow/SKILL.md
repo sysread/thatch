@@ -23,7 +23,20 @@ sanctioned exception, and only with a roster check first.
 Land by pushing the worktree HEAD to main and ff-merging the main
 checkout. Never push from the main checkout while others work.
 
-## Step 2: The gate
+## Step 2: Plan refinement (non-trivial changes)
+
+Anything beyond a trivial fix gets its plan through
+`thatch-plan-refinement` before implementation. A trivial fix is
+one you can describe completely in a single sentence and that touches
+one concern - a typo, a log-level change, a one-line flag description.
+If the change touches multiple files, adds a new behavior, or has a
+design decision in it, refine the plan. The refinement battery (cold
+read, fresh reviewers, audits) catches premise errors that no amount
+of test coverage will.
+
+Skip with a one-line justification in your report, not silently.
+
+## Step 3: The gate
 
 - Run `mise run check` (typecheck + unit tests + markdownlint). It must
   pass before you commit. Never commit red.
@@ -31,7 +44,7 @@ checkout. Never push from the main checkout while others work.
   coordinator instead of working around it.
 - If a failure looks like a flake, rerun once before blaming your change.
 
-## Step 3: Test coverage
+## Step 4: Test coverage
 
 - If the area you are changing is undertested, add tests BEFORE changing
   code. Difficulty writing a test is a structural problem - report it.
@@ -42,7 +55,7 @@ checkout. Never push from the main checkout while others work.
 - New behavior gets a test that would fail without the change. A test
   that passes on the old code is decoration, not coverage.
 
-## Step 4: QA use cases
+## Step 5: QA use cases
 
 `mise run check` does NOT execute `tests/qa/`. Run `mise run qa-auto`
 yourself.
@@ -57,7 +70,7 @@ yourself.
 - If count assertions fail for no obvious reason, the QA master cache
   may be stale: `rm -rf "$TMPDIR"/thatch-qa-master-*` and rerun.
 
-## Step 5: Documentation
+## Step 6: Documentation
 
 Doc-code drift is part of the changeset, not scope creep.
 
@@ -76,7 +89,7 @@ Doc-code drift is part of the changeset, not scope creep.
   external: the wiki-sync workflow mirrors `docs/` on every push, so
   the in-changeset update IS the deploy.
 
-## Step 6: Isolation (for anything touching state)
+## Step 7: Isolation (for anything touching state)
 
 - If your change reads or writes config, databases, or home-directory
   state: verify the test or QA path resolves to fixture dirs
@@ -84,15 +97,21 @@ Doc-code drift is part of the changeset, not scope creep.
   structural path-resolution audit is the guarantee; checksums of real
   files are only a tripwire on a machine with live sessions.
 
-## Step 7: Self-review
+## Step 8: Self-review - the structured battery
 
-- After implementing, before reporting done: re-read the diff as
-  someone who did not write it. Find what you would flag. Fix it. Then
-  report the findings you made and what you did about each - a
-  self-review with zero findings on a substantial change is a
-  self-review that did not happen.
-- For delegated work: the coordinator runs the structured review
-  battery on the changeset. Your self-review is the first pass.
+After implementation and QA, load the `thatch-code-review` skill and
+run its specialist lenses on your changeset. The lenses that matter
+most depend on the change's shape - state-flow for lock boundaries,
+mark-and-sweep for completeness, economy for abstraction weight,
+pedantic for naming and doc accuracy - but run the full set the skill
+prescribes. Verify every finding at source before folding it into a
+fix; fix what is real, decline what is not with a reason.
+
+Your own first pass (re-reading the diff as someone who did not write
+it) happens BEFORE the battery - it catches the obvious so the lenses
+can catch the subtle. A self-review with zero findings on a substantial
+change is a self-review that did not happen. Report the findings from
+both passes, what you fixed, and what you declined.
 
 ## The report
 
