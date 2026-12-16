@@ -162,14 +162,11 @@ const importCmd: Subcommand = {
         model,
         locutusEnabledLocally: locutusEnabled(loadConfig().config),
       });
-      const would = dryRun ? "would " : "";
+      const would = dryRun ? "would be " : "";
       for (const line of report.echo) {
         const name = line.kind === "memory" ? line.name : `${line.name} (${line.kind})`;
         const detail = line.detail ? ` - held by ${line.detail}` : "";
-        // "would create" reads as a verb phrase; the outcome word after
-        // it stays grammatical in both modes.
-        const outcomeText = dryRun ? `would ${line.outcome === "created" ? "create" : line.outcome}` : line.outcome;
-        console.log(`[${outcomeText}] ${name}${detail}`);
+        console.log(`[${would}${line.outcome}] ${name}${detail}`);
       }
       console.log(`\n${dryRun ? "Dry run: " : ""}created: ${report.createdCount}  updated: ${report.updatedCount}  unchanged: ${report.unchangedCount}  held: ${report.heldCount}`);
       if (report.prunedMatchers > 0) console.log(`matchers skipped (all their rows were held): ${report.prunedMatchers}`);

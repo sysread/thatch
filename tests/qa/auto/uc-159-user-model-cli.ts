@@ -76,7 +76,7 @@ const useCase: UseCase = {
     const dry = await $`bun ${bin} user-model import ${bundle} --dry-run`
       .env(importEnv).cwd(ctx.dir).quiet().nothrow();
     const dryText = dry.stderr.toString() + dry.stdout.toString();
-    if (dry.exitCode !== 0 || !dryText.includes("would create") || !dryText.includes("created: 2")) {
+    if (dry.exitCode !== 0 || !dryText.includes("would be created") || !dryText.includes("created: 2")) {
       console.log(`  FAIL: dry-run echo:\n${dryText}`);
       return "FAIL";
     }
