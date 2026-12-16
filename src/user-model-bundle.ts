@@ -678,6 +678,12 @@ export async function importUserModelBundle(
   let plan: ImportPlan;
   try {
     plan = await planImport(bundle, dbPath, opts);
+  } catch (err) {
+    if (err instanceof BundleError) throw err;
+    // A file that is not sqlite (or not a bundle) dies on the first um_
+    // query - a clean message, not a stack trace (the status command's
+    // treatment).
+    throw new BundleError(`${bundlePath} is not a readable user-model bundle (${err instanceof Error ? err.message : err})`);
   } finally {
     bundle.close();
   }

@@ -584,6 +584,18 @@ describe("import schema gate", () => {
     await expect(importIntoTarget(bundlePath)).rejects.toThrow(/re-export/);
   });
 
+  test("a corrupt (non-sqlite) bundle file is a clean BundleError", async () => {
+    const badPath = join(dir, "garbage.db");
+    await Bun.write(badPath, "this is not a database");
+    try {
+      await importIntoTarget(badPath);
+      throw new Error("should have thrown");
+    } catch (err) {
+      expect(err).toBeInstanceOf(BundleError);
+      expect((err as Error).message).toMatch(/not a readable user-model bundle/);
+    }
+  });
+
   test("a vector whose length disagrees with um_meta.embedding_dim refuses the bundle", async () => {
     await seedMemory(sourceDb, "Dim memory", "Content with a normal vector.");
     const bundlePath = join(dir, "bundle.db");
