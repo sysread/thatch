@@ -542,11 +542,10 @@ Docs, all tiers and touch points:
 - `docs/user/cli.md` - a `user-model` section alongside the other
   subcommands.
 - `docs/user/skills.md` - the new curation skill's row in the skills table.
-- `docs/dev/features/commands.md` - the new command file's entry (note: the
-  file lives in docs/dev/features/, not docs/dev/ directly).
 - `docs/dev/features/cli.md` - the per-subcommand registry table gets a
-  `user-model` row (this is the dev-side command roster, distinct from
-  docs/user/cli.md's user-facing section).
+  `user-model` row (this is the dev-side command roster; note
+  docs/dev/features/commands.md covers SLASH commands, a different surface -
+  no touch there).
 - `docs/dev/skills.md` - the shared-skill roster: the new registered skill
   gets a row there too.
 - `docs/dev/features/memory-store.md` - the tombstone section gains the

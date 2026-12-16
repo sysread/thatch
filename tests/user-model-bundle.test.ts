@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,8 +77,18 @@ async function seedBehavior(
 }
 
 /** A mock model under a different NAME (same dims) - the re-embed trigger. */
-class OtherModel extends MockEmbeddingModel {
-  override readonly name = "other-model";
+function otherModel(): EmbeddingModel {
+  const inner = new MockEmbeddingModel();
+  return {
+    get loaded() {
+      return inner.loaded;
+    },
+    name: "other-model",
+    load: () => inner.load(),
+    dispose: () => inner.dispose(),
+    queryEmbed: (t: string) => inner.queryEmbed(t),
+    passageEmbed: (t: string) => inner.passageEmbed(t),
+  };
 }
 
 function manifestWith(partial: Partial<CurationManifest>): CurationManifest {
@@ -105,11 +116,8 @@ function importIntoTarget(bundlePath: string, opts: { dryRun?: boolean; model?: 
     locutusEnabledLocally: true,
   });
 }
-
-const outcomes = (report: { echo: { outcome: string; kind: string; name: string }[] }) =>
-  report.echo.map((l) => `${l.outcome}:${l.kind}:${l.name}`);
-
 /**
+
  * The db.test.ts fixture trick: a unit vector u orthogonal to `emb`, mixed
  * at epsilon 0.05, keeps cosine(emb, v2) at ~0.999 - far above the 0.9
  * tombstone bar, below 1.0 (different content, hash arm won't fire).
@@ -128,8 +136,6 @@ async function nearDuplicateOf(emb: Float32Array): Promise<Float32Array> {
 
 /** Inserts a tombstone with a hand-set embedding directly into a live db. */
 function seedTombstoneVector(db: ThatchDB, slug: string, label: string, content: string, emb: Float32Array): void {
-  const raw = new Database(join(dir, `${label}-probe.db`));
-  raw.close();
   // ThatchDB has no public insert-tombstone; write through a raw handle on
   // the SAME path (WAL + busy timeout make the second connection safe -
   // the chat subsystem runs several by design).
@@ -137,7 +143,7 @@ function seedTombstoneVector(db: ThatchDB, slug: string, label: string, content:
   try {
     handle.run(
       "INSERT INTO memory_tombstones (store, slug, label, content_hash, embedding, forgotten_at) VALUES (?, ?, ?, ?, ?, ?)",
-      ["global", slug, label, createHash(content), new Uint8Array(emb.buffer, emb.byteOffset, emb.byteLength), new Date().toISOString()],
+      ["global", slug, label, createHash("sha256").update(content).digest("hex"), new Uint8Array(emb.buffer, emb.byteOffset, emb.byteLength), new Date().toISOString()],
     );
   } finally {
     handle.close();
@@ -146,11 +152,6 @@ function seedTombstoneVector(db: ThatchDB, slug: string, label: string, content:
 
 function dbPathOf(db: ThatchDB): string {
   return db === sourceDb ? sourcePath : targetPath;
-}
-
-function createHash(content: string): string {
-  // Same digest the live tombstone writer uses (db.ts contentHash).
-  return new (require("node:crypto") as typeof import("node:crypto")).createHash("sha256").update(content).digest("hex");
 }
 
 // ---------------------------------------------------------------------------
@@ -389,8 +390,8 @@ describe("import re-embeds on model mismatch", () => {
     const bundlePath = join(dir, "bundle.db");
     exportFromSource(null, bundlePath);
 
-    const otherModel = new OtherModel();
-    const report = await importIntoTarget(bundlePath, { model: otherModel });
+    const otherModelInstance = otherModel();
+    const report = await importIntoTarget(bundlePath, { model: otherModelInstance });
 
     expect(report.reembedded).toBeGreaterThan(0);
     const imported = targetDb.listEntries("global");
@@ -398,7 +399,7 @@ describe("import re-embeds on model mismatch", () => {
 
     // The db.ts:1218 silent-invisibility failure is not reproduced: a
     // query embedded under the TARGET's model must find the row.
-    const queryEmb = await otherModel.queryEmbed("terse commit titles");
+    const queryEmb = await otherModelInstance.queryEmbed("terse commit titles");
     const hits = targetDb.recall(["global"], queryEmb, { limit: 5 });
     expect(hits.map((h) => h.slug)).toContain("portable-memory");
   });

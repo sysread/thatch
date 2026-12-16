@@ -302,6 +302,24 @@ memories.
 This is the same skill the agent can load manually, but `thatch prime`
 runs it in a dedicated session focused on project investigation.
 
+## Transferring the user model
+
+```bash
+thatch user-model export ~/backups/user-model.db
+thatch user-model status
+thatch user-model import ~/backups/user-model.db
+```
+
+Exports everything thatch knows about YOU (the global store: memories,
+tombstones, dedup pairs, and the prediction, behavior, and locutus engine
+families) into a portable file; import merges it into another install.
+Export runs the `thatch-user-model-curator` skill in a headless session
+(the same binary-detection chain as `thatch prime`); `--skip-curation`
+bundles everything eligible without an agent. Import is mechanical and
+prints one outcome per row: `[created]`, `[updated]`, `[unchanged]`, or
+`[held]` (a tombstone guard matched - the delete was deliberate). Full
+guide: [user-model-bundle.md](user-model-bundle.md).
+
 ## Setup
 
 Run once per host (or per harness) to install thatch:

@@ -22,6 +22,7 @@ system, see [../skills.md](../skills.md). For non-obvious invariants, see
 | [prediction-engine.md](prediction-engine.md) | Prediction engine (user decision model, Bayesian confidence, auto-fire) |
 | [behavior-engine.md](behavior-engine.md) | Behavior engine (LLM self-discipline rules, ham/spam, auto-fire) |
 | [hygiene.md](hygiene.md) | Hygiene system (duplicate, stale, orphaned branch signals) |
+| [user-model-bundle.md](user-model-bundle.md) | User-model bundle (portable export/import of the global-store user model: builder, tombstone-guarded merge, re-embed on model mismatch) |
 | [deduplication.md](deduplication.md) | Deduplication system (find pairs, verdict lifecycle) |
 | [commands.md](commands.md) | Slash commands (on-demand actions: prompt cores and skill couchings, wrap-ups, host sync) |
 | [sideband.md](sideband.md) | Sideband IPC (Unix socket for MCP host hook processes) |

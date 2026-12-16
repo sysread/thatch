@@ -132,3 +132,4 @@ import "./uc-156-config-cli";
 import "./uc-153-flush-version-remedies";
 import "./uc-157-broadcast-parented-skip";
 import "./uc-158-editorial-skill";
+import "./uc-159-user-model-cli";

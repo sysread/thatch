@@ -38,6 +38,7 @@ description: Extract durable project facts ... Use when ...
 | `thatch-fact-extractor` | Turn buffered tool interactions into `thatch_memory_remember` calls. |
 | `thatch-dedup-classifier` | Classify and resolve `find_duplicates` pairs/clusters. |
 | `thatch-project-primer` | Investigate a new project and write foundational memories. |
+| `thatch-user-model-curator` | Export-time curation for the user-model bundle: applies the "useful outside this project" judgment per row and writes the curation manifest the export builder consumes. |
 | `thatch-review-pedantic` | Mechanical correctness: spelling, naming, doc accuracy, specs, stale artifacts. |
 | `thatch-review-acceptance` | Behavioral/product review: UX, behavioral delta, integration effects. |
 | `thatch-review-state-flow` | Data flow and contracts: module boundaries, implicit FSMs, error propagation. |

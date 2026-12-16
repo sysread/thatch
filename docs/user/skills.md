@@ -30,6 +30,7 @@ Skills are split into shared (all hosts) and opencode-only:
 | `thatch-fact-extractor` | Guides the agent through turning buffered tool interactions into memories. Auto-triggered by the extraction pipeline. |
 | `thatch-dedup-classifier` | Guides the agent through classifying and resolving duplicate-candidate pairs. |
 | `thatch-project-primer` | Investigates a new project from multiple angles and writes foundational memories. |
+| `thatch-user-model-curator` | Curates which rows belong in a `thatch user-model export` bundle: reviews memories, predictions, behaviors, and locutus rules, includes what applies to the user outside the project, and writes the export manifest. |
 | `thatch-session-reflection` | End-of-session skill for recording what was learned about the project, user, tools, and self. |
 | `thatch-memory-verify` | Fact-checks a single memory against the current codebase and corrects stale claims. Uses git archaeology to preserve historical context when changes were intentional. |
 | `thatch-knowledge-export` | Compiles everything thatch knows about a topic into a curated markdown file for knowledge transfer to another engineer. Searches across stores, curates out personal noise, fact-checks code-related memories. |

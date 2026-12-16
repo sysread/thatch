@@ -37,6 +37,9 @@ Every subcommand is a `Subcommand` object (`src/cli/types.ts`: name, one-line su
 | `session list/get/transcript/search` | per subcommand | `-s/--session`, `--id`, `--after`, `--before`, `--regex`, `--limit` | none | Read-only archaeology on the opencode session database (JSONL output) |
 | `chat list` | none | `--recent`, `--stale [N\|all]`, `--json`, `--host-id ID` (repeatable) | none | Registered chat sessions: name, human-readable age, status, project, topic |
 | `chat tail` | none | `--once`, `--pretty`, `--limit N\|all`, `--match RE` (repeatable), `--from NAME`, `--to NAME`, `--since DT`, `--until DT` | none | Follow cross-session chat: sent and read events as a JSONL log (`--pretty` for email-style cards instead). Backlog defaults to the last 20 messages; filters apply to follow mode too. |
+| `user-model export <file>` | output file | `--include-branch`, `--skip-curation` | none | Build the portable user-model bundle (global store only); spawns the curator agent unless `--skip-curation` |
+| `user-model import <file>` | bundle file | `--dry-run` | none | Mechanically merge a bundle: per-row echo (created/updated/unchanged/held), never deletes, re-embeds foreign-model rows |
+| `user-model status [file]` | optional bundle file | none | none | Inspect a bundle's schema version, model identity, and per-family counts; with no file, the local global store's side of the same report |
 | (unknown) | none | none | none | Print the global subcommand list, exit 1 |
 
 ## Help pages

@@ -196,6 +196,16 @@ overloading forget would delete the live entry and still not re-admit.
 The tool API stays special-case-free; forget's output contract is
 byte-identical to before the feature.
 
+Guards also arrive from outside the machine: the user-model bundle's
+import lands the source's tombstones (embedding stripped to NULL - the
+hash arm needs no vector) as insert-if-absent rows, so a deliberate
+delete stays deleted on the receiving install (see
+[user-model-bundle.md](user-model-bundle.md)). The import's live-row
+guard re-runs `#findTombstoneMatch` semantics against the merged
+(local + imported) tombstone set and reports holds with the same
+`[held]` message; the CLI un-guard clears imported guards like local
+ones.
+
 Tombstones are permanent until cleared - no TTL (unlike
 `chat_leave_tombstones`, which age out: those are leave markers for
 never-reused session ids; these guard re-mintable content). Residual

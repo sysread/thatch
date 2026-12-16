@@ -108,6 +108,10 @@ standing guards with `thatch tombstones [store]`.
 Guards are permanent until cleared. There is no expiry, because a guard
 that expires can silently undo a deliberate deletion.
 
+Guards also come in from `thatch user-model import`: a bundle carries the
+deleted memories of the machine it was exported from, and importing it
+plants those guards here too - the same command clears them.
+
 One accepted trade: re-creating a memory under a tombstoned label with
 only slightly different wording can be held (the semantic match). That
 is recoverable with the clear command above, and it is the price of the
