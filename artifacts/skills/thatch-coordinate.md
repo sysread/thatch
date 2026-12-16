@@ -64,16 +64,10 @@ relevant paths, the acceptance criteria, and any coordination ground rules.
 On opencode, load and follow the thatch-coordination skill for the
 subordinate mechanics: dispatch discipline, the supervision loop, death
 notices, and verification-before-completion detail. That skill ships
-opencode-only, so elsewhere this summary governs. In summary, per unit:
-
-- One task-list entry per delegate, created before the dispatch: the task,
-  the delegate's identity, its status. If it is not in the list, you are
-  not supervising it.
-- Drain chat mail every turn where chat exists; answer questions; keep
-  your own turns short.
-- A delegate reporting done is a claim, not a fact. Verify against the
-  actual work (the diff, the tests, the files) before marking anything
-  complete. Run revision rounds until the work is done.
+opencode-only, so on other hosts this summary is all there is - per
+unit: track each delegate in your task list from before the dispatch
+onward, drain chat mail every turn where chat exists, and verify a
+delegate's done-report against the actual work before trusting it.
 
 ## Land and close out
 
