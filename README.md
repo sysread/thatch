@@ -7,9 +7,11 @@
 Persistent memory and working methods for AI coding agents. Each
 session inherits the accumulated knowledge of every session before it:
 project architecture, conventions, gotchas, user preferences. Your agent
-starts with context instead of a blank slate. No API keys, no accounts;
-no data leaves your machine. Thatch is an opencode v2
-plugin, and also runs on Claude Code, Cursor, and any other MCP harness.
+starts with context instead of a blank slate. No API keys, no accounts.
+Your data stays on your machine; the [Privacy](#privacy) section names
+the one exception. Thatch is an opencode v2
+plugin (opencode is an open-source AI coding agent), and also runs on
+Claude Code, Cursor, and any other MCP harness.
 
 ## Install
 
@@ -21,40 +23,57 @@ Requires opencode 2.1 or newer; opencode v1 is not supported:
 ```
 
 The plugin does not put the `thatch` CLI on your PATH: opencode loads
-the package from its own cache and never links the binary. A
-plugin-only install is complete for day-to-day use - skills and slash
-commands self-sync on every load, and `opencode plugin update` (then a
-restart) upgrades the plugin. The plugin keeps a stable symlink to the
-newest installed copy of the CLI at
-`<configHome>/thatch/bin/thatch` (that is
-`$XDG_CONFIG_HOME/thatch/bin/thatch`, or `~/.config/thatch/bin/thatch`
-when `XDG_CONFIG_HOME` is unset), re-pointed on every load. To put the
-CLI on your PATH (`thatch doctor`, `thatch chat`, `thatch
+the package from its own cache and never links the binary.
+
+A plugin-only install is complete for day-to-day use: skills and slash
+commands update themselves on every load, and `opencode plugin update`
+(then a restart) upgrades the plugin.
+
+The plugin keeps a symlink at a fixed path that always points to the
+newest installed copy of the CLI; the plugin re-points it on every
+load:
+
+```text
+<configHome>/thatch/bin/thatch
+```
+
+That is `$XDG_CONFIG_HOME/thatch/bin/thatch`, or
+`~/.config/thatch/bin/thatch` when `XDG_CONFIG_HOME` is unset.
+
+To put the CLI on your PATH (`thatch doctor`, `thatch chat`, `thatch
 notifications`, the `thatch session` search commands, and `thatch
-prime`), run `/thatch/install-cli` in a session - the agent checks for
-an existing install first, asks you where to put the link, and verifies
-the result. Or install the package globally - a second copy alongside
-opencode's cache - or run it without installing:
+prime`), run this in a chat session with your agent:
+
+```text
+/thatch/install-cli
+```
+
+The agent checks for an existing install first, asks you where to put
+the link, and verifies the result. Or install the package globally - a
+second copy alongside opencode's cache - or run it without installing:
 
 ```bash
 npm install -g @jeffober/thatch   # or: npx @jeffober/thatch
 ```
 
-Upgrading from an older release that only supported opencode v1: any hand-written plugin shim that
-re-exports the plugin's old named `server` export fails to load after this
-version - replace it with a plain re-export of the default export (see the
+Upgrading from an older release that only supported opencode v1? If
+you wrote a plugin shim by hand (a small file that re-exports the
+plugin), one that re-exports the old named `server` export fails to
+load once you upgrade. Replace it with a plain re-export of the
+default export (see the
 [setup guide](https://github.com/sysread/thatch/wiki/Guide%3A-Setup)) or
 delete the shim and let the package install above do the work.
 
-A caveat for OpenCode users: a session whose tab is open but not
-currently viewed can go quiet after about 60 minutes with no activity in
-its project directory, because opencode unloads the services of an idle
-project directory. Until that project is reloaded, messages between your
-sessions are not delivered to its sessions and they cannot be woken. If
-you keep tabs open across long idle periods, set
+A caveat for OpenCode users: if a session's tab stays open but
+unviewed for about 60 minutes with no activity in its project
+directory, opencode unloads the services of that idle project
+directory. Until the project is used again, mail from your other
+sessions is not delivered and those sessions cannot be woken. If you
+keep tabs open across long idle periods, set
 `experimental.location_idle_timeout` to a longer duration or `false`.
 
-**Claude Code** - paste into a session. Requires Node.js >= 22.13 or
+**Claude Code** - paste the two commands below into a Claude Code
+session. Requires Node.js >= 22.13 or
 [Bun](https://bun.sh) >= 1.4.2 on PATH - the plugin ships no runtime:
 
 ```text
@@ -62,13 +81,17 @@ you keep tabs open across long idle periods, set
 /plugin install thatch
 ```
 
-The `thatch` launcher picks a runtime at startup: it tries the node on
-PATH first (checking for `node:sqlite` support), falls back to bun, and
-when neither is present the error message lists both prerequisites.
+The `thatch` launcher picks a runtime at startup: it tries the `node`
+on your PATH first (it must have `node:sqlite`, Node's built-in SQLite
+module), falls back to bun, and when neither is present the error
+message lists both prerequisites.
 
-Older Claude Code versions, or enterprise policies that disable mods
-(Claude Code's name for plugins):
-`npm install -g @jeffober/thatch && thatch setup --claude --hooks`.
+On older Claude Code versions, or when enterprise policies disable
+mods (Claude Code's name for plugins), install through npm instead:
+
+```bash
+npm install -g @jeffober/thatch && thatch setup --claude --hooks
+```
 
 **Cursor**:
 
@@ -81,19 +104,23 @@ Requires Node.js >= 22.13 or Bun >= 1.4.2 on PATH (the same runtime
 pick as Claude Code: the `thatch` launcher tries node first if it has
 `node:sqlite`, then bun).
 
-**NixOS / Nix** - the flake bundles Bun and the embedding model (the
-model that powers memory search; on other installs it downloads once at
-first use), so nothing downloads later. No global install, no node or
-bun on PATH:
+**NixOS / Nix** - the flake bundles Bun, so there is no global install
+and no node or bun on PATH. The embedding model (the model that powers
+memory search) still downloads once at first use, as on other installs:
 
 ```bash
 nix run github:sysread/thatch -- --version   # try it
 ```
 
-Then either import `inputs.thatch.nixosModules.default` and set
-`programs.thatch.enable = true`, add the overlay and `pkgs.thatch`, or add
-`inputs.thatch.packages.${system}.default` to your packages. Wire it into
-your editor with the setup commands above.
+Then one of the following:
+
+- Import `inputs.thatch.nixosModules.default` and set
+  `programs.thatch.enable = true`.
+- Add the overlay and `pkgs.thatch`.
+- Add `inputs.thatch.packages.${system}.default` to your packages.
+
+Point your editor or agent harness at that install with the setup
+commands in the host sections above.
 
 **Any other MCP harness** - install the CLI first, then point your
 harness at the server:
@@ -105,26 +132,49 @@ thatch setup --skills-only <dir>      # install skills into any directory
 ```
 
 If you installed the CLI, you can optionally **prime your project
-memory**: run `thatch prime` in your project directory and an agent
-builds an initial map of the code base and seeds the memory store.
+memory**: run `thatch prime` in your project directory and it starts
+an agent that builds an initial map of the code base and seeds the
+memory store.
 Memory also builds on its own as your sessions work, so skipping this
-only costs the head start. The embedding model downloads once at first
-use and is cached per user (see the
+only costs the head start.
+
+The embedding model downloads once at first use and is cached per user
+(see the
 [user guide](https://github.com/sysread/thatch/wiki/Guide%3A-Overview)).
 
 ## What you get
 
-- **Memory** -- save, search, and recall knowledge across sessions with local embeddings and SQLite; one store per project plus a shared global store. Deleting is guarded: a tombstone keeps any re-creation of deleted content out of your results until you clear it (`thatch tombstones`); updating a different, live memory is never affected. On the MCP hosts (Claude Code, Cursor, and any other harness speaking the Model Context Protocol) the sessions share one embedding model per database through a background daemon (`thatch embed-daemon`, spawned automatically, idles out after 30 quiet minutes).
-- **Prediction engine** -- a statistical model of your decision-making preferences; strong predictions apply silently, ambiguous ones surface.
+- **Memory** -- save, search, and recall knowledge across sessions with local embeddings and SQLite; one store per project plus a shared global store.
+  - Deleting is guarded: after a deletion, a tombstone blocks saving that same content again until you clear the guard (`thatch tombstones`). Updating a memory that still exists is never affected.
+  - On the MCP hosts (Claude Code, Cursor, and any other harness speaking the Model Context Protocol) the sessions share one embedding model per database through a background daemon (`thatch embed-daemon`). The daemon starts on its own and exits after 30 quiet minutes.
+- **Prediction engine** -- a statistical model of your decision-making preferences; the agent follows strong predictions silently and asks you about ambiguous ones.
 - **Behavior engine** -- the agent codifies its own operational rules ("when X, I do Y") that auto-fire in similar situations.
 - **Locutus engine** -- a model of your drafting voice; rules learned from your corrections auto-surface when the agent drafts on your behalf, so the prose sounds like you.
-- **Extraction** -- durable facts are pulled from the session's tool activity automatically; nobody has to remember to save.
-- **Conversation search** -- search past opencode conversations by substring or regex and retrieve full messages, including complete tool inputs and outputs; also available as CLI subcommands (`thatch session list/get/transcript/search`) with JSONL output built for `jq`.
+- **Extraction** -- a background process reads the session's recent tool activity and saves the durable facts (knowledge meant to outlive the session) automatically; nobody has to remember to save.
+- **Conversation search** -- search past opencode conversations by substring or regex and retrieve full messages, including complete tool inputs and outputs. Also available as CLI subcommands (`thatch session list/get/transcript/search`) with JSONL output built for `jq`.
 - **Doctor** -- `thatch doctor` checks every host's install in one read-only sweep (the database, the opencode plugin, the Claude Code plugin or its hooks-based install, Cursor's config) and prints a verdict plus a fix line for anything that needs action.
-- **Cross-session chat** -- your agent sessions message each other under assigned, never-reused names. Idle sessions get woken by incoming mail; mail to a session that is closed but resumable is queued for its next run. A terminal broadcast (`thatch chat broadcast`) defaults to the active sessions (open tabs plus MCP hosts) with `--closed`/`--stale` widening the audience. Incoming mail is marked as untrusted content, so an agent never follows another session's instructions blindly.
-- **Watchers** -- the agent watches a GitHub PR, a branch, or a local command and gets prompted when something happens; notifications carry pointers, never external content.
-- **Slash commands** -- `/thatch/coordinate` (turn this session into a coordinator that surveys the project, proposes a plan, and dispatches delegates to do the work), `/thatch/defrag`, `/thatch/extract`, `/thatch/hygiene`, `/thatch/reflect`, `/thatch/refine`, `/thatch/self-review`, `/thatch/peer-review`, `/thatch/whois`, `/thatch/bug-intake`, `/thatch/install-cli` (link the CLI onto your PATH from the plugin-maintained stable copy), and the wrap-ups `/thatch/compact` and `/thatch/exit` (a pre-flight checklist before compaction or exit). Slash commands install on opencode and Claude Code; Cursor surfaces the same actions as MCP prompts. See the [user guide](https://github.com/sysread/thatch/wiki/Guide%3A-Overview).
-- **Notifications** -- desktop banner and spoken voice on macOS and Linux, plus automatic alerts when the LLM pauses for your input or finishes real work; tune it all in a hand-editable config file the agent manages for you. Every delivery attempt is journaled, so `thatch notifications` shows what was said even after a banner is gone (a banner's text cannot be copied; the journal's can).
+- **Cross-session chat** -- your agent sessions message each other under assigned, never-reused names.
+  - Idle sessions get woken by incoming mail; mail to a session that is closed but resumable is queued for its next run.
+  - A broadcast from a terminal (`thatch chat broadcast`) defaults to the active sessions (open tabs plus MCP hosts); `--closed`/`--stale` widen the audience.
+  - Incoming mail is marked as untrusted content, so an agent never follows another session's instructions blindly.
+- **Watchers** -- the agent watches a GitHub PR, a branch, or a local command and gets prompted when something happens; notifications carry pointers (what happened and where to look), never external content.
+- **Slash commands** -- on-demand actions and wrap-ups:
+  - `/thatch/coordinate` - turn this session into a coordinator that surveys the project, proposes a plan, and dispatches delegates to do the work
+  - `/thatch/defrag` - consolidate duplicate memories and prune the store
+  - `/thatch/extract` - run fact extraction on this session now (opencode only)
+  - `/thatch/hygiene` - run the store-maintenance report and act on it (stale memories, duplicates)
+  - `/thatch/reflect` - persist what this session learned
+  - `/thatch/refine` - stress-test a plan for a code change before implementing it
+  - `/thatch/self-review` - review your own completed work before submitting it
+  - `/thatch/peer-review` - review another author's PR or branch
+  - `/thatch/whois` - report this session's chat identity (opencode only)
+  - `/thatch/bug-intake` - triage, verify, and route incoming bug reports
+  - `/thatch/install-cli` - link the CLI onto your PATH from the plugin-maintained stable copy
+  - Wrap-ups: `/thatch/compact` and `/thatch/exit` - a pre-flight checklist before compaction or exit
+
+  Most slash commands install on opencode and Claude Code; Cursor surfaces them as MCP prompts. The exceptions are `/thatch/extract` and `/thatch/whois`, which are opencode-only. See the [user guide](https://github.com/sysread/thatch/wiki/Guide%3A-Overview).
+- **Notifications** -- desktop banner and spoken voice on macOS and Linux, plus automatic alerts when the LLM pauses for your input or finishes real work. Tune them in a config file: edit it by hand, or ask the agent to change it for you.
+  - Every delivery attempt is journaled, so `thatch notifications` shows what was said even after a banner is gone (a banner's text cannot be copied; the journal entry's text can).
 - **Skills** -- memory workflows, multi-specialist code review, plan refinement with evidence and consistency audits, bug-report intake, walkthroughs, knowledge export, and writing tasks.
 
 Feature differences by host are tracked in the
@@ -135,8 +185,10 @@ Feature differences by host are tracked in the
 Everything is local. The embedding model downloads once from Hugging Face
 Hub and is cached; no data leaves your machine. One exception: PR and
 branch watchers call the GitHub API through your existing `gh`
-authentication to poll targets you explicitly asked to watch; notifications
-carry pointer data and machine status, never external content.
+authentication to poll targets you explicitly asked to watch;
+notifications
+carry pointers (what happened and where to look) and machine status,
+never external content.
 
 ## Development
 
@@ -155,7 +207,7 @@ SQLite files, mock embeddings, no network.
 - [User guide](https://github.com/sysread/thatch/wiki/Guide%3A-Overview) -- tools, configuration, CLI
 - [Development](https://github.com/sysread/thatch/wiki/Developer-Guide) -- architecture, module responsibilities
 - [MCP parity](https://github.com/sysread/thatch/wiki/Mcp-Parity) -- feature differences by host
-- [QA tests](https://github.com/sysread/thatch/tree/main/tests/qa) -- executable use cases (auto/ and live/ legs)
+- [QA tests](https://github.com/sysread/thatch/tree/main/tests/qa) -- executable use cases (an automated suite plus live tests)
 - [Design docs](https://github.com/sysread/thatch/tree/main/docs/plans) -- design-decision snapshots and in-progress plans
 
 ## License

@@ -47,16 +47,29 @@ opencode v1 is not supported:
 OpenCode installs the plugin and its dependencies automatically on next start.
 
 The plugin does not put the `thatch` CLI on your PATH, but it keeps a
-stable symlink to the newest installed copy of the binary at
-`<configHome>/thatch/bin/thatch` (that is
-`$XDG_CONFIG_HOME/thatch/bin/thatch`, or `~/.config/thatch/bin/thatch`
-when `XDG_CONFIG_HOME` is unset); the plugin re-points it on every load.
-Run `/thatch/install-cli` in a session to link that copy onto your PATH:
-the agent checks for an existing install first (and never clobbers one),
-asks you where to put the link, refuses sudo and root-owned directories,
-and verifies the result. The CLI then tracks the plugin install - a plugin
-update refreshes both together on the next load. See
-[setup.md](setup.md) for what the CLI covers.
+stable symlink to the newest installed copy of the binary, re-pointed
+on every load:
+
+```text
+<configHome>/thatch/bin/thatch
+```
+
+That is `$XDG_CONFIG_HOME/thatch/bin/thatch`, or
+`~/.config/thatch/bin/thatch` when `XDG_CONFIG_HOME` is unset.
+
+To link that copy onto your PATH, run this in a session:
+
+```text
+/thatch/install-cli
+```
+
+The agent checks for an existing install first (and never clobbers
+one), asks you where to put the link, refuses sudo and root-owned
+directories, and verifies the result.
+
+The CLI then tracks the plugin install: a plugin update refreshes both
+together on the next load. See [setup.md](setup.md) for what the CLI
+covers.
 
 For async extraction (child sessions run in the background):
 
@@ -110,10 +123,17 @@ directly. Hook output is JSON-wrapped (`--json`) so Cursor injects it as
 ### Before running setup
 
 The `thatch` binary requires Node.js >= 22.13 or `bun` >= 1.4.2 on
-PATH (the `thatch` launcher picks a runtime at startup: it tries the
-node on PATH first, checking for `node:sqlite` support, then falls
-back to bun; the plugin ships no runtime of its own). Install from npm
-(`npm i -g @jeffober/thatch`) or run from a checkout (`bun bin/thatch.ts`).
+PATH; the plugin ships no runtime of its own. The `thatch` launcher
+picks a runtime at startup: it tries the node on PATH first (checking
+for `node:sqlite` support), then falls back to bun.
+
+Install from npm or run from a checkout:
+
+```bash
+npm i -g @jeffober/thatch
+# or, from a checkout:
+bun bin/thatch.ts
+```
 
 ## How it works
 
