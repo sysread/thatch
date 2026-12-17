@@ -70,6 +70,17 @@ have no nudge counterpart at all.
   that default). The thatch-coordinate skill implements the whole
   lifecycle, so your own wrapper commands (slash commands you define that
   call it) can reuse it.
+- `/thatch/install-cli` — link the `thatch` CLI onto your PATH from the
+  plugin-maintained stable symlink (`<configHome>/thatch/bin/thatch`,
+  where `<configHome>` is `$XDG_CONFIG_HOME` or `~/.config` when that
+  variable is unset; the symlink is kept current on every plugin load).
+  The agent checks for an existing `thatch`
+  install first and never clobbers one (an npm -g install, nix, a dev
+  checkout, a hand-made link), asks you where to put the link, refuses
+  sudo and root-owned directories, links the stable copy into the
+  directory you pick, and verifies it with `--version`. The CLI then
+  tracks the plugin install: a plugin update refreshes both together on
+  the next load.
 - `/thatch/compact` and `/thatch/exit` — the wrap-up commands. They run a
   pre-flight checklist (flush extraction, finish promised memory writes,
   settle deferred thatch nudges, surface loose ends) before a compaction or
@@ -118,6 +129,7 @@ keystroke. No model turn is spent - it is instant and deterministic.
 | `/thatch/self-review` | yes | yes | yes (as an MCP prompt) |
 | `/thatch/bug-intake` | yes | yes | yes (as an MCP prompt) |
 | `/thatch/coordinate` | yes | yes | yes (as an MCP prompt) |
+| `/thatch/install-cli` | yes | yes | yes (as an MCP prompt) |
 | `/thatch/compact`, `/thatch/exit` | yes | yes (plugin regime) | no |
 
 Why the gaps: `/thatch/extract` and `/thatch/whois` need the invoking

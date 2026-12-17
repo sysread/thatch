@@ -29,23 +29,39 @@ The plugin does not put the `thatch` command-line tool on your PATH:
 opencode loads the package from its own plugin cache and never links
 the binary. The plugin alone is complete for day-to-day use. On every
 load, the plugin reinstalls its skills and slash commands into your
-opencode config, so they stay current without a setup re-run.
+opencode config, and re-points a stable symlink to the newest installed
+copy at `<configHome>/thatch/bin/thatch` (that is
+`$XDG_CONFIG_HOME/thatch/bin/thatch`, or `~/.config/thatch/bin/thatch`
+when `XDG_CONFIG_HOME` is unset), so a link to it never goes stale.
 
 Upgrade the plugin with `opencode plugin update`, then restart
 opencode: opencode serves the cached install at startup and checks
 for updates about once a day, but installing an update still takes
 `opencode plugin update` plus a restart. No setup re-run is needed.
+After the restart, the plugin re-points the stable symlink, so your
+PATH link picks up the new version with no action.
 
 To also get the CLI - `thatch doctor` (environment diagnostics),
 `thatch notifications` (the notification journal), the `thatch session`
 commands (conversation search), the `thatch chat` commands
 (cross-session chat from a terminal), and `thatch prime` (seeding a new
-project's memory on demand) - install the package globally
-(a second copy alongside opencode's cache):
+project's memory on demand) - run `/thatch/install-cli` in a session. The
+agent checks for an existing `thatch` install first (and never clobbers
+one - an npm -g install, nix, a dev checkout, or a hand-made link), asks
+you where to put the link, refuses sudo and root-owned directories, links
+`<configHome>/thatch/bin/thatch` into the directory you pick, and verifies
+it. The CLI tracks the plugin install: a plugin update refreshes both
+together on the next load.
+
+Or install the package globally (a second copy alongside opencode's
+cache):
 
 ```bash
 npm install -g @jeffober/thatch
 ```
+
+If both installs exist, PATH order decides which one `thatch` runs; the
+install-cli command will not add a second link over an existing install.
 
 Or run it without installing: `npx @jeffober/thatch`.
 
@@ -126,6 +142,12 @@ The server writes the CLAUDE.md instructions block at its first startup,
 so even this path gets the instructions without a setup run. Requires
 Claude Code 2.1.287 or newer (the release that introduced mods) and
 enterprise policy permitting mods.
+
+The CLI works the same here as on opencode: the plugin maintains the
+stable symlink at `<configHome>/thatch/bin/thatch` on every load, and
+`/thatch/install-cli` links it onto your PATH (see "The thatch CLI"
+under OpenCode for the full flow). Updates ride
+`claude plugin update thatch` plus a reload.
 
 npm's only role here is the dependency install from the prerequisites
 below - the plugin itself comes from the git clone, never from an npm

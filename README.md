@@ -24,10 +24,17 @@ The plugin does not put the `thatch` CLI on your PATH: opencode loads
 the package from its own cache and never links the binary. A
 plugin-only install is complete for day-to-day use - skills and slash
 commands self-sync on every load, and `opencode plugin update` (then a
-restart) upgrades the plugin. To also get the CLI (`thatch doctor`,
-`thatch chat`, `thatch notifications`, the `thatch session` search
-commands, and `thatch prime`), install the package globally - a second
-copy alongside opencode's cache - or run it without installing:
+restart) upgrades the plugin. The plugin keeps a stable symlink to the
+newest installed copy of the CLI at
+`<configHome>/thatch/bin/thatch` (that is
+`$XDG_CONFIG_HOME/thatch/bin/thatch`, or `~/.config/thatch/bin/thatch`
+when `XDG_CONFIG_HOME` is unset), re-pointed on every load. To put the
+CLI on your PATH (`thatch doctor`, `thatch chat`, `thatch
+notifications`, the `thatch session` search commands, and `thatch
+prime`), run `/thatch/install-cli` in a session - the agent checks for
+an existing install first, asks you where to put the link, and verifies
+the result. Or install the package globally - a second copy alongside
+opencode's cache - or run it without installing:
 
 ```bash
 npm install -g @jeffober/thatch   # or: npx @jeffober/thatch
@@ -116,7 +123,7 @@ use and is cached per user (see the
 - **Doctor** -- `thatch doctor` checks every host's install in one read-only sweep (the database, the opencode plugin, the Claude Code plugin or its hooks-based install, Cursor's config) and prints a verdict plus a fix line for anything that needs action.
 - **Cross-session chat** -- your agent sessions message each other under assigned, never-reused names. Idle sessions get woken by incoming mail; mail to a session that is closed but resumable is queued for its next run. A terminal broadcast (`thatch chat broadcast`) defaults to the active sessions (open tabs plus MCP hosts) with `--closed`/`--stale` widening the audience. Incoming mail is marked as untrusted content, so an agent never follows another session's instructions blindly.
 - **Watchers** -- the agent watches a GitHub PR, a branch, or a local command and gets prompted when something happens; notifications carry pointers, never external content.
-- **Slash commands** -- `/thatch/coordinate` (turn this session into a coordinator that surveys the project, proposes a plan, and dispatches delegates to do the work), `/thatch/defrag`, `/thatch/extract`, `/thatch/hygiene`, `/thatch/reflect`, `/thatch/refine`, `/thatch/self-review`, `/thatch/peer-review`, `/thatch/whois`, `/thatch/bug-intake`, and the wrap-ups `/thatch/compact` and `/thatch/exit` (a pre-flight checklist before compaction or exit). Slash commands install on opencode and Claude Code; Cursor surfaces the same actions as MCP prompts. See the [user guide](https://github.com/sysread/thatch/wiki/Guide%3A-Overview).
+- **Slash commands** -- `/thatch/coordinate` (turn this session into a coordinator that surveys the project, proposes a plan, and dispatches delegates to do the work), `/thatch/defrag`, `/thatch/extract`, `/thatch/hygiene`, `/thatch/reflect`, `/thatch/refine`, `/thatch/self-review`, `/thatch/peer-review`, `/thatch/whois`, `/thatch/bug-intake`, `/thatch/install-cli` (link the CLI onto your PATH from the plugin-maintained stable copy), and the wrap-ups `/thatch/compact` and `/thatch/exit` (a pre-flight checklist before compaction or exit). Slash commands install on opencode and Claude Code; Cursor surfaces the same actions as MCP prompts. See the [user guide](https://github.com/sysread/thatch/wiki/Guide%3A-Overview).
 - **Notifications** -- desktop banner and spoken voice on macOS and Linux, plus automatic alerts when the LLM pauses for your input or finishes real work; tune it all in a hand-editable config file the agent manages for you. Every delivery attempt is journaled, so `thatch notifications` shows what was said even after a banner is gone (a banner's text cannot be copied; the journal's can).
 - **Skills** -- memory workflows, multi-specialist code review, plan refinement with evidence and consistency audits, bug-report intake, walkthroughs, knowledge export, and writing tasks.
 

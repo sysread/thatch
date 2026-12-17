@@ -18,6 +18,7 @@ import { WatcherRegistry, ghApiRun } from "./watchers";
 import { computePluginStage, computePluginChatWake, rehydrateOwnWatchers } from "./flush";
 import { pluginToolName, type UpdateInstall } from "./prompts";
 import { createPluginLifecycle } from "./claude-plugin/lifecycle";
+import { maintainStableCliSymlink } from "./cli-bin";
 import { seedDefaultBehaviors } from "./seed-behaviors";
 import { writeVersionFile, removeVersionFile, startVersionChecker, stopVersionChecker, getVersionChecker, readModLiveness, readRegimeMarker, MOD_LIVENESS_STALE_MS, standaloneRegimeHost } from "./version-check";
 import pkg from "../package.json";
@@ -180,6 +181,17 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
   const configHome = process.env.XDG_CONFIG_HOME ?? `${home}/.config`;
   const dbPath = process.env.THATCH_DB_PATH ?? `${configHome}/thatch/thatch.db`;
   const modelName = process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL;
+
+  // Re-point the stable CLI symlink (<configHome>/thatch/bin/thatch) at the
+  // newest runnable cached binary - the Claude Code plugin regime's load
+  // path (bundled server) and the hooks/Cursor regimes' server startup, so
+  // the link tracks whichever host installed thatch. Best effort: a failed
+  // re-point degrades the CLI link but must not stop the server.
+  try {
+    maintainStableCliSymlink(configHome);
+  } catch (err) {
+    console.error(`[thatch] stable CLI symlink maintenance failed: ${err}`);
+  }
 
   // The DB must exist before identity detection: detectRepo consults the
   // repo_paths cache when the project directory is gone (deleted worktree).

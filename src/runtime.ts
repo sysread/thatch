@@ -33,6 +33,7 @@ import { mostRecentTopLevelSessionId, parentedSessionIds, sessionDirectories, re
 import type { CoreContext } from "./tool-defs";
 import { installSkills, SHARED_SKILLS, OPENCODE_ONLY_SKILLS } from "./skills";
 import { installOpencodeCommands, removeWrapUpCommandFiles } from "./commands";
+import { maintainStableCliSymlink } from "./cli-bin";
 import { hygieneReport } from "./hygiene";
 import { seedDefaultBehaviors } from "./seed-behaviors";
 import { startVersionChecker, stopVersionChecker, getVersionChecker, readOnDiskVersion, compareSemver } from "./version-check";
@@ -1857,6 +1858,16 @@ export async function createRuntime(input: {
     installOpencodeCommands(configHome);
   } catch (err) {
     console.error(`[thatch] command install failed: ${err}`);
+  }
+
+  // Re-point the stable CLI symlink (<configHome>/thatch/bin/thatch) at the
+  // newest runnable cached binary, so a user PATH link made by
+  // /thatch/install-cli tracks the plugin install. Best effort: a failed
+  // re-point degrades the CLI link but must not kill the plugin load.
+  try {
+    maintainStableCliSymlink(configHome);
+  } catch (err) {
+    console.error(`[thatch] stable CLI symlink maintenance failed: ${err}`);
   }
 
   const sys = systemPrompt(repo, chatOn);

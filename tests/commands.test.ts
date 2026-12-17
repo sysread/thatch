@@ -145,6 +145,37 @@ describe("coordinate command", () => {
   });
 });
 
+describe("install-cli command", () => {
+  test("present in every host set (opencode files, Claude Code files, MCP prompts)", async () => {
+    const { compilePrompts } = await import("../src/mcp");
+    const opencode = opencodeCommandDefs().find((d) => d.name === "install-cli");
+    expect(opencode).toBeDefined();
+    expect(claudeCommandDefs().map((d) => d.name)).toContain("install-cli");
+    expect([...compilePrompts().keys()]).toContain("install-cli");
+  });
+
+  test("body pins the safety rules: check first, never clobber, no sudo, ask the user", () => {
+    const opencode = opencodeCommandDefs().find((d) => d.name === "install-cli")!;
+    // Check first: an existing install stops the command cold.
+    expect(opencode.content).toContain("command -v thatch");
+    expect(opencode.content).toContain("NEVER clobbers");
+    // The stable symlink is the source, verified before linking.
+    expect(opencode.content).toContain("test -x");
+    // The command exists to ask the human where to put it.
+    expect(opencode.content).toContain("Ask the user which directory to link into");
+    // Sudo/root-owned destinations are refused outright.
+    expect(opencode.content).toContain("NEVER use sudo");
+    // Link, then verify, then hand off.
+    expect(opencode.content).toContain("ln -s");
+    expect(opencode.content).toContain("--version");
+    expect(opencode.content).toContain("fresh terminal");
+    // The CLI tracks the plugin install (the symlink stays current).
+    expect(opencode.content).toContain("symlink on every load");
+    // No MCP tools are named, so no host spelling can leak.
+    expect(opencode.content).not.toMatch(/thatch_[a-z_]+/);
+  });
+});
+
 describe("review-mode commands (peer-review, self-review)", () => {
   test("shared across hosts: both sets carry them, couching the review pipeline with mode rules", () => {
     const opencode = opencodeCommandDefs();

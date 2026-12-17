@@ -46,10 +46,17 @@ opencode v1 is not supported:
 
 OpenCode installs the plugin and its dependencies automatically on next start.
 
-The plugin does not put the `thatch` CLI on your PATH. Install the
-package globally (`npm install -g @jeffober/thatch`) or run
-`npx @jeffober/thatch` when you need the CLI - see
-[setup.md](setup.md) for what the CLI covers and how plugin upgrades work.
+The plugin does not put the `thatch` CLI on your PATH, but it keeps a
+stable symlink to the newest installed copy of the binary at
+`<configHome>/thatch/bin/thatch` (that is
+`$XDG_CONFIG_HOME/thatch/bin/thatch`, or `~/.config/thatch/bin/thatch`
+when `XDG_CONFIG_HOME` is unset); the plugin re-points it on every load.
+Run `/thatch/install-cli` in a session to link that copy onto your PATH:
+the agent checks for an existing install first (and never clobbers one),
+asks you where to put the link, refuses sudo and root-owned directories,
+and verifies the result. The CLI then tracks the plugin install - a plugin
+update refreshes both together on the next load. See
+[setup.md](setup.md) for what the CLI covers.
 
 For async extraction (child sessions run in the background):
 

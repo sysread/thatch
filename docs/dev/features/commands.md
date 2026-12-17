@@ -3,7 +3,8 @@
 Thatch's `/thatch/*` commands come in two families:
 
 - **Actions** (`coordinate`, `defrag`, `extract`, `hygiene`, `peer-review`, `bug-intake`,
-  `refine`, `reflect`, `self-review`, `whois`) — user-invoked commands. Only
+  `refine`, `reflect`, `self-review`, `whois`, `install-cli`) — user-invoked
+  commands. Only
   `extract` shares its instruction body with a nudge (the extraction
   nudge's dispatched-extractor prompt uses `extractionCore`); `defrag`,
   `hygiene`, and `reflect` own their bodies outright, and the rest are

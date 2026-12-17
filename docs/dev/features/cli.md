@@ -254,11 +254,35 @@ process; the registry itself is `src/env-knobs.ts`.
 | `CURSOR_CONFIG_DIR` | Cursor config dir | `~/.cursor` |
 | `OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS` | Enable async extraction | unset |
 
+## The stable CLI symlink
+
+The hosts install thatch into versioned or generational cache directories
+and never link the binary onto the user's PATH. On every plugin load -
+the opencode runtime (`src/runtime.ts`) and the MCP server startup
+(`src/mcp.ts`, covering the Claude Code plugin regime's bundled server and
+the hooks/Cursor standalone server) - `src/cli-bin.ts` re-points
+`<configHome>/thatch/bin/thatch` at the newest runnable cached binary.
+Candidates come from three layouts: opencode's npm generations
+(`~/.cache/opencode/npm/@jeffober/thatch@latest/<generation>/node_modules/@jeffober/thatch/bin/thatch`),
+opencode's legacy packages layout, and Claude Code's plugin cache
+(`~/.claude/plugins/cache/thatch/thatch/<version>/bin/thatch`, honoring
+`CLAUDE_CONFIG_DIR`). A candidate must be a regular file with an exec bit
+and must not carry the pre-0.6 `#!/usr/bin/env bun` shebang. Ranking is
+package version (semver, from the package.json beside the bin dir), with
+file mtime breaking ties - that is what makes the newest opencode
+generation win. The re-point is atomic (symlink staged beside the link,
+then renamed over it), so the link path never dangles mid-update. With no
+runnable candidate the maintenance creates nothing - no bin dir, no
+dangling link. `/thatch/install-cli` (see
+[commands.md](commands.md)) links this stable path onto the user's PATH,
+so a plugin update refreshes the user's CLI on the next load.
+
 ## Source files
 
 - `bin/thatch` — the sh shim: picks the runtime (probed node over dist, then bun)
 - `bin/thatch.ts` — the dispatcher: argv resolution, help and version forms, DB lifecycle
 - `src/cli/` — the registry, the `Subcommand`/`FlagSpec`/`SubUsage` types, the shared help renderer, arg helpers, and the per-group command modules under `src/cli/commands/`
+- `src/cli-bin.ts` — the stable CLI symlink maintenance (see the section above)
 - `src/doctor.ts` — the doctor's check engine (see [doctor.md](doctor.md))
 - `bin/release` — release helper (bash, separate from the main CLI)
 
