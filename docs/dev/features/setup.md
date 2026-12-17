@@ -38,6 +38,13 @@ resolution fit together.
   warning if setup was not run
 - **Binary resolution** --- uses bare `thatch` if on PATH (survives updates),
   else the absolute path to the running script
+- **Eager stable CLI symlink** --- every setup run except `--mcp-json`
+  re-points `<configHome>/thatch/bin/thatch` (the maintenance a plugin
+  load runs), so the CLI link exists the moment setup finishes
+- **PATH-link offer** --- after a full `--claude`/`--cursor` install, an
+  interactive terminal is offered a PATH link to the stable copy (rules
+  shared with `/thatch/install-cli`; skipped for a one-line hint when
+  stdin is not a TTY)
 
 ## How it works
 
@@ -299,6 +306,34 @@ short-lived processes spawned by the host after the setup session ends, so
 they cannot rely on the original process's environment. The baked-in path
 ensures hooks keep working across sessions.
 
+### The eager stable CLI symlink and the PATH-link offer
+
+Setup runs the stable-symlink maintenance itself
+(`maintainStableCliSymlink` in `src/cli-bin.ts` - the same call the
+plugin load (`src/runtime.ts`) and the MCP server startup (`src/mcp.ts`)
+make) for every run except `--mcp-json`, whose contract is that nothing
+is written to disk. Idempotent and best effort like the load path: no
+cached candidate creates nothing. Full-install reports carry a
+`CLI link:` line naming the stable path.
+
+After a full `--claude`/`--cursor` install, the command then offers to
+link the stable copy onto the user's PATH (`offerCliPathLink` in
+`src/cli-bin.ts`). The offer's I/O is injected (a readline ask over the
+setup process's stdin/stdout, `which`, the root-owned probe, a
+spawnSync `--version` runner), so the decision flow runs in tests
+without a terminal; `tests/cli-path-offer.test.ts` pins it. The safety
+rules are the `/thatch/install-cli` command's rules
+(`artifacts/commands/install-cli.md`) in code: an existing `thatch`
+anywhere on PATH skips the offer entirely (never clobber - npm -g, nix,
+a dev checkout), an existing `<dir>/thatch` entry is refused, root-owned
+directories are refused, a missing directory is created as the running
+user, and a directory missing from the user's PATH still links with the
+`export PATH=...` line shown for the shell rc the user edits themselves.
+Without a terminal on stdin the offer is skipped for a one-line hint
+(run `/thatch/install-cli` in a session, or link the stable path
+manually). opencode needs none of this: its plugin regime self-syncs on
+load and has the in-session command.
+
 ### Hook replacement
 
 `replaceThatchHooks` / `replaceCursorThatchHooks` filter out any existing hook
@@ -325,7 +360,8 @@ example, an older `thatch echo` hook is replaced with the current
 | File | Role |
 |------|------|
 | `src/setup.ts` | `setupClaudeCode`, `setupCursor`, `checkSetup`, `appendBlock`, marker definitions, hook replacement |
-| `bin/thatch` | `setup` subcommand --- parses flags, dispatches to `setupClaudeCode` / `setupCursor` |
+| `src/cli/commands/setup.ts` | the `setup` Subcommand: flag parsing, mode selection, regime detection, the eager CLI-link maintenance, and the PATH-link offer |
+| `src/cli-bin.ts` | `maintainStableCliSymlink` and `offerCliPathLink` (see [cli.md](cli.md#the-stable-cli-symlink)) |
 | `src/prompts.ts` | `claudeInstructions`, `cursorInstructions` --- the instruction text appended to `CLAUDE.md` / `AGENTS.md` |
 
 ## Key invariants

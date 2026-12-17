@@ -134,3 +134,4 @@ import "./uc-157-broadcast-parented-skip";
 import "./uc-158-editorial-skill";
 import "./uc-159-user-model-cli";
 import "./uc-160-install-cli";
+import "./uc-161-setup-cli-link-offer";

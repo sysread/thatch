@@ -185,6 +185,33 @@ thatch setup --claude --hooks            # the hooks regime, project-local (.mcp
 thatch setup --claude --hooks --global   # the hooks regime, user-scoped (~/.claude/)
 ```
 
+Setup also readies the CLI for terminal use. Every run except
+`--mcp-json` (which writes nothing to disk) re-points the stable
+symlink, so the stable copy exists before you ever start a session:
+
+```text
+<configHome>/thatch/bin/thatch
+```
+
+Setup then offers to link that copy onto your PATH - interactive
+terminals only. The offer asks which directory to link into: any
+directory you type works, pressing Enter picks `$HOME/bin`, and
+`$HOME/.local/bin` is the other suggestion (missing directories are
+created). It checks the directory against the PATH setup itself runs
+with - the PATH of the shell you launched setup from - and, when the
+directory is missing from it, prints the `export PATH=...` line to add
+to your shell rc yourself. An existing `thatch` anywhere on your PATH
+(an npm -g install, nix, a dev checkout) skips the offer entirely -
+setup never clobbers an install - and a root-owned directory or an
+existing link in the chosen directory is refused; remove it or pick
+another directory and re-run. The result is verified by running the
+linked `thatch --version`.
+
+When setup runs without a terminal (scripts, CI, piped output), the
+offer is skipped and one hint line is printed instead: run
+`/thatch/install-cli` in a session, or link the stable copy yourself
+with `ln -s <configHome>/thatch/bin/thatch <dir>/thatch`.
+
 Upgrading a hooks-regime install: update the package with
 `npm update -g @jeffober/thatch` (or `npm update @jeffober/thatch` in the
 project, for a project-local install), then re-run the setup command to
@@ -282,6 +309,9 @@ repo's `.cursor/skills/`; `--global` installs them to `~/.cursor/skills/`.
 
 As with Claude Code, `--skills-only` refreshes just the skill files and
 skips the MCP config, instructions, and hooks.
+
+Setup creates the stable copy and offers the PATH link exactly as
+described for Claude Code above.
 
 Cursor uses a flat hooks format (`{version, hooks:{event:[{command}]}}`)
 and `--json` output for hook commands. The recorded MCP command and hook

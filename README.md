@@ -104,6 +104,20 @@ Requires Node.js >= 22.13 or Bun >= 1.4.2 on PATH (the same runtime
 pick as Claude Code: the `thatch` launcher tries node first if it has
 `node:sqlite`, then bun).
 
+A `thatch setup` run for Claude Code or Cursor also readies the CLI
+for terminal use. Setup creates the stable copy itself, so you do not
+need to start a session first:
+
+```text
+<configHome>/thatch/bin/thatch
+```
+
+In an interactive terminal, setup then offers to link that copy onto
+your PATH - press Enter for `$HOME/bin`, or name any directory
+(`$HOME/.local/bin` is the other suggestion). Without a terminal it
+prints a hint instead: run `/thatch/install-cli` in a session, or link
+the stable path manually.
+
 **NixOS / Nix** - the flake bundles Bun, so there is no global install
 and no node or bun on PATH. The embedding model (the model that powers
 memory search) still downloads once at first use, as on other installs:

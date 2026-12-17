@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, readlinkSync, readdirSync, renameSync, statSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, readdirSync, renameSync, statSync, symlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { compareSemver } from "./version-check";
 
 /**
@@ -175,4 +175,131 @@ export function maintainStableCliSymlink(
   symlinkSync(target, staged);
   renameSync(staged, linkPath);
   return linkPath;
+}
+
+/**
+ * True when dir is an entry of a colon-split PATH - by exact entry or by
+ * resolved path, so a PATH carrying `/home/u/bin` matches both that string
+ * and `~/bin`-style spellings of the same directory. Empty entries (a bare
+ * `::` segment, meaning "the current directory") never match: a relative
+ * directory is not a sensible link target.
+ */
+export function isDirOnPath(dir: string, pathEnv: string): boolean {
+  const want = resolve(dir);
+  return pathEnv.split(":").some((entry) => entry.length > 0 && (entry === dir || resolve(entry) === want));
+}
+
+/**
+ * True when the path exists and is owned by root. A missing directory reads
+ * as not root-owned because the offer creates it as the running user (plain
+ * mkdir, never sudo), which makes it user-owned by construction.
+ */
+export function isRootOwned(path: string): boolean {
+  try {
+    return statSync(path).uid === 0;
+  } catch {
+    return false;
+  }
+}
+
+export type CliPathOfferResult = "existing" | "no-stable" | "declined" | "refused" | "linked" | "verify-failed";
+
+/**
+ * Everything the PATH-link offer touches, injected so the flow runs in
+ * tests without a terminal. The setup command passes the real versions:
+ * a readline question over its own stdin/stdout, `which` for the
+ * already-on-PATH probe, and a spawnSync `--version` runner.
+ */
+export interface CliPathOfferDeps {
+  /** The stable symlink to link from (<configHome>/thatch/bin/thatch). */
+  stableLink: string;
+  /** The user's PATH, colon-joined. */
+  pathEnv: string;
+  /** The user's home directory (where the suggested defaults live). */
+  home: string;
+  /** Resolves a bare `thatch` on PATH; null when nothing resolves. */
+  whichThatch: () => string | null;
+  /** True when the path exists and is root-owned (see isRootOwned). */
+  rootOwned: (path: string) => boolean;
+  /** One interactive question; resolves with the user's typed line. */
+  ask: (prompt: string) => Promise<string>;
+  /** Report lines (stdout, or the --mcp-json stderr detour). */
+  say: (line: string) => void;
+  /** Runs `<linkPath> --version`; returns the version, or null when it fails. */
+  verify: (linkPath: string) => string | null;
+}
+
+/**
+ * The interactive PATH-link offer `thatch setup --claude`/`--cursor` makes
+ * after a full install: ask whether to link the CLI, ask where, then link
+ * the stable symlink into the chosen directory and verify it. The safety
+ * rules are the /thatch/install-cli command's rules
+ * (artifacts/commands/install-cli.md) in code, so the offer and the command
+ * share one source of truth:
+ *
+ * - an existing `thatch` anywhere on PATH (npm -g, nix, a dev checkout) is
+ *   never clobbered - the offer is skipped with a note instead
+ * - an existing <dir>/thatch entry is never overwritten
+ * - root-owned directories are refused; a missing directory is created as
+ *   the running user (never with sudo)
+ * - a directory missing from PATH still links, with the export line shown
+ *   for the user to add to their shell rc themselves
+ *
+ * The suggested defaults are $HOME/bin first, then $HOME/.local/bin; an
+ * empty answer takes the first.
+ */
+export async function offerCliPathLink(deps: CliPathOfferDeps): Promise<CliPathOfferResult> {
+  const existing = deps.whichThatch();
+  if (existing) {
+    deps.say(`thatch is already on PATH at ${existing} - an existing install is never clobbered, so the CLI link offer is skipped.`);
+    return "existing";
+  }
+  // runnableStat follows the symlink to the cached binary, so this checks
+  // the stable link's target: file, exec bit, not the pre-0.6 launcher.
+  if (!runnableStat(deps.stableLink)) {
+    deps.say(`No cached thatch install to link yet; the plugin creates ${deps.stableLink} on its first load after an install.`);
+    return "no-stable";
+  }
+  const yesNo = (await deps.ask("Put the thatch CLI on your PATH? [Y/n] ")).trim().toLowerCase();
+  if (yesNo === "n" || yesNo === "no") return "declined";
+
+  const firstDefault = join(deps.home, "bin");
+  const secondDefault = join(deps.home, ".local", "bin");
+  const typed = (await deps.ask(`Directory to link into (${firstDefault} is the default; ${secondDefault} works too): `)).trim();
+  const dir = expandTilde(typed.length > 0 ? typed : firstDefault, deps.home);
+
+  if (deps.rootOwned(dir)) {
+    deps.say(`Refusing to link into ${dir}: it is root-owned. Pick a directory you own.`);
+    return "refused";
+  }
+  const linkPath = join(dir, "thatch");
+  if (existsSync(linkPath)) {
+    deps.say(`Refusing to overwrite the existing ${linkPath}. Remove it yourself if it is stale, then re-run setup.`);
+    return "refused";
+  }
+  mkdirSync(dir, { recursive: true });
+
+  if (!isDirOnPath(dir, deps.pathEnv)) {
+    deps.say(`${dir} is not on your PATH - thatch will not work in a terminal until it is.`);
+    deps.say("Add this line to your shell rc yourself (setup never edits it):");
+    deps.say(`  export PATH="${dir}:$PATH"`);
+  }
+
+  symlinkSync(deps.stableLink, linkPath);
+
+  const version = deps.verify(linkPath);
+  if (version === null) {
+    deps.say(`Linked ${deps.stableLink} to ${linkPath}, but ${linkPath} --version failed - check that node >= 22.13 or bun >= 1.4.2 is on PATH.`);
+    return "verify-failed";
+  }
+  deps.say(`Linked ${deps.stableLink} to ${linkPath} (thatch ${version}).`);
+  deps.say("The link tracks the plugin install: a plugin update refreshes the CLI together with the plugin on the next load.");
+  return "linked";
+}
+
+/** `$HOME`-relative spellings (`~`, `~/bin`) resolve against the user's home. */
+function expandTilde(dir: string, home: string): string {
+  if (dir === "~") return home;
+  if (dir.startsWith("~/")) return join(home, dir.slice(2));
+  return dir;
 }

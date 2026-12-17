@@ -4,13 +4,34 @@
  * Was a case of bin/thatch's switch before the registry replaced it.
  */
 import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { createInterface } from "node:readline/promises";
 import { setupClaudeCode, setupClaudePluginRegime, setupCursor, setupSkillsOnly, registerClaudeMcpServer, thatchMcpServerEntry, claudeVersionSupportsMods, claudeVersionOutput, type OtherScopeSkills } from "../../setup";
 import { writeRegimeMarker, readRegimeMarker, clearRegimeMarker } from "../../version-check";
 import { installSkills, type InstallReport } from "../../skills";
 import { installCommandsToDir, opencodeCommandDefs } from "../../commands";
+import { maintainStableCliSymlink, stableCliPaths, offerCliPathLink, isRootOwned } from "../../cli-bin";
 import { projectDir } from "../context";
 import { which } from "../../runtime-ops";
 import type { Subcommand } from "../types";
+
+// The real interactive ask for the PATH-link offer: one readline interface
+// over the setup process's own stdin/stdout, closed by the caller when the
+// offer is done. The offer runs from the user's terminal, so the answers
+// come from a real interactive session.
+function askOverStdio(): { ask: (prompt: string) => Promise<string>; close: () => void } {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  return { ask: (prompt) => rl.question(prompt), close: () => rl.close() };
+}
+
+// Verification runs the linked binary itself: a passing --version means the
+// launcher found a capable runtime (node >= 22.13 or bun >= 1.4.2) on the
+// user's PATH, which is the whole point of the link.
+function verifyThatchVersion(linkPath: string): string | null {
+  const res = spawnSync(linkPath, ["--version"], { encoding: "utf8", timeout: 30_000 });
+  return res.status === 0 ? (res.stdout ?? "").trim() : null;
+}
 
 export const setup: Subcommand = {
   name: "setup",
@@ -172,6 +193,27 @@ export const setup: Subcommand = {
     // keeps the PATH-first name: its feature set is the global install's,
     // and a bare name survives updates.
 
+    // THE EAGER STABLE SYMLINK: setup runs the same maintenance a plugin
+    // load does, so <configHome>/thatch/bin/thatch exists the moment setup
+    // finishes instead of waiting for the first plugin load. Idempotent,
+    // best effort like the load path; no cached candidate means nothing is
+    // created. --mcp-json is excluded because its contract is that nothing
+    // is written to disk.
+    const configHome = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
+    let stableLinkPath: string | null = null;
+    if (!mcpJson) {
+      try {
+        stableLinkPath = maintainStableCliSymlink(configHome);
+      } catch (err) {
+        console.error(`[thatch] stable CLI symlink maintenance failed: ${err}`);
+      }
+    }
+    // Full-install reports name the link; the narrowed modes
+    // (--skills-only, --commands-only) maintain it silently.
+    const printCliLink = () => {
+      if (stableLinkPath) say(`  CLI link:      ${stableLinkPath}`);
+    };
+
     // Shared reporting: where skills went and what the pass did, so an
     // idempotent re-run still tells the user something true. Closes over
     // `say`, so every setup path follows the --mcp-json stderr routing.
@@ -259,6 +301,7 @@ export const setup: Subcommand = {
         say(`Thatch plugin regime installed for Claude Code (${isGlobal ? "global" : "project-local"}).`);
         say("");
         say(`  Plugin dir:    ${result.pluginDir}`);
+        printCliLink();
         printSkills(setupSkillsOnly("claude", isGlobal, dir));
         say("");
         for (const d of result.deactivated) say(`  Deactivated:   ${d}`);
@@ -296,6 +339,7 @@ export const setup: Subcommand = {
         }
         say(`  Instructions:  ${result.claudeMd}`);
         say(`  Hooks:         ${result.settings}`);
+        printCliLink();
         printSkills(result);
         if (result.commands.length > 0) {
           say(`  Commands:      ${result.commands.length} written (${result.commands.map((p) => p.split("/").pop()).join(", ")})`);
@@ -341,9 +385,42 @@ export const setup: Subcommand = {
         say(`  MCP config:    ${result.mcpConfig}`);
         say(`  Instructions:  ${result.agentsMd}`);
         say(`  Hooks:         ${result.hooks}`);
+        printCliLink();
         printSkills(result);
         say("");
         say("Restart Cursor for the changes to take effect.");
+      }
+    }
+
+    // THE PATH-LINK OFFER: after a full install, offer to link the stable
+    // CLI onto the user's PATH. setup runs from the user's real terminal,
+    // so the offer sees their actual shell PATH (not a stripped host env).
+    // Both claude regimes and the cursor full install share this flow. The
+    // opencode regime needs none of this: it self-syncs on load and has
+    // the in-session /thatch/install-cli command. Without a terminal
+    // (scripts, CI, piped runs) the offer is skipped with a one-line hint.
+    if ((isClaude || isCursor) && !skillsOnly && !customSkillsDir && !customCommandsDir && !mcpJson) {
+      const { linkPath } = stableCliPaths(configHome);
+      if (process.stdin.isTTY) {
+        const io = askOverStdio();
+        try {
+          await offerCliPathLink({
+            stableLink: linkPath,
+            pathEnv: process.env.PATH ?? "",
+            home: homedir(),
+            whichThatch: () => which("thatch"),
+            rootOwned: isRootOwned,
+            ask: io.ask,
+            say,
+            verify: verifyThatchVersion,
+          });
+        } catch (err) {
+          console.error(`[thatch] CLI PATH-link offer failed: ${err instanceof Error ? err.message : err}`);
+        } finally {
+          io.close();
+        }
+      } else {
+        say(`To put the CLI on your PATH, run /thatch/install-cli in a session, or link ${linkPath} onto your PATH manually.`);
       }
     }
 

@@ -277,12 +277,21 @@ dangling link. `/thatch/install-cli` (see
 [commands.md](commands.md)) links this stable path onto the user's PATH,
 so a plugin update refreshes the user's CLI on the next load.
 
+Setup runs the same maintenance eagerly (every run except `--mcp-json`,
+which writes nothing to disk), so the link exists the moment `thatch
+setup` finishes instead of waiting for the first plugin load. After a
+full `--claude`/`--cursor` install, the setup command also offers to
+link the stable path onto the user's PATH (`offerCliPathLink`, same
+module - the `/thatch/install-cli` command's safety rules in code, I/O
+injected for testability; skipped for a one-line hint without a TTY).
+See [setup.md](setup.md).
+
 ## Source files
 
 - `bin/thatch` — the sh shim: picks the runtime (probed node over dist, then bun)
 - `bin/thatch.ts` — the dispatcher: argv resolution, help and version forms, DB lifecycle
 - `src/cli/` — the registry, the `Subcommand`/`FlagSpec`/`SubUsage` types, the shared help renderer, arg helpers, and the per-group command modules under `src/cli/commands/`
-- `src/cli-bin.ts` — the stable CLI symlink maintenance (see the section above)
+- `src/cli-bin.ts` — the stable CLI symlink maintenance and the setup PATH-link offer (see the section above)
 - `src/doctor.ts` — the doctor's check engine (see [doctor.md](doctor.md))
 - `bin/release` — release helper (bash, separate from the main CLI)
 
