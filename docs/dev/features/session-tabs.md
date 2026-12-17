@@ -206,6 +206,16 @@ in every window showing one (windows not showing it no-op silently). Close
 is TAB-LEVEL: the session survives, the strip's reopen stack can restore
 it, and chat history is untouched.
 
+The tool's ack words the close as REQUESTED, never delivered: the emit is a
+receipt-less publish on an ephemeral event (bus.publish forwards to the TUI
+over the ordinary SSE feed), so a TUI that was reconnecting (an SSE gap or a
+plugin hot-reload window drops ephemeral events; nothing replays them), or
+absent entirely, silently never acts. The ack states this and names the
+recovery (re-run the tool). Observed live 2026-12-17: an acked close whose
+event never reached the TUI; a second identical emit, seconds later, closed
+the tab. The pump's death bookkeeping, by contrast, rides the publish
+itself - it runs even when no TUI receives the event.
+
 Two consumers ride the event: the death-detection machinery
 (generalized-session-heartbeat) treats a tool-initiated close as a
 CONFIRMED close - the closed session's watchers cancel immediately instead

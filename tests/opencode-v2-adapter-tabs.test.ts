@@ -297,6 +297,11 @@ describe("opencode v2 adapter", () => {
       ]);
       expect(result).toContain("Tab close requested");
       expect(result).toContain("ses_subordinate");
+      // Ack honesty: the emit is a receipt-less publish on an ephemeral
+      // event, so the ack must hedge delivery (and name the recovery)
+      // instead of promising the tab closed.
+      expect(result).toContain("best-effort");
+      expect(result).not.toContain("The tab closes in windows showing it");
     } finally {
       db.close();
     }

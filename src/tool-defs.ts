@@ -3935,8 +3935,18 @@ const sessionTabCloseDef: ToolDef = {
     await ctx.sessionTabHost.closeTab({ sessionID: target.sessionID, chatName: target.chatName });
     return [
       `Tab close requested for ${target.chatName ? `${target.chatName} (${target.sessionID})` : target.sessionID}.`,
-      "The tab closes in windows showing it (the session itself is untouched -",
-      "the user can reopen the tab). Cross-session chat history is unaffected.",
+      // The emit is a fire-and-forget publish on an ephemeral rpc event: the
+      // daemon bus has no delivery receipt, so a TUI that was reconnecting
+      // (SSE gap, plugin hot-reload window, or not running) silently drops
+      // the close. State what actually happened and the recovery, instead of
+      // promising the tab closed (observed live 2026-12-17: an acked close
+      // whose event never reached the TUI; the sibling tab-open tool already
+      // words its ack this way).
+      "The close rides a best-effort event to the TUI: if the tab is still open",
+      "after a few seconds, the event was dropped (the TUI was reconnecting,",
+      "reloading plugins, or not running) - re-run this tool.",
+      "The session itself is untouched (the user can reopen the tab);",
+      "cross-session chat history is unaffected.",
     ].join("\n");
   },
 };
