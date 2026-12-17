@@ -122,8 +122,14 @@ directly - name each surface and its verdict:
 - Tests: added/updated, what they cover
 - QA: qa-auto pass/fail, use case added/updated/imported
 - Docs: two-tier written, cold-read verdict (N findings, M fixed, K
-  declined with reasons)
+  declined with reasons). State the cold read RAN; verifying the docs'
+  claims against source is evidence-checking, not a cold read, and must
+  not be reported as one.
 - Isolation: audit clean / not applicable
-- Self-review: N findings found, M fixed, K declined with reasons
+- Self-review: state WHICH form ran - the full lens battery (the
+  structured thatch-code-review fan-out) or an inline pass - stated
+  plainly. A skipped battery is reported as skipped, never folded into
+  a green-sounding line. Then N findings found, M fixed, K declined
+  with reasons
 
 A report that does not name the surfaces is not a report; it is a claim.

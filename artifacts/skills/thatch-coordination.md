@@ -59,6 +59,18 @@ task complete or report to the user:
    the file).
 3. Only then mark the task done and say so.
 
+A green-sounding report line can mask a skipped gate. A subordinate can
+rename a partial pass into the report format — an inline two-lens review
+reported as the self-review, evidence-checking the docs' claims reported
+as the cold read — and the done-report reads identically to a
+fully-gated one. Before presenting a subordinate's work for a merge
+call, probe each named gate by name: did the structured review battery
+run in full, or a lighter substitute? Did the editorial cold read
+actually run on the touched docs? Label every surface in your
+presentation verified-by-you versus reported-by-the-subordinate, and
+never present a merge call on gate evidence you have not independently
+confirmed or had the subordinate explicitly confirm in full.
+
 ## Authority and escalation
 
 The user outranks everything. Your instructions carry accepted priority with
