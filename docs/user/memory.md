@@ -34,13 +34,39 @@ store when recalling.
 | Tool | What it does |
 |------|-------------|
 | `thatch_memory_remember` | Save a memory with a label and content. The label may be omitted - it is derived from the content's first heading or line. Content is required in practice: a call without it saves nothing and returns guidance naming the missing `content` parameter. Optional: branch (an empty string, as when a script reads a detached HEAD, saves unscoped - the same as omitting it), confidence (1-10), archived flag, overwrite. |
-| `thatch_memory_recall` | Semantic search across stores. Returns matching memories with similarity scores. |
+| `thatch_memory_recall` | Semantic search across stores. Returns matching memories with similarity scores. When the embedding model cannot load, it falls back to lexical matching with no scores (see "When the embedding model cannot load" below). |
 | `thatch_memory_list` | List all memories in a store (metadata only, no content). |
 | `thatch_memory_show` | Show full content of a single memory by its exact, full label. A call without the label returns guidance pointing at `thatch_memory_list`/`thatch_memory_recall` for finding labels; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. |
 | `thatch_memory_forget` | Delete a memory by its exact, full label. A call without the label returns guidance pointing at `thatch_memory_list`/`thatch_memory_recall` for finding labels; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. Deleting also leaves a guard: creating a memory with the same content is held (see Deleted memories are guarded below). |
 | `thatch_store_list` | List all active stores. |
 | `thatch_find_duplicates` | Surface pairs of memories with suspiciously similar content. |
 | `thatch_dedup_mark_checked` | Record a verdict for a reviewed pair so it stops being re-reported. |
+
+## When the embedding model cannot load
+
+Thatch runs on two kinds of hosts. The opencode plugin runs inside
+opencode, which is built on Bun, and the embedding model always loads
+there. The MCP hosts (Claude Code and Cursor) start a separate server
+process; on some installs that process runs under Node, where the
+component that runs the embedding model may be unavailable. When the
+model cannot load, the tools degrade instead of crashing, and the agent
+sees a warning line in the tool result - it is not hidden from you: the
+result text appears in your session the same way every tool result
+does.
+
+- `thatch_memory_recall` answers with lexical matching (case-insensitive
+  substring matches over memory labels and content) instead of semantic
+  search. Lexical results carry no similarity scores, and each line is
+  marked `[lexical]`. The first line of the result says "embedding
+  model unavailable under this runtime; lexical search only".
+- Write and delete tools (`thatch_memory_remember` and its siblings for
+  predictions, behaviors, and drafting-voice rules) fail with a
+  one-line error naming what was not saved, and nothing is written: a
+  memory saved without its embedding would be invisible to semantic
+  search. The content is not stored anywhere else - retry the same
+  call once the model loads again.
+- `thatch_prediction_query` and `thatch_locutus_query` have no lexical
+  fallback, so they return a one-line "search is unavailable" message.
 
 ## Configuration
 
@@ -60,9 +86,11 @@ store when recalling.
 - Embeddings are local (bge-small-en-v1.5). Quality is good for
   code-related content but not state-of-the-art compared to large
   API-based models.
-- There is no full-text search. Recall is semantic only (cosine on
-  embeddings). If you need exact string matching, use the agent's
-  grep or read tools.
+- There is no full-text search of your own. Recall is semantic only
+  (cosine on embeddings). The one exception is the degraded mode above:
+  when the embedding model cannot load, recall falls back to exact
+  substring matching. If you need exact string matching at other times,
+  use the agent's grep or read tools.
 - Memories are not versioned. Updating a memory with `overwrite: true`
   replaces the content and embedding; the old content is gone for good,
   with no history to recover it from.

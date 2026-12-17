@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ThatchDB, DedupCandidate, MemoryRow, PredictionDedupCandidate } from "./db";
 import { DEDUP_PAIR_THRESHOLD } from "./db";
-import type { EmbeddingModel } from "./embeddings";
+import { EmbeddingUnavailableError, type EmbeddingModel } from "./embeddings";
 import { MEMORY_DISPLAY_STAMP } from "./extraction";
 import {
   ALERT_EVENT_KINDS,
@@ -71,6 +71,39 @@ const LOCUTUS_SIGNAL_VALUES = new Set(["confirm", "disconfirm", "soft", "create"
 function resolveStore(args: Record<string, unknown>, ctx: CoreContext): string {
   const store = (args.store as string) || ctx.defaultStore;
   return store === "unknown" ? "global" : store;
+}
+
+/**
+ * First line of an unknown error value: the tool and CLI surfaces render
+ * ONE line for an embedding failure, never a multi-line runtime message.
+ */
+function firstErrorLine(err: unknown): string {
+  return (err instanceof Error ? err.message : String(err)).split("\n")[0];
+}
+
+/**
+ * The degraded-runtime boundary for embedding calls on tool paths,
+ * mirroring the CLI's boundary (src/cli/commands/memory.ts): a
+ * model-load failure - any cause; under node the known one is
+ * onnxruntime-web's blob: URL vs the ESM loader - must never surface as
+ * a raw runtime stack.
+ *
+ * - WRITE paths have no degraded mode: a row stored without its vector
+ *   can never be recalled semantically, so embedOrFail rethrows as one
+ *   clean line naming what was not saved. The MCP server renders it as
+ *   isError: true (the CLI's catch adds its own "error: " prefix for
+ *   non-boundary throws and passes EmbeddingUnavailableError through).
+ * - READ paths catch the same failure themselves and degrade (memory_
+ *   recall falls back to ThatchDB.lexicalSearch) or return a calm
+ *   unavailable line (prediction_query, locutus_query) - they need the
+ *   result body, so they wrap their own calls.
+ */
+async function embedOrFail<T>(embed: () => Promise<T>, notSaved: string): Promise<T> {
+  try {
+    return await embed();
+  } catch (err) {
+    throw new EmbeddingUnavailableError(`${notSaved} (${firstErrorLine(err)})`);
+  }
 }
 
 /**
@@ -723,7 +756,7 @@ const rememberDef: ToolDef = {
       }
     }
     content = `# ${label}\n\n${content}`;
-    const embedding = await ctx.model.passageEmbed(content);
+    const embedding = await embedOrFail(() => ctx.model.passageEmbed(content), "the memory was not saved");
 
     const similar = ctx.db.findSimilar(store, embedding, {
       excludeSlug: ctx.db.slugify(label),
@@ -783,7 +816,31 @@ const recallDef: ToolDef = {
       : [ctx.defaultStore, "global"];
     const limit = (args.limit as number) ?? 10;
 
-    const queryEmbedding = await ctx.model.queryEmbed(args.query as string);
+    let queryEmbedding: Float32Array;
+    try {
+      queryEmbedding = await ctx.model.queryEmbed(args.query as string);
+    } catch (err) {
+      // Degraded read path, mirroring the CLI search boundary: under a
+      // runtime where the embedding backend cannot load (node's ESM
+      // loader vs onnxruntime-web's blob: URL is the known cause) the
+      // query is still answerable lexically. The warning rides IN the
+      // result text so the session and its user see the degraded mode.
+      const rows = ctx.db.lexicalSearch(stores, args.query as string, {
+        limit,
+        branch: args.branch as string | undefined,
+        includeArchived: args.includeArchived as boolean | undefined,
+      });
+      const warning = "warning: embedding model unavailable under this runtime; lexical search only";
+      if (rows.length === 0) return withMemoryCaveat(`${warning}\n\nNo matching memories found.`);
+      const body = rows
+        .map((r) => {
+          const branch = r.branch != null ? ` branch:${r.branch}` : "";
+          const conf = r.confidence ? ` c:${r.confidence}` : "";
+          return `[lexical] [${r.store}${branch}${conf}] ${r.label}`;
+        })
+        .join("\n");
+      return withMemoryCaveat(`${warning}\n${body}`);
+    }
     // No relevance floor by design (weak matches still rank), so the total
     // is every scored row - "scored memories", not "matches". The line
     // fires only when the corpus outruns the limit; on a small store it
@@ -1211,7 +1268,15 @@ const predictionQueryDef: ToolDef = {
     const stores = args.store
       ? [args.store as string]
       : [ctx.defaultStore, "global"];
-    const embedding = await ctx.model.queryEmbed(context);
+    let embedding: Float32Array;
+    try {
+      embedding = await ctx.model.queryEmbed(context);
+    } catch (err) {
+      // No lexical surface exists for prediction matchers, so there is no
+      // degraded answer - return the calm unavailable line instead of a
+      // raw runtime stack (the session_search pattern).
+      return `Prediction search is unavailable: ${firstErrorLine(err)}.`;
+    }
     // Threshold decides relevance across ALL matchers; a cap-then-filter
     // order hides most of them on dense stores. The item cap below only
     // bounds the response size.
@@ -1299,8 +1364,8 @@ const predictionUpdateDef: ToolDef = {
         `signal parameter (already "${signal}"). Re-call with a description of the decision context in matcher.`;
     }
 
-    const matcherEmbed = await ctx.model.passageEmbed(matcherText);
-    const predEmbed = await ctx.model.passageEmbed(predictionText);
+    const matcherEmbed = await embedOrFail(() => ctx.model.passageEmbed(matcherText), "the prediction was not saved");
+    const predEmbed = await embedOrFail(() => ctx.model.passageEmbed(predictionText), "the prediction was not saved");
 
     // All read-modify-write mutations run inside a transaction so a
     // failure mid-sequence (FK violation, I/O error) rolls back the
@@ -1456,7 +1521,7 @@ const predictionDeleteDef: ToolDef = {
     }
 
     const store = resolveStore(args, ctx);
-    const predEmbed = await ctx.model.passageEmbed(statementText);
+    const predEmbed = await embedOrFail(() => ctx.model.passageEmbed(statementText), "the prediction was not deleted");
     const prediction = ctx.db.findNearestPrediction(store, predEmbed, PREDICTION_DEDUP_COSINE);
     if (!prediction) return `No prediction matching "${statementText}" found in "${store}".`;
     const deleted = ctx.db.deletePrediction(prediction.id);
@@ -1617,8 +1682,8 @@ const behaviorCodifyDef: ToolDef = {
         `signal. Re-call with a description of when the rule applies in situation.`;
     }
 
-    const matcherEmbed = await ctx.model.passageEmbed(situationText);
-    const behaviorEmbed = await ctx.model.passageEmbed(behaviorText);
+    const matcherEmbed = await embedOrFail(() => ctx.model.passageEmbed(situationText), "the behavior was not saved");
+    const behaviorEmbed = await embedOrFail(() => ctx.model.passageEmbed(behaviorText), "the behavior was not saved");
 
     return ctx.db.transaction(() => {
       // Cross-store dedup: same rationale as prediction_update. The
@@ -1688,7 +1753,7 @@ const behaviorFeedbackDef: ToolDef = {
     const relevant = args.relevant as boolean;
     const contextText = args.context as string;
 
-    const resolved = await resolveBehaviorForFeedback(ctx, store, behaviorText);
+    const resolved = await embedOrFail(() => resolveBehaviorForFeedback(ctx, store, behaviorText), "the feedback was not recorded");
     if (!resolved) {
       return (
         `No behavior matching "${behaviorText}" found in any of ${dedupScanStores(store).join(", ")} ` +
@@ -1761,7 +1826,7 @@ const behaviorDeleteDef: ToolDef = {
   async execute(args, ctx) {
     const store = resolveStore(args, ctx);
     const statementText = args.statement as string;
-    const resolved = await resolveBehaviorForFeedback(ctx, store, statementText);
+    const resolved = await embedOrFail(() => resolveBehaviorForFeedback(ctx, store, statementText), "the behavior was not deleted");
     if (!resolved) {
       return (
         `No behavior matching "${statementText}" found in any of ${dedupScanStores(store).join(", ")} ` +
@@ -1826,7 +1891,15 @@ const locutusQueryDef: ToolDef = {
       return "No context provided - pass the drafting surface to match in the context parameter " +
         "(e.g. \"drafting a PR description\"). This tool's key is context, not query.";
     }
-    const embedding = await ctx.model.queryEmbed(context);
+    let embedding: Float32Array;
+    try {
+      embedding = await ctx.model.queryEmbed(context);
+    } catch (err) {
+      // No lexical surface exists for locutus matchers - the calm
+      // unavailable line, not a raw runtime stack (the prediction_query
+      // pattern).
+      return `Locutus rule search is unavailable: ${firstErrorLine(err)}.`;
+    }
     // Threshold decides relevance across ALL matchers; the item cap below
     // only bounds the response size (the prediction_query contract).
     const matchers = ctx.db.findLocutusMatchers(["global"], embedding, { threshold: locutusQueryThreshold() });
@@ -1908,8 +1981,8 @@ const locutusUpdateDef: ToolDef = {
         `signal parameter (already "${signal}"). Re-call with a description of the drafting surface in matcher.`;
     }
 
-    const matcherEmbed = await ctx.model.passageEmbed(matcherText);
-    const ruleEmbed = await ctx.model.passageEmbed(ruleText);
+    const matcherEmbed = await embedOrFail(() => ctx.model.passageEmbed(matcherText), "the rule was not saved");
+    const ruleEmbed = await embedOrFail(() => ctx.model.passageEmbed(ruleText), "the rule was not saved");
 
     // Single deferred transaction (the prediction_update pattern): the
     // read-modify-write sequence either lands whole or not at all. The
@@ -2041,7 +2114,7 @@ const locutusDeleteDef: ToolDef = {
         `(locutus_list shows ids).`;
     }
 
-    const ruleEmbed = await ctx.model.passageEmbed(ruleText);
+    const ruleEmbed = await embedOrFail(() => ctx.model.passageEmbed(ruleText), "the rule was not deleted");
     const row = ctx.db.findNearestLocutusRule("global", ruleEmbed, LOCUTUS_DEDUP_COSINE);
     if (!row) return `No locutus rule matching "${ruleText}" found in "global".`;
     const deleted = ctx.db.deleteLocutusRule(row.id);

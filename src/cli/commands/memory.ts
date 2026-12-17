@@ -4,7 +4,7 @@
  * bodies are the same dispatch logic, with the shared DB and store
  * resolution arriving in CliContext instead of module scope.
  */
-import { createEmbeddingModel, DEFAULT_EMBEDDING_MODEL } from "../../embeddings";
+import { createEmbeddingModel, DEFAULT_EMBEDDING_MODEL, EmbeddingUnavailableError } from "../../embeddings";
 import { MEMORY_DISPLAY_STAMP } from "../../extraction";
 import { printCommandHelp } from "../help";
 import { flagShaped, type Subcommand } from "../types";
@@ -261,6 +261,12 @@ export const remember: Subcommand = {
         { db: ctx.db, model, defaultStore: projectStore },
       );
     } catch (err) {
+      if (err instanceof EmbeddingUnavailableError) {
+        // The tool-defs write boundary already rendered the full sentence
+        // ("the memory was not saved (...)"); pass it through unwrapped.
+        console.error(`error: ${err.message}`);
+        process.exit(1);
+      }
       // A failed embed surfaces here as a throw from the write path. There
       // is no degraded mode for a write - a memory stored without its
       // vector can never be recalled semantically - so: clean one-line

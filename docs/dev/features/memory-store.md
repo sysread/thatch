@@ -88,6 +88,38 @@ The "global" store always exists — it is inserted at schema init (`INSERT OR I
   `dispose` hook releases them at shutdown. All release paths are
   best-effort and never throw.
 
+### The degraded-runtime boundary (model-load failure)
+
+Under node >= 24, onnxruntime-web's ESM build cannot load (its wasm
+session goes through a `blob:` URL the node ESM loader rejects), so the
+first embed on a tool path throws. The boundary treats ANY throw from an
+embedding call as the model being unavailable - no runtime sniffing.
+
+- WRITE tools (memory_remember, prediction_update, prediction_delete,
+  behavior_codify, behavior_feedback, behavior_delete, locutus_update,
+  locutus_delete) wrap their embeds in `embedOrFail`
+  (src/tool-defs.ts), which rethrows as `EmbeddingUnavailableError`
+  (src/embeddings.ts) carrying one clean line: "the memory was not
+  saved (...)", "the prediction was not saved (...)", and so on. There
+  is no degraded write: a row stored without its vector can never be
+  recalled semantically. The MCP server renders the line as an
+  isError result; the CLI's remember catch passes the class through
+  unwrapped (other throws keep its own wrapping).
+- READ tools decide per surface. `memory_recall` catches the failure
+  and falls back to `ThatchDB.lexicalSearch` (substring over label and
+  content, branch and archived filters mirrored from the semantic
+  path), with the warning line "embedding model unavailable under this
+  runtime; lexical search only" riding in the result text.
+  `prediction_query` and `locutus_query` have no lexical surface, so
+  they return their calm "search is unavailable" line instead.
+- The CLI splits along the same boundary (src/cli/commands/memory.ts):
+  `search` degrades lexically, `remember` fails clean.
+
+`THATCH_MODEL=fail` selects `FailingEmbeddingModel` (src/embeddings.ts),
+a model whose load always throws - the hermetic stand-in that drives the
+degraded-path tests (tests/mcp-embedding-degrade.test.ts,
+tests/cli-search-lexical-fallback.test.ts) and QA UC-163 end to end.
+
 ### The shared embedding daemon (MCP paths)
 
 On Claude Code, every session runs its own `thatch mcp` process, and each
@@ -326,7 +358,7 @@ agents use (see [cli.md](cli.md)):
 | File | Responsibility |
 |------|---------------|
 | `src/db.ts` | SQLite schema, CRUD for entries and stores, brute-force cosine search (`search` vs. `recall`), dedup verdict tracking, prediction and behavior tables |
-| `src/embeddings.ts` | `BgeEmbeddingModel` (lazy-load, query/passage embed, mean pooling, L2 normalization) and `MockEmbeddingModel` for tests |
+| `src/embeddings.ts` | `BgeEmbeddingModel` (lazy-load, query/passage embed, mean pooling, L2 normalization), `MockEmbeddingModel` and `FailingEmbeddingModel` for tests, and `EmbeddingUnavailableError` (the write boundary's rethrow type) |
 | `src/git.ts` | Detect repo identity (store name) from git remote; worktree-safe fallback chain |
 | `src/tool-defs.ts` | Tool definitions — single source of truth for all tools, including the six memory tools |
 | `bin/thatch` | CLI subcommands: `stores`, `list`, `show`, `forget`, `search`, `remember` |

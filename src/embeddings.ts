@@ -432,6 +432,15 @@ export class FailingEmbeddingModel implements EmbeddingModel {
 }
 
 /**
+ * Thrown when an embedding call fails on a tool write path - any cause,
+ * not just the known node wasm failure. The write boundaries in
+ * tool-defs.ts wrap it around the clean one-line "not saved" sentence;
+ * the CLI's catch treats it as already-rendered (no re-wrapping) and the
+ * MCP server's tools/call catch renders its message as the tool error.
+ */
+export class EmbeddingUnavailableError extends Error {}
+
+/**
  * The embedding factory: one name, one model implementation. Every
  * construction site that honors THATCH_MODEL builds through this - the
  * plugin, the MCP server, the daemon, and the CLI embed commands - so the

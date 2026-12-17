@@ -1163,21 +1163,35 @@ export class ThatchDB {
 
   /**
    * Case-insensitive substring search over label and content - the
-   * degraded path the CLI search falls back to when no embedding model is
-   * available (a runtime where the wasm backend cannot load). No scoring
-   * and no recall telemetry: these rows were found by text, not meaning.
-   * Newest-updated first, limit applied after the scan.
+   * degraded path the CLI search and the memory_recall tool fall back to
+   * when no embedding model is available (a runtime where the wasm
+   * backend cannot load). No scoring and no recall telemetry: these rows
+   * were found by text, not meaning. Newest-updated first, limit applied
+   * after the scan. The branch and archived filters mirror the semantic
+   * recall's semantics so a degraded answer never widens what the caller
+   * asked to search.
    */
-  lexicalSearch(stores: string[], query: string, opts?: { limit?: number }): MemoryRow[] {
+  lexicalSearch(
+    stores: string[],
+    query: string,
+    opts?: { limit?: number; branch?: string; includeArchived?: boolean },
+  ): MemoryRow[] {
     if (stores.length === 0) return [];
     const placeholders = stores.map(() => "?").join(", ");
+    const filters = [`store IN (${placeholders})`];
+    if (!opts?.includeArchived) filters.push("archived = 0");
+    const params: string[] = [...stores];
+    if (opts?.branch != null) {
+      filters.push("(branch IS NULL OR branch = ?)");
+      params.push(opts.branch);
+    }
     const rows = this.#db
       .query(
         `SELECT slug, store, label, content, NULL AS embedding, model, branch, confidence, archived, created_at, updated_at, recall_count, last_recalled_at
          FROM entries
-         WHERE store IN (${placeholders}) AND archived = 0`,
+         WHERE ${filters.join(" AND ")}`,
       )
-      .all(...stores) as MemoryRow[];
+      .all(...params) as MemoryRow[];
     const needle = query.toLowerCase();
     return rows
       .filter((r) => r.label.toLowerCase().includes(needle) || r.content.toLowerCase().includes(needle))
