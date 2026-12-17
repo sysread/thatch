@@ -5,7 +5,7 @@
  * registry replaced it. Every child opens its own SessionDB - the
  * CliContext's ThatchDB is the thatch store, not the opencode database.
  */
-import { resolveOpencodeDbPath, SessionDB, partToTimelineEntry, partToTranscriptEntries, partToFullJson, messageToFullJson } from "../../session-db";
+import { resolveOpencodeDbPath, SESSION_SCHEMA_UNSUPPORTED_MESSAGE, SessionDB, partToTimelineEntry, partToTranscriptEntries, partToFullJson, messageToFullJson } from "../../session-db";
 import { flagValue, parseTimeBound } from "../args";
 import { printCommandHelp } from "../help";
 import type { Subcommand } from "../types";
@@ -21,7 +21,13 @@ function openSessionDb(): SessionDB {
     );
     process.exit(1);
   }
-  return new SessionDB(path);
+  const db = new SessionDB(path);
+  if (db.schema === "unsupported") {
+    console.error(`error: ${SESSION_SCHEMA_UNSUPPORTED_MESSAGE}. The session\n` +
+      `commands read opencode's own session tables; ${path} has none.`);
+    process.exit(1);
+  }
+  return db;
 }
 
 const list: Subcommand = {
@@ -62,7 +68,7 @@ const get: Subcommand = {
   summary: "Full JSON of one part (a message piece; tool parts include their output) or one message with all its parts. Find ids with thatch session list or search",
   usage: () => ({
     synopsis: "thatch session get --id <part_id|msg_id>",
-    flags: [{ long: "--id", short: null, description: "A part id (part_...) or message id (msg_...)." }],
+    flags: [{ long: "--id", short: null, description: "A part id (prt_...) or message id (msg_...)." }],
   }),
   async run(args) {
     const db = openSessionDb();

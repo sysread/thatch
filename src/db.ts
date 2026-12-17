@@ -1162,6 +1162,30 @@ export class ThatchDB {
   }
 
   /**
+   * Case-insensitive substring search over label and content - the
+   * degraded path the CLI search falls back to when no embedding model is
+   * available (a runtime where the wasm backend cannot load). No scoring
+   * and no recall telemetry: these rows were found by text, not meaning.
+   * Newest-updated first, limit applied after the scan.
+   */
+  lexicalSearch(stores: string[], query: string, opts?: { limit?: number }): MemoryRow[] {
+    if (stores.length === 0) return [];
+    const placeholders = stores.map(() => "?").join(", ");
+    const rows = this.#db
+      .query(
+        `SELECT slug, store, label, content, NULL AS embedding, model, branch, confidence, archived, created_at, updated_at, recall_count, last_recalled_at
+         FROM entries
+         WHERE store IN (${placeholders}) AND archived = 0`,
+      )
+      .all(...stores) as MemoryRow[];
+    const needle = query.toLowerCase();
+    return rows
+      .filter((r) => r.label.toLowerCase().includes(needle) || r.content.toLowerCase().includes(needle))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .slice(0, opts?.limit ?? 10);
+  }
+
+  /**
    * Like search, but also counts every scored row at or above opts.minScore
    * BEFORE the limit slice. The recall nudge uses that count to say "top N
    * of M" instead of implying the capped list is the whole match set.

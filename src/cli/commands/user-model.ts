@@ -204,7 +204,12 @@ const importCmd: Subcommand = {
         console.error(`error: ${err.message}`);
         process.exit(1);
       }
-      throw err;
+      // A failed embed surfaces here as a throw from the re-embedding
+      // path. Clean one-line error, not a raw stack (the node runtime can
+      // have no usable wasm embedding backend).
+      const message = (err instanceof Error ? err.message : String(err)).split("\n")[0];
+      console.error(`error: user-model import failed (${message})`);
+      process.exit(1);
     }
   },
 };

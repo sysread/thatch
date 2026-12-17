@@ -394,6 +394,44 @@ export class MockEmbeddingModel implements EmbeddingModel {
 }
 
 /**
+ * The model name the embedding factory maps to FailingEmbeddingModel.
+ */
+export const FAILING_MODEL_NAME = "fail";
+
+/**
+ * The hermetic failure model behind THATCH_MODEL=fail: load() always
+ * throws, deterministically, with no network and no ONNX runtime. Test
+ * tier, like MockEmbeddingModel: it lets the degraded paths (the CLI's
+ * lexical-search fallback, clean-error exits) be exercised end to end
+ * without simulating a real runtime failure. Under node >= 24 the real
+ * failure this stands in for is onnxruntime-web's ESM wasm session, whose
+ * blob: URL node's ESM loader rejects (ERR_UNSUPPORTED_ESM_URL_SCHEME) -
+ * which is why the CLI callers must degrade instead of stack-dumping.
+ */
+export class FailingEmbeddingModel implements EmbeddingModel {
+  readonly loaded = false;
+  readonly name = FAILING_MODEL_NAME;
+
+  async load(): Promise<void> {
+    throw new Error("no available backend found (simulated model failure)");
+  }
+
+  async queryEmbed(_text: string): Promise<Float32Array> {
+    await this.load();
+    return new Float32Array(0);
+  }
+
+  async passageEmbed(_text: string): Promise<Float32Array> {
+    await this.load();
+    return new Float32Array(0);
+  }
+
+  // Nothing was loaded, so there is nothing to release; the sync no-op
+  // body satisfies the dispose-before-exit contract callers rely on.
+  async dispose(): Promise<void> {}
+}
+
+/**
  * The embedding factory: one name, one model implementation. Every
  * construction site that honors THATCH_MODEL builds through this - the
  * plugin, the MCP server, the daemon, and the CLI embed commands - so the
@@ -405,5 +443,6 @@ export class MockEmbeddingModel implements EmbeddingModel {
  */
 export function createEmbeddingModel(modelName: string): EmbeddingModel {
   if (modelName === MOCK_MODEL_NAME) return new MockEmbeddingModel();
+  if (modelName === FAILING_MODEL_NAME) return new FailingEmbeddingModel();
   return new BgeEmbeddingModel(modelName);
 }

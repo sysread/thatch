@@ -167,7 +167,27 @@ export const search: Subcommand = {
     // one-shots still never resolve the DAEMON resolver (a recorded
     // non-goal in docs/plans/embedding-daemon.md) - they embed in-process.
     const model = createEmbeddingModel(process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL);
-    const queryEmb = await model.queryEmbed(query);
+    let queryEmb: Float32Array;
+    try {
+      queryEmb = await model.queryEmbed(query);
+    } catch (err) {
+      // Degraded mode, not a crash: under node the wasm embedding backend
+      // can be unavailable (onnxruntime-web's blob: URL vs node's ESM
+      // loader), and the query is still answerable lexically. One stderr
+      // line names the degraded mode; results keep a parseable shape.
+      console.error("embedding model unavailable under this runtime; lexical search only");
+      const rows = ctx.db.lexicalSearch(storesToSearch, query, { limit: 10 });
+      if (rows.length === 0) {
+        console.log(`No matches for "${query}" in [${storesToSearch.join(", ")}].`);
+        return;
+      }
+      for (const r of rows) {
+        const branch = r.branch != null ? ` branch:${r.branch}` : "";
+        const conf = r.confidence ? ` c:${r.confidence}` : "";
+        console.log(`[lexical] [${r.store}${branch}${conf}] ${r.label}`);
+      }
+      return;
+    }
     const { rows: results, totalAbove } = ctx.db.recallWithTotal(storesToSearch, queryEmb, { limit: 10 });
 
     if (results.length === 0) {
@@ -227,17 +247,28 @@ export const remember: Subcommand = {
     // reaches the CLI write path, so a mock-seeded db round-trips mock
     // vectors end to end. No daemon resolver here (deliberate).
     const model = createEmbeddingModel(process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL);
-    const result = await def.execute(
-      {
-        content: parsed.request.content,
-        label: parsed.request.label,
-        store: parsed.request.store,
-        branch: parsed.request.branch,
-        confidence: parsed.request.confidence,
-        overwrite: parsed.request.overwrite,
-      },
-      { db: ctx.db, model, defaultStore: projectStore },
-    );
+    let result: string;
+    try {
+      result = await def.execute(
+        {
+          content: parsed.request.content,
+          label: parsed.request.label,
+          store: parsed.request.store,
+          branch: parsed.request.branch,
+          confidence: parsed.request.confidence,
+          overwrite: parsed.request.overwrite,
+        },
+        { db: ctx.db, model, defaultStore: projectStore },
+      );
+    } catch (err) {
+      // A failed embed surfaces here as a throw from the write path. There
+      // is no degraded mode for a write - a memory stored without its
+      // vector can never be recalled semantically - so: clean one-line
+      // error, nothing saved, exit non-zero.
+      const message = (err instanceof Error ? err.message : String(err)).split("\n")[0];
+      console.error(`error: the memory was not saved (${message})`);
+      process.exit(1);
+    }
     // A save prints the tool's confirmation ([saved] store :: label) to
     // stdout so scripts can parse it; the semantic-similarity warning,
     // when present, rides after it. Anything else (duplicate label,

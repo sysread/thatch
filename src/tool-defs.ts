@@ -32,7 +32,7 @@ import {
 import { renderEnvKnobs } from "./env-knobs";
 import { sendNotification, defaultSpawner, DEFAULT_VOICE, SPOKEN_LINE_MAX, TONE_PREFIXES, type NotifyChannel, type NotifyJournalEntry, type NotifyJournalWriter, type NotifyTone, type Spawner } from "./notify";
 import { predictionVerb, locutusVerb, formatWhenLine, disclosureLine, chatInboxFrame } from "./prompts";
-import { resolveOpencodeDbPath, SessionDB, partToTimelineEntry, partToFullJson, messageToFullJson } from "./session-db";
+import { resolveOpencodeDbPath, SessionDB, SessionSchemaError, partToTimelineEntry, partToFullJson, messageToFullJson } from "./session-db";
 import { PR_EVENT_TYPES, BRANCH_EVENT_TYPES, DEFAULT_COMMAND_EXIT_CODES, commandTargetLabel, describeBaselineCheckRuns, type WatcherRegistry, type Watcher, type PrWatcherEventType, type BranchWatcherEventType } from "./watchers";
 import { CHAT_STALE_MS, CHAT_SPLIT_PART_LEN, CHAT_MAX_BODY_CHARS, CHAT_MAX_NUDGES_PER_HOUR, chatLiveness, humanAge, renderChatParticipant, sortChatRoster, splitChatRoster, chatReadClip, chatReadPage, type ChatHostKind, isoMinutesAgo } from "./chat";
 import { detectWorktreeKind, pathExists } from "./git";
@@ -2617,6 +2617,12 @@ const sessionSearchDef: ToolDef = {
           });
         })
         .join("\n");
+    } catch (err) {
+      // The unsupported-schema signal must reach the model as a calm line
+      // naming the schema, not a raw SQLite error (GH issue #31: the raw
+      // error read as an argument problem and burned retries).
+      if (err instanceof SessionSchemaError) return `Session search is unavailable: ${err.message}.`;
+      throw err;
     } finally {
       db.close();
     }
@@ -2661,6 +2667,9 @@ const sessionGetDef: ToolDef = {
       const part = db.getPart(id);
       if (!part) return `No part "${id}" found.`;
       return JSON.stringify(partToFullJson(part), null, 2);
+    } catch (err) {
+      if (err instanceof SessionSchemaError) return `Session retrieval is unavailable: ${err.message}.`;
+      throw err;
     } finally {
       db.close();
     }

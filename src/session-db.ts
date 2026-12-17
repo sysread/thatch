@@ -5,13 +5,28 @@ import { join } from "node:path";
 
 /**
  * Read-only access to the opencode session database (opencode.db). opencode
- * stores its conversation transcripts in three tables: `session` (one row per
- * conversation), `message` (one row per user/assistant turn; `data` carries
- * the role), and `part` (one row per content piece of a message; `data` is a
- * JSON blob whose `type` field distinguishes text, tool, reasoning, patch,
- * and step boundaries). This module is host-agnostic: the CLI subcommands use
- * it directly, and the opencode-only session tools reach the same db from
- * inside the plugin process.
+ * stores its conversation transcripts in three tables, in two generations:
+ *
+ * - v1: `session` (one row per conversation), `message` (one row per
+ *   user/assistant turn; `data` carries the role), and `part` (one row per
+ *   content piece of a message; `data` is a JSON blob whose `type` field
+ *   distinguishes text, tool, reasoning, patch, and step boundaries).
+ * - v2: `session_v2` (one row per conversation), `session_message` (the
+ *   role lives in the `type` column), and `session_part` (one row per
+ *   assistant content piece; no id column - the primary key is
+ *   (message_id, ordinal)). Non-assistant message text (user prompts,
+ *   synthetic/system notes) stays inside `session_message.data`.
+ *
+ * A fresh v2-era install bootstraps straight to the v2 tables and never
+ * creates the v1 ones; an upgraded install keeps the v1 tables but the
+ * host stops writing them. So a database with v2 tables is always read
+ * as v2, v1 queries run only when the v2 tables are absent, and a
+ * database with neither gets the explicit unsupported-schema signal
+ * instead of a raw SQLite error.
+ *
+ * This module is host-agnostic: the CLI subcommands use it directly, and
+ * the opencode-only session tools reach the same db from inside the
+ * plugin process.
  *
  * The database is opened read-only so a thatch bug can never corrupt the
  * host's session history. Concurrent reads are safe - the daemon holds the
@@ -98,11 +113,44 @@ export function mostRecentTopLevelSessionId(directory: string): string | null {
 
 /** True when the database carries opencode v2's session tables. */
 function hasV2SessionTables(db: Database): boolean {
-  const row = db
-    .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'session_v2'")
-    .get() as { name: string } | undefined;
-  return row?.name === "session_v2";
+  return tableExists(db, "session_v2");
 }
+
+function tableExists(db: Database, name: string): boolean {
+  const row = db
+    .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(name) as { name: string } | undefined;
+  return row?.name === name;
+}
+
+/** Which session-schema generation the database carries. */
+export type SessionSchemaMode = "v1" | "v2" | "unsupported";
+
+/**
+ * The degraded-mode signal for a database with no readable session tables
+ * (an unexpected schema drift, or a file that is not an opencode.db at
+ * all). Wording is deliberate: it says schema, not arguments, so a caller
+ * does not burn retries on argument variations (GH issue #31).
+ */
+export const SESSION_SCHEMA_UNSUPPORTED_MESSAGE =
+  "this opencode version's session schema is not supported";
+
+/** Thrown by SessionDB reads when the database has no session tables. */
+export class SessionSchemaError extends Error {
+  constructor(message = SESSION_SCHEMA_UNSUPPORTED_MESSAGE) {
+    super(message);
+    this.name = "SessionSchemaError";
+  }
+}
+
+/**
+ * The synthetic part id the v2 reader mints. v2 part rows have no id column
+ * (the primary key is (message_id, ordinal)), so part ids are composed as
+ * `prt_v2:<message_id>:<ordinal>` and parsed back on lookup. The prefix is
+ * chosen to collide with neither v1's `prt_` ids nor message ids (`msg_`),
+ * which session_get routes on.
+ */
+const V2_PART_PREFIX = "prt_v2:";
 
 /** One session row as the stranded-session sweep sees it (host-agnostic shape). */
 export interface SweepSessionRow {
@@ -349,29 +397,46 @@ function searchableStrings(data: Record<string, unknown>): string[] {
 export class SessionDB {
   readonly path: string;
   #db: Database;
+  #schema: SessionSchemaMode;
 
   constructor(path: string) {
     this.path = path;
     this.#db = new Database(path, { readonly: true });
+    this.#schema = hasV2SessionTables(this.#db)
+      ? "v2"
+      : tableExists(this.#db, "part")
+        ? "v1"
+        : "unsupported";
+  }
+
+  /** Which session-schema generation this database carries. */
+  get schema(): SessionSchemaMode {
+    return this.#schema;
   }
 
   close(): void {
     this.#db.close();
   }
 
+  #requireSessionSchema(): void {
+    if (this.#schema === "unsupported") throw new SessionSchemaError();
+  }
+
   /** Fetches one session row, or null for an unknown id. */
   getSession(sessionID: string): SessionRow | null {
+    this.#requireSessionSchema();
+    const table = this.#schema === "v2" ? "session_v2" : "session";
     const row = this.#db
       .query(
-        "SELECT id, title, directory, agent, model, time_created, time_updated FROM session WHERE id = ?",
+        `SELECT id, title, directory, agent, model, time_created, time_updated FROM ${table} WHERE id = ?`,
       )
       .get(sessionID) as
-      | { id: string; title: string; directory: string; agent: string | null; model: string | null; time_created: number; time_updated: number }
+      | { id: string; title: string | null; directory: string; agent: string | null; model: string | null; time_created: number; time_updated: number }
       | null;
     if (!row) return null;
     return {
       id: row.id,
-      title: row.title,
+      title: row.title ?? "",
       directory: row.directory,
       agent: row.agent,
       model: row.model,
@@ -386,6 +451,8 @@ export class SessionDB {
    * afterMs/beforeMs bound the part time window (epoch ms, inclusive).
    */
   listParts(sessionID: string, afterMs?: number, beforeMs?: number): SessionPart[] {
+    this.#requireSessionSchema();
+    if (this.#schema === "v2") return this.#v2Parts({ sessionID, afterMs, beforeMs });
     const rows = this.#db
       .query(
         `SELECT p.id AS part_id, p.message_id, p.session_id, p.time_created, p.data AS part_data,
@@ -423,9 +490,12 @@ export class SessionDB {
 
   /**
    * Fetches one part by its part id. No session filter - part ids are
-   * globally unique primary keys, so a bare --id works without -s.
+   * globally unique primary keys (v1 rows carry their own id; v2 ids are
+   * the synthetic prt_v2: composite), so a bare --id works without -s.
    */
   getPart(partID: string): SessionPart | null {
+    this.#requireSessionSchema();
+    if (this.#schema === "v2") return this.#v2GetPart(partID);
     const row = this.#db
       .query(
         `SELECT p.id AS part_id, p.message_id, p.session_id, p.time_created, p.data AS part_data,
@@ -453,6 +523,23 @@ export class SessionDB {
 
   /** Fetches one message row (decoded) with all of its parts in order. */
   getMessage(messageID: string): { messageId: string; sessionId: string; timeCreated: number; role: MessageRole; data: Record<string, unknown>; parts: SessionPart[] } | null {
+    this.#requireSessionSchema();
+    if (this.#schema === "v2") {
+      const row = this.#db
+        .query("SELECT id, session_id, time_created, type, data FROM session_message WHERE id = ?")
+        .get(messageID) as { id: string; session_id: string; time_created: number; type: string; data: string } | null;
+      if (!row) return null;
+      const decoded = JSON.parse(row.data) as Record<string, unknown>;
+      const parts = this.listParts(row.session_id).filter((p) => p.messageId === messageID);
+      return {
+        messageId: messageID,
+        sessionId: row.session_id,
+        timeCreated: row.time_created,
+        role: row.type,
+        data: decoded,
+        parts,
+      };
+    }
     const row = this.#db
       .query("SELECT id, session_id, time_created, data FROM message WHERE id = ?")
       .get(messageID) as { id: string; session_id: string; time_created: number; data: string } | null;
@@ -473,32 +560,50 @@ export class SessionDB {
    *  transcript builder, which needs per-message grouping rather than the
    *  flat part stream listParts produces. */
   listMessages(sessionID: string): { messageId: string; sessionId: string; timeCreated: number; role: MessageRole; data: Record<string, unknown>; parts: SessionPart[] }[] {
-    const messages = this.#db
-      .query("SELECT id, session_id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created, id")
-      .all(sessionID) as { id: string; session_id: string; time_created: number; data: string }[];
+    this.#requireSessionSchema();
+    const messages = this.#schema === "v2"
+      ? (this.#db
+          .query("SELECT id, session_id, time_created, type, data FROM session_message WHERE session_id = ? ORDER BY time_created, seq")
+          .all(sessionID) as { id: string; session_id: string; time_created: number; type: string; data: string }[]).map((row) => ({
+          id: row.id,
+          session_id: row.session_id,
+          time_created: row.time_created,
+          data: row.data,
+          role: row.type as MessageRole,
+        }))
+      : (this.#db
+          .query("SELECT id, session_id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created, id")
+          .all(sessionID) as { id: string; session_id: string; time_created: number; data: string }[]).map((row) => {
+          const decoded = JSON.parse(row.data) as Record<string, unknown>;
+          return {
+            id: row.id,
+            session_id: row.session_id,
+            time_created: row.time_created,
+            data: row.data,
+            role: (decoded.role as MessageRole) ?? "unknown",
+          };
+        });
     const parts = this.listParts(sessionID);
-    return messages.map((row) => {
-      const decoded = JSON.parse(row.data) as Record<string, unknown>;
-      return {
-        messageId: row.id,
-        sessionId: row.session_id,
-        timeCreated: row.time_created,
-        role: (decoded.role as MessageRole) ?? "unknown",
-        data: decoded,
-        parts: parts.filter((p) => p.messageId === row.id),
-      };
-    });
+    return messages.map((row) => ({
+      messageId: row.id,
+      sessionId: row.session_id,
+      timeCreated: row.time_created,
+      role: row.role,
+      data: JSON.parse(row.data) as Record<string, unknown>,
+      parts: parts.filter((p) => p.messageId === row.id),
+    }));
   }
 
   /**
    * Searches decoded part content across sessions. Plain queries are
    * case-insensitive substrings; regex queries use the pattern as-is.
-   * Scans the part table in conversation order, so results come back in
+   * Scans the part stream in conversation order, so results come back in
    * chronological order grouped by session. sessionID narrows to one
    * session; limit caps matches (applied after the scan completes, oldest
    * first).
    */
   search(query: string, opts?: { regex?: boolean; sessionID?: string; limit?: number }): SessionPart[] {
+    this.#requireSessionSchema();
     let matcher: (s: string) => boolean;
     if (opts?.regex) {
       const re = new RegExp(query);
@@ -506,6 +611,18 @@ export class SessionDB {
     } else {
       const needle = query.toLowerCase();
       matcher = (s) => s.toLowerCase().includes(needle);
+    }
+
+    const limit = opts?.limit ?? 200;
+    const matches: SessionPart[] = [];
+    if (this.#schema === "v2") {
+      for (const part of this.#v2Parts({ sessionID: opts?.sessionID })) {
+        if (searchableStrings(part.data).some(matcher)) {
+          matches.push(part);
+          if (matches.length >= limit) break;
+        }
+      }
+      return matches;
     }
 
     const rows = (opts?.sessionID
@@ -534,8 +651,6 @@ export class SessionDB {
       message_data: string;
     }[];
 
-    const limit = opts?.limit ?? 200;
-    const matches: SessionPart[] = [];
     for (const row of rows) {
       let decoded: Record<string, unknown>;
       let role: MessageRole;
@@ -560,6 +675,219 @@ export class SessionDB {
     }
     return matches;
   }
+
+  /**
+   * The v2 part stream: one SessionPart per session_part row, plus one
+   * synthesized text part per non-assistant message that carries text
+   * (user prompts, synthetic/system notes - v2 projects parts only for
+   * assistant messages, so their text would be invisible to search
+   * otherwise). Ordered by session, message time, message seq, part
+   * ordinal - the v2 analogue of the v1 scan order.
+   */
+  #v2Parts(opts: { sessionID?: string; afterMs?: number; beforeMs?: number }): SessionPart[] {
+    const { sessionID, afterMs, beforeMs } = opts;
+    const conditions: string[] = [];
+    const params: (string | number)[] = [];
+    if (sessionID !== undefined) {
+      conditions.push("p.session_id = ?");
+      params.push(sessionID);
+    }
+    if (afterMs !== undefined) {
+      conditions.push("p.time_created >= ?");
+      params.push(afterMs);
+    }
+    if (beforeMs !== undefined) {
+      conditions.push("p.time_created <= ?");
+      params.push(beforeMs);
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const partRows = this.#db
+      .query(
+        `SELECT p.session_id, p.message_id, p.ordinal, p.time_created, p.type AS part_type, p.data AS part_data,
+                m.type AS message_type, m.time_created AS message_time, m.seq AS message_seq
+         FROM session_part p JOIN session_message m ON m.id = p.message_id
+         ${where}
+         ORDER BY p.session_id, m.time_created, m.seq, p.ordinal`,
+      )
+      .all(...params) as {
+      session_id: string;
+      message_id: string;
+      ordinal: number;
+      time_created: number;
+      part_type: string;
+      part_data: string;
+      message_type: string;
+      message_time: number;
+      message_seq: number;
+    }[];
+
+    const entries: { part: SessionPart; key: [string, number, number, number] }[] = [];
+    for (const row of partRows) {
+      const part = v2SessionPart(row);
+      if (part) entries.push({ part, key: [row.session_id, row.message_time, row.message_seq, row.ordinal] });
+    }
+
+    const msgRows = this.#db
+      .query(
+        `SELECT id, session_id, time_created, type, seq, data FROM session_message
+         ${sessionID !== undefined ? "WHERE session_id = ?" : ""}
+         ORDER BY session_id, time_created, seq`,
+      )
+      .all(...(sessionID !== undefined ? [sessionID] : [])) as {
+      id: string;
+      session_id: string;
+      time_created: number;
+      type: string;
+      seq: number;
+      data: string;
+    }[];
+    for (const row of msgRows) {
+      if (row.type === "assistant") continue;
+      const part = v2MessageTextPart(row);
+      if (!part) continue;
+      if (afterMs !== undefined && part.timeCreated < afterMs) continue;
+      if (beforeMs !== undefined && part.timeCreated > beforeMs) continue;
+      entries.push({ part, key: [row.session_id, row.time_created, row.seq, 0] });
+    }
+
+    entries.sort((a, b) =>
+      (a.key[0] < b.key[0] ? -1 : a.key[0] > b.key[0] ? 1 : 0) ||
+      (a.key[1] - b.key[1]) || (a.key[2] - b.key[2]) || (a.key[3] - b.key[3]),
+    );
+    return entries.map((e) => e.part);
+  }
+
+  #v2GetPart(partID: string): SessionPart | null {
+    if (!partID.startsWith(V2_PART_PREFIX)) return null;
+    const rest = partID.slice(V2_PART_PREFIX.length);
+    const sep = rest.lastIndexOf(":");
+    if (sep < 0) return null;
+    const messageId = rest.slice(0, sep);
+    const ordinalText = rest.slice(sep + 1);
+    if (!messageId || !/^\d+$/.test(ordinalText)) return null;
+    const ordinal = Number(ordinalText);
+
+    const row = this.#db
+      .query(
+        `SELECT p.session_id, p.message_id, p.ordinal, p.time_created, p.type AS part_type, p.data AS part_data,
+                m.type AS message_type, m.time_created AS message_time, m.seq AS message_seq
+         FROM session_part p JOIN session_message m ON m.id = p.message_id
+         WHERE p.message_id = ? AND p.ordinal = ?`,
+      )
+      .get(messageId, ordinal) as
+      | { session_id: string; message_id: string; ordinal: number; time_created: number; part_type: string; part_data: string; message_type: string; message_time: number; message_seq: number }
+      | null;
+    const part = row ? v2SessionPart(row) : null;
+    if (part) return part;
+
+    // Not a stored part row: the synthetic text part of a non-assistant
+    // message (user prompts and system notes have no session_part rows).
+    const msgRow = this.#db
+      .query("SELECT id, session_id, time_created, type, seq, data FROM session_message WHERE id = ?")
+      .get(messageId) as { id: string; session_id: string; time_created: number; type: string; seq: number; data: string } | null;
+    return msgRow ? v2MessageTextPart(msgRow) : null;
+  }
+}
+
+/**
+ * Normalizes one v2 part row (session_part joined with its message) into
+ * the v1-shaped SessionPart every consumer reads. The v2 tool-part shape
+ * (`name`, `id` carrying the call id, `state.content` as a block array) is
+ * rewritten to v1's (`tool`, `callID`, `state.output`) at this boundary so
+ * partToTimelineEntry, the transcript builder, and search stay
+ * single-shape. Returns null for an undecodable data blob.
+ */
+function v2SessionPart(row: {
+  session_id: string;
+  message_id: string;
+  ordinal: number;
+  time_created: number;
+  part_type: string;
+  part_data: string;
+  message_type: string;
+}): SessionPart | null {
+  let data: Record<string, unknown>;
+  try {
+    data = JSON.parse(row.part_data) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (row.part_type === "tool") {
+    const state = (data.state ?? {}) as Record<string, unknown>;
+    const output = v2ContentText(state.content);
+    // A mid-stream tool state (a session that crashed while the tool ran)
+    // carries input as the raw JSON string, not the decoded object the
+    // timeline and transcript builders stringify - decode it here.
+    const input = typeof state.input === "string" ? tryParseJson(state.input) : state.input;
+    const nextState: Record<string, unknown> = input !== state.input ? { ...state, input } : state;
+    data = {
+      ...data,
+      tool: data.name ?? data.tool,
+      callID: data.id ?? data.callID,
+      state: output === undefined ? nextState : { ...nextState, output },
+    };
+  }
+  return {
+    partId: `${V2_PART_PREFIX}${row.message_id}:${row.ordinal}`,
+    messageId: row.message_id,
+    sessionId: row.session_id,
+    timeCreated: row.time_created,
+    role: row.message_type,
+    type: (row.part_type as PartType) ?? "other",
+    data,
+  };
+}
+
+/** Joins a v2 tool state's content blocks into the v1 output string. */
+function v2ContentText(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const texts = content
+    .map((block) =>
+      block && typeof block === "object" && typeof (block as Record<string, unknown>).text === "string"
+        ? ((block as Record<string, unknown>).text as string)
+        : null,
+    )
+    .filter((t): t is string => t !== null);
+  return texts.length > 0 ? texts.join("\n") : undefined;
+}
+
+function tryParseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * Synthesizes the text part of a non-assistant v2 message (user prompts,
+ * synthetic/system notes): v2 projects session_part rows only for
+ * assistant messages, so this text exists nowhere else. Returns null for
+ * messages without plain text (shell, compaction, bookkeeping types).
+ */
+function v2MessageTextPart(row: {
+  id: string;
+  session_id: string;
+  time_created: number;
+  type: string;
+  data: string;
+}): SessionPart | null {
+  let decoded: Record<string, unknown>;
+  try {
+    decoded = JSON.parse(row.data) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (typeof decoded.text !== "string") return null;
+  return {
+    partId: `${V2_PART_PREFIX}${row.id}:0`,
+    messageId: row.id,
+    sessionId: row.session_id,
+    timeCreated: row.time_created,
+    role: row.type,
+    type: "text",
+    data: { type: "text", text: decoded.text },
+  };
 }
 
 /** Human-recognizable epoch-ms timestamp for JSONL output. */

@@ -40,6 +40,16 @@ with `search` to search the project store and `global` together.
 `thatch_memory_recall`. Results include a similarity score for each
 match. Limited to 10 results.
 
+When the embedding model cannot load (for example a Node install where
+the component that runs the model is unavailable), `search` prints one
+warning line per run - "embedding model unavailable under this runtime;
+lexical search only" - and falls back to case-insensitive substring
+matches over memory labels and content, marked `[lexical]` instead of a
+score. `remember` cannot degrade this way: a memory saved without its
+embedding (the numbers semantic search matches against) would be
+invisible to semantic search, so it exits with a clear error and saves
+nothing.
+
 ## Writing a memory
 
 ```bash
