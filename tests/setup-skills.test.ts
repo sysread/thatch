@@ -392,6 +392,20 @@ describe("skill artifact registry parity", () => {
     }
   });
 
+  test("the editorial floor phrases stay pinned across the clear-writing skill and the prompt floor", () => {
+    // The reader-model, simpler-phrasing, and compound-warning rules live
+    // in two places: the clear-writing skill states them as drafting rules,
+    // the prompt floor (src/prompts.ts) condenses them for every session.
+    // Both copies are hand-maintained prose, so this pin fires when an edit
+    // drops or rewords a phrase in one place and misses the other.
+    const rules = SHARED_SKILLS.find((s) => s.name === "thatch-clear-writing")!;
+    for (const text of [rules.content, claudeInstructions()]) {
+      expect(text).toContain("zero context on this task");
+      expect(text).toContain("more direct phrasing beats a precise one");
+      expect(text).toContain("compression in disguise");
+    }
+  });
+
   test("the technique lens gates confirmatory-only notes out of its report", () => {
     // A technique note must be an improvement option - a change the author
     // could actually make. A confirmatory-only note ("verified X is correct

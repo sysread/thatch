@@ -203,6 +203,13 @@ describe("systemPrompt content", () => {
       expect(text).toContain("No process narration. State the thing.");
       expect(text).toContain("A verdict claims only the confidence its evidence supports");
       expect(text).toContain("text's register or shape instead of saying it");
+      // The editorial additions (2026-12-17): reader model, simpler
+      // phrasing, compound warning, status-report rule. Anchors must sit
+      // within a single source line (the prose is hard-wrapped).
+      expect(text).toContain("zero context on this task");
+      expect(text).toContain("more direct phrasing beats a precise one");
+      expect(text).toContain("compression in disguise");
+      expect(text).toContain("not the process that produced it");
       expect(text).toContain("Clarity overrides every other writing directive");
       expect(text).toContain("a brevity target, a format rule");
       // The comment floor rides the same section (assertions stay within
@@ -226,9 +233,14 @@ describe("systemPrompt content", () => {
     // need one.
     for (const text of [systemPrompt("test/repo"), claudeInstructions(), cursorInstructions()]) {
       const floor = text.slice(text.indexOf("## Clear writing"), text.indexOf("## When to Write"));
-      // 2180 = 2140 (current, after the graduated meta-framing and
-      // verdict-confidence rules joined the floor) + the same thin margin.
-      expect(Buffer.byteLength(floor, "utf8")).toBeLessThan(2180);
+      // 5000 (Jeff, 2026-12-17: "2180 bytes is not a realistic budget").
+      // The floor carries the core writing rules every session sees on
+      // every turn; the thin-margin protocol kept it artificially small
+      // and forced content trade-offs. The editorial additions (reader
+      // model, simpler phrasing, compound warning, status-report rule)
+      // landed at ~2800; the headroom to 5000 means future additions do
+      // not need a raise every time.
+      expect(Buffer.byteLength(floor, "utf8")).toBeLessThan(5000);
     }
   });
 

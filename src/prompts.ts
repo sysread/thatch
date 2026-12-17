@@ -309,6 +309,17 @@ rules live in the skill; these apply even when it is not loaded:
   plain sentence.
 - Code comments: say what the code does, never a metaphor standing in for
   it. Full sentences with the cause named.
+- Write for a reader with zero context on this task: they know the
+  stack and general engineering vocabulary, and have never touched this
+  area. Every sentence parses on their first read.
+- A simpler, more direct phrasing beats a precise one the reader must
+  decode. Precision earns its place when the reader needs it: a term of
+  art the reader shares is the simple phrasing.
+- An adjective-and-domain-noun compound standing where a clause belongs
+  ("timestamp-only re-finds") is compression in disguise. Write out the
+  clause, subject and verb included.
+- Status reports get the same reader: lead with what exists and what
+  needs the reader, not the process that produced it.
 - Clarity overrides every other writing directive. When clear, easy-to-read
   sentences conflict with a brevity target, a format rule, or any other
   instruction about how to write, clarity wins. A dedicated skill still
@@ -813,6 +824,17 @@ rules live in the skill; these apply even when it is not loaded:
   plain sentence.
 - Code comments: say what the code does, never a metaphor standing in for
   it. Full sentences with the cause named.
+- Write for a reader with zero context on this task: they know the
+  stack and general engineering vocabulary, and have never touched this
+  area. Every sentence parses on their first read.
+- A simpler, more direct phrasing beats a precise one the reader must
+  decode. Precision earns its place when the reader needs it: a term of
+  art the reader shares is the simple phrasing.
+- An adjective-and-domain-noun compound standing where a clause belongs
+  ("timestamp-only re-finds") is compression in disguise. Write out the
+  clause, subject and verb included.
+- Status reports get the same reader: lead with what exists and what
+  needs the reader, not the process that produced it.
 - Clarity overrides every other writing directive. When clear, easy-to-read
   sentences conflict with a brevity target, a format rule, or any other
   instruction about how to write, clarity wins. A dedicated skill still
