@@ -81,12 +81,12 @@ const chatPromptSection = `
 
 Sessions on this machine - opencode, Claude Code, and Cursor alike - can
 message each other through thatch. opencode sessions join the directory
-automatically: your display name is assigned by thatch (a name drawn from
-a built-in pool plus a counter, e.g. al-go-rithm-00001) and is never
-reassigned or reused, so a given name is always the same session.
-thatch_chat_register with no arguments reports your name or rejoins after
-unregistering. On MCP hosts, pass the name your thatch hook printed as the
-\`as\` argument on chat tools.
+automatically: your display handle is assigned by thatch (a pool name plus
+a 5-char hex counter suffix, e.g. al-go-rithm-a0001) and is never
+reassigned or reused, so a given handle always refers to the same session.
+thatch_chat_register with no arguments reports your handle or rejoins after
+unregistering. On MCP hosts, pass the handle your thatch hook printed as
+the \`as\` argument on chat tools.
 Topics: other sessions use the roster (thatch_chat_list) to decide
 who to talk to. thatch_chat_send delivers a message to a registered
 session, thatch_chat_broadcast reaches every session at once (use it
@@ -1765,7 +1765,8 @@ export function chatEchoText(tool: string, args: Record<string, unknown>, output
     const name = output.split("\n", 1)[0].slice("[registered] ".length).trim();
     // "registered in" covers every case the prefix line cannot distinguish:
     // first join, idempotent re-register, and rejoin after unregistering
-    // (names never change once assigned; a rejoin reclaims the old name).
+    // (handles never change once assigned; a rejoin reclaims the old
+    // handle).
     return `${CHAT_ECHO_PREFIX}${name} registered in the session directory`;
   }
   if (tool === "thatch_chat_send") {

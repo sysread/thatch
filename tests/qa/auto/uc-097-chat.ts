@@ -76,28 +76,28 @@ const useCase: UseCase = {
       // <slug>-<counter>; the same base on two sessions draws distinct
       // counters, so there is no claim/collision path.
       const alpha = db.registerChatSession("ses_alpha", "acme/widgets", null, "opencode", "alpha");
-      if (!alpha.ok || alpha.name !== "alpha-00001") {
+      if (!alpha.ok || alpha.name !== "alpha-a0001") {
         console.log(`  FAIL: alpha registration invalid: ${JSON.stringify(alpha)}`);
         return "FAIL";
       }
       const beta = db.registerChatSession("ses_beta", "acme/widgets", null, "opencode", "beta");
-      if (!beta.ok || beta.name !== "beta-00001") {
+      if (!beta.ok || beta.name !== "beta-a0001") {
         console.log(`  FAIL: beta registration invalid: ${JSON.stringify(beta)}`);
         return "FAIL";
       }
       // The same base on a different session gets the next counter value
       // instead of colliding - assignment never fails on a taken base.
       const gamma = db.registerChatSession("ses_gamma", "p", null, "opencode", "alpha");
-      if (!gamma.ok || gamma.name !== "alpha-00002") {
+      if (!gamma.ok || gamma.name !== "alpha-a0002") {
         console.log(`  FAIL: same-base assignment invalid: ${JSON.stringify(gamma)}`);
         return "FAIL";
       }
       // Lookups and addressing are case-insensitive.
-      if (db.findChatSession("ALPHA-00001")?.session_id !== "ses_alpha") {
+      if (db.findChatSession("ALPHA-a0001")?.session_id !== "ses_alpha") {
         console.log("  FAIL: case-insensitive lookup failed");
         return "FAIL";
       }
-      if (!db.sendChatMessage("ses_beta", "ALPHA-00001", "cased ping").ok) {
+      if (!db.sendChatMessage("ses_beta", "ALPHA-a0001", "cased ping").ok) {
         console.log("  FAIL: case-insensitive addressing failed");
         return "FAIL";
       }
@@ -105,7 +105,7 @@ const useCase: UseCase = {
       // Step 3: a title-less registration draws a pool slug as the base,
       // still counter-suffixed; two draws never share a name.
       const drawA = db.registerChatSession("ses_pool_a", "p", null, "opencode");
-      if (!drawA.ok || !/^[\p{L}\p{N}-]+-\d{5}$/u.test(drawA.name)) {
+      if (!drawA.ok || !/^[\p{L}\p{N}-]+-[0-9a-f]{5}$/u.test(drawA.name)) {
         console.log(`  FAIL: pool-slug draw invalid: ${JSON.stringify(drawA)}`);
         return "FAIL";
       }
@@ -257,7 +257,7 @@ const useCase: UseCase = {
       // already-registered ses_gamma): ses_beta's exact mail state feeds
       // the unregister assertions below.
       db.recordChatWake("ses_gamma"); // spend the 1-per-hour budget up front
-      db.sendChatMessage("ses_alpha", "alpha-00002", "fresh mail, spent budget");
+      db.sendChatMessage("ses_alpha", "alpha-a0002", "fresh mail, spent budget");
       const gammaHosted = new ChatPoller({
         store: db,
         hostedSessions: () => ["ses_gamma"],

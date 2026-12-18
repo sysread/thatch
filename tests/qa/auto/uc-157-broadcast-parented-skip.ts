@@ -92,9 +92,9 @@ const useCase: UseCase = {
       const first = await run(["chat", "broadcast", "intake desk note"]);
       if (first.exitCode !== 0) throw new Error(`broadcast failed (${first.exitCode}): ${first.stderr.toString()}`);
       const out1 = first.stdout.toString();
-      if (!out1.includes("control-00001")) throw new Error(`control not delivered:\n${out1}`);
+      if (!out1.includes("control-a0001")) throw new Error(`control not delivered:\n${out1}`);
       if (!/sub-agent session/.test(out1)) throw new Error(`no sub-agent skip line:\n${out1}`);
-      if (/lenscorpse-00001.*\n/.test(out1.split("recipients:")[1]?.split("\n")[0] ?? "")) {
+      if (/lenscorpse-a0001.*\n/.test(out1.split("recipients:")[1]?.split("\n")[0] ?? "")) {
         throw new Error(`corpse named as recipient:\n${out1}`);
       }
       if (seeded.unreadChatCount("ses_lens_corpse") !== 0) throw new Error("corpse received mail");

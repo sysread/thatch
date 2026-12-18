@@ -373,14 +373,14 @@ describe("chat delivery model in tool output", () => {
       ctx,
       { sessionID: "ses_wake_oc", agent: "build" },
     );
-    expect(result).toMatch(/\[registered\] \S+-\d{5}/);
+    expect(result).toMatch(/\[registered\] \S+-[0-9a-f]{5}/);
     expect(result).toContain("woken automatically");
     expect(result).not.toContain("opencode-only");
   });
 
   test("chat_register tells MCP-host sessions mail arrives at prompt time", async () => {
     const result = await findChatTool("chat_register").execute({}, ctx);
-    expect(result).toMatch(/\[registered\] \S+-\d{5}/);
+    expect(result).toMatch(/\[registered\] \S+-[0-9a-f]{5}/);
     expect(result).toContain("at your next prompt");
     expect(result).not.toContain("woken automatically");
   });
@@ -462,8 +462,8 @@ describe("chat delivery model in tool output", () => {
         { sessionID: "ses_bc_a", agent: "build" },
       );
       expect(result).toContain("[broadcast] to 1 session");
-      expect(result).toContain("recipients: bill-00001");
-      expect(result).toContain("skipped (stale or no open tab): ghost-00001");
+      expect(result).toContain("recipients: bill-a0001");
+      expect(result).toContain("skipped (stale or no open tab): ghost-a0001");
       expect(result).toContain("Each recipient's session is nudged when idle");
     } finally {
       tabDb.close();
@@ -661,7 +661,7 @@ describe("chat config toggle", () => {
       ctx,
       { sessionID: "ses_toggle_on", agent: "build" },
     );
-    expect(result).toMatch(/\[registered\] \S+-\d{5}/);
+    expect(result).toMatch(/\[registered\] \S+-[0-9a-f]{5}/);
   });
 
   test("the identity guard also refuses (chat_status)", async () => {

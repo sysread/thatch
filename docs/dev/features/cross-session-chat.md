@@ -67,10 +67,20 @@ its very first turn), and the first `session.status` idle event remains a
 backstop that also converges the topic once the auto-titler lands. A
 session continued via `-s <id>` or `-c` registers at harness start
 (below). All paths are skipped when `chat.autoRegister: false` or when the
-session left explicitly (a leave tombstone, see below). Names are assigned, never
-claimed: a pool draw (`CHAT_NAME_POOL`, src/chat-names.ts) plus a
+session left explicitly (a leave tombstone, see below). Handles are assigned, never
+chosen: a pool draw (`CHAT_NAME_POOL`, src/chat-names.ts) plus a
 per-base counter row (`chat_name_counters`, src/db.ts) that only ever
-increments - drawn atomically via INSERT ... ON CONFLICT ... RETURNING.
+increments - drawn atomically via INSERT ... ON CONFLICT ... RETURNING. The
+counter renders as 5-char lowercase hex, and #bumpCounter seeds it
+at 0xA0002, so every five-character suffix starts with a letter. Suffixes
+from before the switch rendered as decimal digits, so a new suffix can
+never equal a retired one - new registrations cannot reissue a retired
+handle or take over its claim. Claim writes are plain INSERTs, never
+upserts (#recordNameClaim): a name conflict leaves the standing claim
+untouched instead of reassigning it, and the affected session's rejoin
+falls through to a fresh counter draw. (The claim table keeps its
+historical `chat_name_claims` name; a "name claim" and a "handle claim"
+are the same row.)
 Pool names are deliberately short: they appear in every wake prompt and
 roster line, and the session's descriptive identity lives in the topic
 column instead (the live session title, refreshed on every idle by
@@ -197,7 +207,7 @@ tab - so the roster stops advertising a host that is about to vanish)
 the wrap-up unregister, `explicit` for `chat_unregister`, `deleted` for
 session.deleted) in the same transaction that deletes the
 directory row. The same transaction records the session's
-`chat_name_claims` row (the reap paths' mechanism), so the name stays
+`chat_name_claims` row (the reap paths' mechanism), so the handle stays
 bound to the session across the leave. The tombstone is what makes a
 leave stick: all
 registration paths consult it (the plugin's idle and prompt auto-registerers are
@@ -208,15 +218,16 @@ idle moment. The gate lives in `ChatStore.register` via `#tombstoneGate`
 IIFE whose session was deleted during its title-fetch await finds the
 tombstone and stops instead of resurrecting a dead session. An explicit
 `chat_register` clears the tombstone before re-registering, and the
-registration reclaims the recorded name claim (the exact old name comes
-back). Tombstones age out in the
+registration reclaims the recorded handle claim (the exact old handle
+comes back). Tombstones age out in the
 hourly prune (7-day TTL); the name claim does not, so even a
 post-expiry registration still reclaims.
 
 Restoring an exited session undoes the leave when the leave was not
 deliberate: the startup resume (`-s`/`-c`) and prompt auto-register
 paths clear `exit` and `deleted` tombstones (the host is back; a resumed
-subordinate's rejoin is desired) and re-register under the claimed name.
+subordinate's rejoin is desired) and re-register under the claimed
+handle.
 `explicit` tombstones - the `chat_unregister` tool's deliberate leave -
 keep suppressing until an explicit `chat_register`. The clearing happens
 at those two call sites only (`clearRejoinableTombstone`); the register

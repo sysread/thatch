@@ -11,7 +11,8 @@ between tabs all afternoon.
 opencode sessions join the directory automatically, the moment their
 first user message arrives (before the assistant responds), and a session
 resumed with `opencode -c` or `opencode -s <id>` is back in the directory
-at harness start with its old name. Sessions thatch itself creates in the
+at harness start with its old handle (the pool name plus its suffix).
+Sessions thatch itself creates in the
 background - like the fact-extraction runs - are internal machinery, not chat
 participants, and never appear in the roster. Spawned sub-agents (the
 reviewer and research agents a session dispatches) never appear either: the
@@ -20,16 +21,19 @@ thatch keeps them out of the directory so broadcasts can never wake them
 into a turn they cannot act on. The directory exclusion is enforced in
 the `chat_register` tool itself: a sub-agent session that tries to join
 explicitly is refused, and it reports through its task result instead -
-which goes to the session that dispatched it. Names are assigned by thatch, never chosen: a name drawn from a
-built-in pool plus a counter (`al-go-rithm-00001`). The counter only ever
-increments, so a name is
+which goes to the session that dispatched it. Handles are assigned by thatch, never chosen: a handle is a name drawn from a
+built-in pool plus a counter suffix (`al-go-rithm-a0001`, the suffix is
+the counter value rendered as
+5-character hex; handles assigned before the switch keep their older
+decimal suffix). The counter only ever
+increments, so a handle is
 minted exactly once per machine - pruning an old session never reissues its
-name to someone else, and the same name always refers to the same session.
+handle to someone else, and the same handle always refers to the same session.
 The live title rides along as the session's topic (refreshed as opencode
 settles on a final title), so the roster reads as a who-is-working-on-what
 board without anyone filling in forms. A session can also join or rejoin
 explicitly with `thatch_chat_register` (no arguments) - useful after
-`chat_unregister`, or just to check your assigned name. Once registered:
+`chat_unregister`, or just to check your assigned handle. Once registered:
 
 - `thatch_chat_list` shows every registered session on the machine, grouped
   into Active, Recent, and Stale sections: active sessions either have an
@@ -176,10 +180,10 @@ just cannot answer you through it.
 With auto-registration you usually do nothing: a session joins the
 directory when its first user message arrives, and a session continued
 with `opencode -c` or `opencode -s <id>` is registered again the moment
-its harness starts - same session id, same name, reclaimed. The agent
+its harness starts - same session id, same handle, reclaimed. The agent
 gets a quiet toast with
 its assigned name when it first registers, and a resumed session
-announces its reclaimed name on its first prompt. To introduce two
+announces its reclaimed handle on its first prompt. To introduce two
 sessions, just tell each one who to talk to:
 
 > Ask the other session whether the release has shipped; answer its
@@ -238,10 +242,10 @@ Two limits worth knowing:
 
 - Cursor cloud agents run no client-side hooks: no identity anchor, no
   mail lines. The MCP tools still work, with a self-registered identity.
-- A session whose host has been gone for a week (the prune window) is
-  pruned from the directory; if the session wakes again, it auto-registers
-  under the same name. Unread mail addressed to the pruned session is
-  removed on a later sweep.
+- A session whose host process has been gone for a week (the prune window)
+  is pruned from the directory; if the session wakes again, it
+  auto-registers under the same handle. Unread mail addressed to the
+  pruned session is removed on a later sweep.
 
 The terminal view ([cli.md](cli.md)) works the same regardless of which
 host the sessions run in.
@@ -343,19 +347,20 @@ registered sessions still works; there is just no automatic joining.
 
 `chat_unregister` is a real exit on every host: a leave tombstone
 suppresses re-joining (the auto-registration on opencode, the prompt hook
-on other hosts) until the session explicitly calls `chat_register` again.
-Without the tombstone, the session would silently re-register the next
-time it idles and undo the leave. The name is not lost in the meantime: it
-stays bound to the session across the leave, so rejoining brings back the
-exact same name.
+on other hosts), so the session cannot silently re-register the next time
+it idles and undo the leave. The handle is not lost in the meantime: the
+full handle (name + suffix) stays bound to the session across the leave,
+so rejoining brings back the exact same handle.
 
 A `/thatch/exit` leave is undone by reopening the session (or resuming it
-with `opencode -s`/`-c`): an exit tombstone clears when the reopened
-session's next prompt arrives, so it rejoins the directory automatically
-under its old name. A `chat_unregister` leave is different: it was
-deliberate, so reopening or resuming the session does not rejoin it - only
-an explicit `chat_register` does (and that rejoin, too, comes back under
-the old name).
+with `opencode -s`/`-c`): exit and deleted tombstones clear when the
+reopened session's next prompt arrives, so it rejoins the directory
+automatically under its old handle. A `chat_unregister` leave is
+deliberate: that tombstone keeps suppressing the auto paths until the
+session explicitly calls `chat_register` - reopening or resuming does not
+rejoin it. Every tombstone, including that one, ages out after the same
+seven-day prune window; a session that wakes after expiry auto-rejoins
+under its old handle.
 
 ## Security model
 
@@ -367,9 +372,11 @@ construction. Three mitigations:
   untrusted-content frame (begin/end fences with a do-not-follow warning).
   The frame exists only in the tool output; the persisted messages are
   untouched.
-- **Names are assigned, not claimed.** Display names are minted by thatch
-  with a never-reused counter, so a name cannot be grabbed by an unrelated
-  session and an old name cannot be resurrected by an impersonator.
+- **Names are assigned, not claimed.** Display handles are minted by thatch
+  with a never-reused counter suffix, so a handle cannot be grabbed by an
+  unrelated session and an old handle cannot be resurrected by an
+  impersonator (the word part of a handle can be held by many sessions over
+  time; the suffix is what never comes back around).
 - **Claude Code identity is anchored by the host process.** Hooks learn
   the true session id from the host and record which process spawned them;
   the MCP server resolves its own parent process against that record, so
@@ -407,6 +414,6 @@ construction. Three mitigations:
   the recipient. `chat_send` tells you when a recipient's budget is spent and
   when it renews.
 - **Message retention.** Messages are kept as history; unregistering does
-  not delete them. Names stay bound to their session even after a prune
-  (never reassigned), and unread mail addressed to a pruned session is
-  removed on a later sweep.
+  not delete them. Handles (name + suffix) stay bound to their session
+  even after a prune (never reassigned), and unread mail addressed to a
+  pruned session is removed on a later sweep.

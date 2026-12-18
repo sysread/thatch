@@ -77,8 +77,8 @@ describe("ChatPoller", () => {
   });
 
   test("messages wait while the gate is closed, then deliver when idle", async () => {
-    db.sendChatMessage("ses_a", "bob-00001", "hello");
-    db.sendChatMessage("ses_a", "bob-00001", "again");
+    db.sendChatMessage("ses_a", "bob-a0001", "hello");
+    db.sendChatMessage("ses_a", "bob-a0001", "again");
     await poller.poll();
     expect(deliveries.length).toBe(0);
 
@@ -86,7 +86,7 @@ describe("ChatPoller", () => {
     await poller.deliverPending();
     expect(deliveries.length).toBe(1);
     expect(deliveries[0].sessionID).toBe("ses_b");
-    expect(deliveries[0].senders).toEqual(["alice-00001"]);
+    expect(deliveries[0].senders).toEqual(["alice-a0001"]);
     expect(deliveries[0].count).toBe(2);
     // Delivered: nothing pending until the re-nudge window passes.
     expect(db.pendingChatNotifications(["ses_b"], cutoffAgo(15)).length).toBe(0);
@@ -94,7 +94,7 @@ describe("ChatPoller", () => {
 
   test("split parts arrive as ONE grouped nudge, not one per part", async () => {
     const body = ["A".repeat(1_900), "B".repeat(1_900), "C".repeat(1_900)].join("\n\n");
-    const sent = db.sendChatMessage("ses_a", "bob-00001", body);
+    const sent = db.sendChatMessage("ses_a", "bob-a0001", body);
     expect(sent.ok && sent.parts === 3).toBe(true);
     gateOpen = true;
     await poller.poll();
@@ -102,16 +102,16 @@ describe("ChatPoller", () => {
     // single wake prompt counting 3 unread messages.
     expect(deliveries.length).toBe(1);
     expect(deliveries[0].sessionID).toBe("ses_b");
-    expect(deliveries[0].senders).toEqual(["alice-00001"]);
+    expect(deliveries[0].senders).toEqual(["alice-a0001"]);
     expect(deliveries[0].count).toBe(3);
   });
 
   test("a CLI-sent row classifies the nudge batch as user-voiced", async () => {
     // Agent mail first, then the user's broadcast: the batch is mixed.
-    db.sendChatMessage("ses_a", "bob-00001", "agent mail");
+    db.sendChatMessage("ses_a", "bob-a0001", "agent mail");
     raw.run(
       `INSERT INTO chat_messages (from_session, to_session, body, created_at, via_broadcast, from_name, to_name)
-       VALUES ('cli', 'ses_b', 'user words', '${nowIso()}', 1, 'Jeff Ober', 'bob-00001')`,
+       VALUES ('cli', 'ses_b', 'user words', '${nowIso()}', 1, 'Jeff Ober', 'bob-a0001')`,
     );
     gateOpen = true;
     await poller.poll();
@@ -120,7 +120,7 @@ describe("ChatPoller", () => {
   });
 
   test("an all-agent batch keeps the standard (non-user) nudge classification", async () => {
-    db.sendChatMessage("ses_a", "bob-00001", "just agent mail");
+    db.sendChatMessage("ses_a", "bob-a0001", "just agent mail");
     gateOpen = true;
     await poller.poll();
     expect(deliveries.length).toBe(1);
@@ -136,7 +136,7 @@ describe("ChatPoller", () => {
     // on a tab that may never run a turn.
     raw.run(
       `INSERT INTO chat_messages (from_session, to_session, body, created_at, via_broadcast, from_name, to_name)
-       VALUES ('cli', 'ses_b', 'fyi only', '${nowIso()}', 1, 'Jeff Ober', 'bob-00001')`,
+       VALUES ('cli', 'ses_b', 'fyi only', '${nowIso()}', 1, 'Jeff Ober', 'bob-a0001')`,
     );
     gateOpen = true;
     const tabs: string[] = [];
@@ -168,7 +168,7 @@ describe("ChatPoller", () => {
       // more (one prompt per batch), its re-nudges held the same way.
       raw.run(
         `INSERT INTO chat_messages (from_session, to_session, body, created_at, via_broadcast, from_name, to_name)
-         VALUES ('cli', 'ses_b', 'fyi again', '${nowIso()}', 1, 'Jeff Ober', 'bob-00001')`,
+         VALUES ('cli', 'ses_b', 'fyi again', '${nowIso()}', 1, 'Jeff Ober', 'bob-a0001')`,
       );
       await gated.deliverPending();
       expect(deliveries.length).toBe(2);
@@ -192,7 +192,7 @@ describe("ChatPoller", () => {
     // never a loop. The default poller here has no provider.
     raw.run(
       `INSERT INTO chat_messages (from_session, to_session, body, created_at, via_broadcast, from_name, to_name)
-       VALUES ('cli', 'ses_b', 'fyi only', '${nowIso()}', 1, 'Jeff Ober', 'bob-00001')`,
+       VALUES ('cli', 'ses_b', 'fyi only', '${nowIso()}', 1, 'Jeff Ober', 'bob-a0001')`,
     );
     gateOpen = true;
     await poller.deliverPending();
@@ -210,7 +210,7 @@ describe("ChatPoller", () => {
     // first deliveries still slip past the cap.
     raw.run(
       `INSERT INTO chat_messages (from_session, to_session, body, created_at, via_broadcast, from_name, to_name)
-       VALUES ('cli', 'ses_b', 'fyi only', '${nowIso()}', 1, 'Jeff Ober', 'bob-00001')`,
+       VALUES ('cli', 'ses_b', 'fyi only', '${nowIso()}', 1, 'Jeff Ober', 'bob-a0001')`,
     );
     gateOpen = true;
     const capped = new ChatPoller({
@@ -236,7 +236,7 @@ describe("ChatPoller", () => {
       // the spent cap, one prompt covering only the fresh row.
       raw.run(
         `INSERT INTO chat_messages (from_session, to_session, body, created_at, via_broadcast, from_name, to_name)
-         VALUES ('cli', 'ses_b', 'fyi again', '${nowIso()}', 1, 'Jeff Ober', 'bob-00001')`,
+         VALUES ('cli', 'ses_b', 'fyi again', '${nowIso()}', 1, 'Jeff Ober', 'bob-a0001')`,
       );
       await capped.deliverPending();
       expect(deliveries.length).toBe(2);
@@ -251,10 +251,10 @@ describe("ChatPoller", () => {
     // One agent row makes the batch mixed: the agent message justifies
     // the turn, and the CLI rows ride along in the same prompt - even
     // with an (empty) tab signal that would hold a user-only batch.
-    db.sendChatMessage("ses_a", "bob-00001", "agent mail");
+    db.sendChatMessage("ses_a", "bob-a0001", "agent mail");
     raw.run(
       `INSERT INTO chat_messages (from_session, to_session, body, created_at, via_broadcast, from_name, to_name)
-       VALUES ('cli', 'ses_b', 'user words', '${nowIso()}', 1, 'Jeff Ober', 'bob-00001')`,
+       VALUES ('cli', 'ses_b', 'user words', '${nowIso()}', 1, 'Jeff Ober', 'bob-a0001')`,
     );
     gateOpen = true;
     const gated = new ChatPoller({
@@ -289,7 +289,7 @@ describe("ChatPoller", () => {
       pollIntervalMs: 60_000,
     });
     await silenceConsoleError(async () => {
-      db.sendChatMessage("ses_a", "bob-00001", "hello");
+      db.sendChatMessage("ses_a", "bob-a0001", "hello");
       await failing.deliverPending();
       expect(db.pendingChatNotifications(["ses_b"], cutoffAgo(15)).length).toBe(1);
     });
@@ -297,7 +297,7 @@ describe("ChatPoller", () => {
   });
 
   test("unhosted sessions are never delivered to", async () => {
-    db.sendChatMessage("ses_b", "alice-00001", "for the other process");
+    db.sendChatMessage("ses_b", "alice-a0001", "for the other process");
     gateOpen = true;
     await poller.deliverPending();
     // alice is not hosted by this poller; her host process owns delivery.
@@ -317,7 +317,7 @@ describe("ChatPoller", () => {
       maxNudgesPerHour: 1,
     });
     await silenceConsoleError(async () => {
-      db.sendChatMessage("ses_a", "bob-00001", "first batch");
+      db.sendChatMessage("ses_a", "bob-a0001", "first batch");
       await capped.deliverPending();
       expect(deliveries.length).toBe(1);
       // Age the delivery stamp so the re-nudge window re-opens, then poll
@@ -354,7 +354,7 @@ describe("ChatPoller", () => {
     // The production delivery path logs the failed stamp; the scope
     // swallows it so the expected failure does not leak into the output.
     await silenceConsoleError(async () => {
-      db.sendChatMessage("ses_a", "bob-00001", "counted even if the stamp fails");
+      db.sendChatMessage("ses_a", "bob-a0001", "counted even if the stamp fails");
       await stampThrows.deliverPending();
       expect(deliveries.length).toBe(1);
       // The mail stays pending (the stamp failed), but the budget is spent:
@@ -383,16 +383,16 @@ describe("ChatPoller", () => {
       maxNudgesPerHour: 1,
     });
     await silenceConsoleError(async () => {
-      db.sendChatMessage("ses_a", "bob-00001", "first batch");
+      db.sendChatMessage("ses_a", "bob-a0001", "first batch");
       await capped.deliverPending();
       expect(deliveries.length).toBe(1);
       // A brand-new message: never delivered, budget spent. It lands.
-      db.sendChatMessage("ses_a", "bob-00001", "second batch, fresh mail");
+      db.sendChatMessage("ses_a", "bob-a0001", "second batch, fresh mail");
       await capped.deliverPending();
       expect(deliveries.length).toBe(2);
       // Only the re-nudge of delivered mail is budget-bound: age the first
       // batch's stamp so it re-queues, and confirm it is the thing held.
-      db.sendChatMessage("ses_a", "bob-00001", "third batch, fresh mail");
+      db.sendChatMessage("ses_a", "bob-a0001", "third batch, fresh mail");
       raw.run("UPDATE chat_messages SET delivered_at = '2020-01-01T00:00:00Z' WHERE body = 'first batch'");
       await capped.deliverPending();
       expect(deliveries.length).toBe(3);
@@ -415,14 +415,14 @@ describe("ChatPoller", () => {
       maxNudgesPerHour: 1,
     });
     await silenceConsoleError(async () => {
-      db.sendChatMessage("ses_a", "bob-00001", "batch one");
+      db.sendChatMessage("ses_a", "bob-a0001", "batch one");
       await capped.deliverPending();
       expect(deliveries.length).toBe(1);
       // Budget now spent. Age batch one's stamp (re-nudge due) and send
       // fresh mail: the cycle must deliver the fresh row and hold the
       // re-nudge, in one wake that counts only what it delivered.
       const heldId = (new Database(dbPath).query("SELECT id FROM chat_messages WHERE body = 'batch one'").get() as { id: number }).id;
-      db.sendChatMessage("ses_a", "bob-00001", "batch two, fresh");
+      db.sendChatMessage("ses_a", "bob-a0001", "batch two, fresh");
       raw.run("UPDATE chat_messages SET delivered_at = '2020-01-01T00:00:00Z' WHERE body = 'batch one'");
       await capped.deliverPending();
       expect(deliveries.length).toBe(2);
@@ -448,7 +448,7 @@ describe("ChatPoller", () => {
       maxNudgesPerHour: 1,
     });
     await silenceConsoleError(async () => {
-      db.sendChatMessage("ses_a", "bob-00001", "spent by the previous instance");
+      db.sendChatMessage("ses_a", "bob-a0001", "spent by the previous instance");
       await first.deliverPending();
       expect(deliveries.length).toBe(1);
       first.dispose();
@@ -483,7 +483,7 @@ describe("ChatPoller", () => {
       pollIntervalMs: 60_000,
       maxNudgesPerHour: 1,
     });
-    db.sendChatMessage("ses_a", "bob-00001", "one");
+    db.sendChatMessage("ses_a", "bob-a0001", "one");
     await capped.deliverPending();
     raw.run("UPDATE chat_messages SET delivered_at = '2020-01-01T00:00:00Z'");
     const { lines } = await captureConsoleError(async () => {
@@ -508,7 +508,7 @@ describe("ChatPoller", () => {
   });
 
   test("re-nudges fire after the renudge window passes", async () => {
-    db.sendChatMessage("ses_a", "bob-00001", "hello");
+    db.sendChatMessage("ses_a", "bob-a0001", "hello");
     gateOpen = true;
     await poller.deliverPending();
     expect(deliveries.length).toBe(1);
@@ -519,24 +519,24 @@ describe("ChatPoller", () => {
 
   test("senders deduplicate across a batch", async () => {
     reg("ses_c", "carol");
-    db.sendChatMessage("ses_a", "bob-00001", "one");
-    db.sendChatMessage("ses_c", "bob-00001", "two");
-    db.sendChatMessage("ses_a", "bob-00001", "three");
+    db.sendChatMessage("ses_a", "bob-a0001", "one");
+    db.sendChatMessage("ses_c", "bob-a0001", "two");
+    db.sendChatMessage("ses_a", "bob-a0001", "three");
     gateOpen = true;
     await poller.deliverPending();
-    expect(deliveries[0].senders.sort()).toEqual(["alice-00001", "carol-00001"]);
+    expect(deliveries[0].senders.sort()).toEqual(["alice-a0001", "carol-a0001"]);
     expect(deliveries[0].count).toBe(3);
   });
 
   test("a departed sender renders under its snapshotted name in the wake prompt", async () => {
-    db.sendChatMessage("ses_a", "bob-00001", "from a sender about to leave");
+    db.sendChatMessage("ses_a", "bob-a0001", "from a sender about to leave");
     db.unregisterChatSession("ses_a");
     gateOpen = true;
     await poller.deliverPending();
     // The send captured the sender's name on the row, and names are never
     // reassigned - the name survives the directory row disappearing.
     const last = deliveries[deliveries.length - 1];
-    expect(last.senders).toEqual(["alice-00001"]);
+    expect(last.senders).toEqual(["alice-a0001"]);
   });
 
   test("a legacy NULL-snapshot row from a departed sender still renders unknown", async () => {
@@ -646,7 +646,7 @@ describe("ChatPoller", () => {
       swallowPoller.dispose();
     });
 
-    const armBob = () => db.sendChatMessage("ses_a", "bob-00001", "wake me");
+    const armBob = () => db.sendChatMessage("ses_a", "bob-a0001", "wake me");
 
     test("a silent wake warns once, then condemns after three consecutive observations", async () => {
       armBob();
@@ -730,12 +730,12 @@ describe("ChatPoller", () => {
     });
 
     test("runs on every cycle, before delivery", async () => {
-      db.sendChatMessage("ses_a", "bob-00001", "wake me");
+      db.sendChatMessage("ses_a", "bob-a0001", "wake me");
       await reverifyPoller.poll();
       // Fresh mail for the second cycle: poll 1's delivery stamped its row
       // delivered, and a delivered-but-just-now row is inside the re-nudge
       // window (15 minutes), so it correctly re-delivers nothing.
-      db.sendChatMessage("ses_a", "bob-00001", "wake me again");
+      db.sendChatMessage("ses_a", "bob-a0001", "wake me again");
       await reverifyPoller.poll();
       expect(calls).toEqual(["reverify", "deliver", "reverify", "deliver"]);
     });
@@ -789,7 +789,7 @@ describe("ChatPoller", () => {
     });
 
     test("a skipped wake keeps the mail pending, unstamped, and off the wake budget", async () => {
-      db.sendChatMessage("ses_a", "bob-00001", "still pending");
+      db.sendChatMessage("ses_a", "bob-a0001", "still pending");
       await skipPoller.poll();
       const pending = db.pendingChatNotifications(["ses_b"], cutoffAgo(15));
       expect(pending.length).toBe(1);
@@ -800,7 +800,7 @@ describe("ChatPoller", () => {
       // A plugin reload across a move re-hosts the moved session at the
       // old instance WITHOUT the session.moved event: every cycle skips.
       // The skips themselves must walk the watch to condemnation.
-      db.sendChatMessage("ses_a", "bob-00001", "retry me");
+      db.sendChatMessage("ses_a", "bob-a0001", "retry me");
       await skipPoller.poll();
       await skipPoller.poll();
       await skipPoller.poll();
@@ -809,7 +809,7 @@ describe("ChatPoller", () => {
     });
 
     test("wedged-not-dead: the retry lands once the wedge clears", async () => {
-      db.sendChatMessage("ses_a", "bob-00001", "wake me when I unstuck");
+      db.sendChatMessage("ses_a", "bob-a0001", "wake me when I unstuck");
       failureMode = "skip";
       await skipPoller.poll(); // skip: nothing sent, mail pending, watch armed
       failureMode = "none";
@@ -837,7 +837,7 @@ describe("ChatPoller", () => {
         ["ses_f", "frank"],
       ] as const;
       for (const [id, base] of recipients) reg(id, base);
-      for (const [, base] of recipients) db.sendChatMessage("ses_a", `${base}-00001`, `ping ${base}`);
+      for (const [, base] of recipients) db.sendChatMessage("ses_a", `${base}-a0001`, `ping ${base}`);
       const gaps: number[] = [];
       const woken: string[] = [];
       const spread = new ChatPoller({
@@ -876,7 +876,7 @@ describe("ChatPoller", () => {
         sleep: recordingSleep(gaps),
       });
       try {
-        db.sendChatMessage("ses_a", "bob-00001", "solo ping");
+        db.sendChatMessage("ses_a", "bob-a0001", "solo ping");
         await single.deliverPending();
         expect(gaps).toEqual([]);
       } finally {
@@ -886,8 +886,8 @@ describe("ChatPoller", () => {
 
     test("a zero window fires wakes back to back", async () => {
       reg("ses_c", "carol");
-      db.sendChatMessage("ses_a", "bob-00001", "to bob");
-      db.sendChatMessage("ses_a", "carol-00001", "to carol");
+      db.sendChatMessage("ses_a", "bob-a0001", "to bob");
+      db.sendChatMessage("ses_a", "carol-a0001", "to carol");
       const gaps: number[] = [];
       const woken: string[] = [];
       const off = new ChatPoller({
@@ -918,7 +918,7 @@ describe("ChatPoller", () => {
         const base = `bulk${i}`;
         const id = `ses_bulk_${i}`;
         reg(id, base);
-        db.sendChatMessage("ses_a", `${base}-00001`, `ping ${i}`);
+        db.sendChatMessage("ses_a", `${base}-a0001`, `ping ${i}`);
         ids.push(id);
       }
       const gaps: number[] = [];
@@ -987,10 +987,10 @@ describe("chat delivery selection", () => {
   });
 
   test("undelivered unread messages are pending; delivered ones are not", () => {
-    db.sendChatMessage("ses_a", "bob-00001", "hello");
+    db.sendChatMessage("ses_a", "bob-a0001", "hello");
     let pending = db.pendingChatNotifications(["ses_b"], cutoffAgo(15));
     expect(pending.length).toBe(1);
-    expect(pending[0].from_name).toBe("alice-00001");
+    expect(pending[0].from_name).toBe("alice-a0001");
 
     db.markChatDelivered(pending.map((m) => m.id));
     // Fresh delivery inside the re-nudge window: nothing pending.
@@ -999,13 +999,13 @@ describe("chat delivery selection", () => {
   });
 
   test("read messages are never pending", () => {
-    db.sendChatMessage("ses_a", "bob-00001", "hello");
+    db.sendChatMessage("ses_a", "bob-a0001", "hello");
     db.readChatMessages("ses_b");
     expect(db.pendingChatNotifications(["ses_b"], cutoffAgo(15)).length).toBe(0);
   });
 
   test("delivered-but-unread messages re-queue once the re-nudge window passes", () => {
-    db.sendChatMessage("ses_a", "bob-00001", "hello");
+    db.sendChatMessage("ses_a", "bob-a0001", "hello");
     const pending = db.pendingChatNotifications(["ses_b"], cutoffAgo(15));
     db.markChatDelivered(pending.map((m) => m.id));
     // Age the delivery stamp past any plausible re-nudge window.
@@ -1017,15 +1017,15 @@ describe("chat delivery selection", () => {
 
   test("pending selection only covers the given sessions", () => {
     reg("ses_c", "carol");
-    db.sendChatMessage("ses_a", "bob-00001", "for bob");
-    db.sendChatMessage("ses_a", "carol-00001", "for carol");
+    db.sendChatMessage("ses_a", "bob-a0001", "for bob");
+    db.sendChatMessage("ses_a", "carol-a0001", "for carol");
     const pending = db.pendingChatNotifications(["ses_b"], nowIso());
     expect(pending.length).toBe(1);
     expect(pending[0].to_session).toBe("ses_b");
   });
 
   test("unregistering stops wake selection for kept-but-unread mail", () => {
-    db.sendChatMessage("ses_a", "bob-00001", "unread after exit");
+    db.sendChatMessage("ses_a", "bob-a0001", "unread after exit");
     // Degenerate zero-minute window: everything unread is selectable.
     expect(db.pendingChatNotifications(["ses_b"], nowIso()).length).toBe(1);
     db.unregisterChatSession("ses_b");
@@ -1062,7 +1062,7 @@ describe("chatLiveness and roster split", () => {
   const ago = (ms: number) => new Date(NOW - ms).toISOString();
   const row = (over: Partial<ChatSessionRow>) =>
     ({
-      session_id: "ses_x", name: "x-00001", topic: null, project: "p",
+      session_id: "ses_x", name: "x-a0001", topic: null, project: "p",
       host_kind: "opencode", registered_at: "2026-09-14T11:00:00Z",
       last_seen: ago(5_000), worktree: null,
       ...over,
@@ -1094,10 +1094,10 @@ describe("chatLiveness and roster split", () => {
   });
 
   test("splitChatRoster splits fresh opencode rows into active (open tab) and recent; mcp rows are always active", () => {
-    const tabbed = row({ session_id: "ses_f", name: "f-00001" });
-    const tabless = row({ session_id: "ses_r", name: "r-00001" });
-    const dead = row({ session_id: "ses_d", name: "d-00001", last_seen: ago(CHAT_STALE_MS + 1) });
-    const mcp = row({ session_id: "ses_m", name: "m-00001", host_kind: "mcp", last_seen: ago(CHAT_STALE_MS + 1) });
+    const tabbed = row({ session_id: "ses_f", name: "f-a0001" });
+    const tabless = row({ session_id: "ses_r", name: "r-a0001" });
+    const dead = row({ session_id: "ses_d", name: "d-a0001", last_seen: ago(CHAT_STALE_MS + 1) });
+    const mcp = row({ session_id: "ses_m", name: "m-a0001", host_kind: "mcp", last_seen: ago(CHAT_STALE_MS + 1) });
     // Without the tab set every fresh opencode row degrades to recent -
     // chatLiveness's honest-degradation rule, never a false open.
     const degraded = splitChatRoster([tabbed, tabless, dead, mcp], NOW);
@@ -1113,10 +1113,10 @@ describe("chatLiveness and roster split", () => {
 
   test("sortChatRoster orders by project, then most recently seen; unknown project last", () => {
     const DAY = 24 * 60 * 60 * 1000;
-    const zeta = row({ session_id: "ses_z", name: "z-00001", project: "zeta/app", last_seen: ago(2 * DAY) });
-    const alphaOld = row({ session_id: "ses_a2", name: "a2-00001", project: "alpha/app", last_seen: ago(DAY) });
-    const alphaNew = row({ session_id: "ses_a1", name: "a1-00001", project: "alpha/app", last_seen: ago(60_000) });
-    const orphan = row({ session_id: "ses_o", name: "o-00001", project: null, last_seen: ago(60_000) });
+    const zeta = row({ session_id: "ses_z", name: "z-a0001", project: "zeta/app", last_seen: ago(2 * DAY) });
+    const alphaOld = row({ session_id: "ses_a2", name: "a2-a0001", project: "alpha/app", last_seen: ago(DAY) });
+    const alphaNew = row({ session_id: "ses_a1", name: "a1-a0001", project: "alpha/app", last_seen: ago(60_000) });
+    const orphan = row({ session_id: "ses_o", name: "o-a0001", project: null, last_seen: ago(60_000) });
     const sorted = sortChatRoster([zeta, orphan, alphaOld, alphaNew]);
     expect(sorted.map((r) => r.session_id)).toEqual(["ses_a1", "ses_a2", "ses_z", "ses_o"]);
     // Pure ordering: the input array itself is untouched.
@@ -1125,10 +1125,10 @@ describe("chatLiveness and roster split", () => {
 
   test("splitChatRoster staleCapMs hides stale rows older than the cap and reports the count", () => {
     const DAY = 24 * 60 * 60 * 1000;
-    const fresh = row({ session_id: "ses_f", name: "f-00001" });
-    const dayOld = row({ session_id: "ses_d1", name: "d1-00001", last_seen: ago(DAY) });
-    const weekOld = row({ session_id: "ses_d7", name: "d7-00001", last_seen: ago(7 * DAY) });
-    const idleMcp = row({ session_id: "ses_m", name: "m-00001", host_kind: "mcp", last_seen: ago(7 * DAY) });
+    const fresh = row({ session_id: "ses_f", name: "f-a0001" });
+    const dayOld = row({ session_id: "ses_d1", name: "d1-a0001", last_seen: ago(DAY) });
+    const weekOld = row({ session_id: "ses_d7", name: "d7-a0001", last_seen: ago(7 * DAY) });
+    const idleMcp = row({ session_id: "ses_m", name: "m-a0001", host_kind: "mcp", last_seen: ago(7 * DAY) });
     // No cap (null): today's default for the tool surface, nothing hidden.
     expect(splitChatRoster([fresh, dayOld, weekOld, idleMcp], NOW).staleHidden).toBe(0);
     // One-day cap (the CLI default): the week-old row is hidden and
@@ -1340,7 +1340,7 @@ describe("chat name claim on unregister", () => {
     expect((other as { ok: true; name: string }).name).not.toBe(name);
 
     // The SAME session id rejoins (an explicit rejoin goes through the
-    // mcp-kind gate, which clears the tombstone): the exact name comes back.
+    // mcp-kind gate, which clears the tombstone): the exact handle comes back.
     const again = store.register("ses_leave_me", "/proj", null, "mcp");
     expect(again.ok).toBe(true);
     expect((again as { ok: true; name: string }).name).toBe(name);
@@ -1351,6 +1351,31 @@ describe("chat name claim on unregister", () => {
     const third = store.register("ses_leave_me", "/proj", null, "mcp");
     expect(third.ok).toBe(true);
     expect((third as { ok: true; name: string }).name).toBe(name);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("a claim conflict never reassigns the standing claim", () => {
+    const dir = mkdtempSync(join(tmpdir(), "thatch-claim-conflict-"));
+    const schemaDb = new ThatchDB(join(dir, "test.db"));
+    schemaDb.close();
+    const raw = new CompatDatabase(join(dir, "test.db"));
+    const store = new ChatStore(raw);
+
+    // An erroneous state the floor should make unreachable, pinned as
+    // defense-in-depth: ses_old's claim on a handle predates ses_new's live
+    // row holding the same handle string. The leave must not upsert the
+    // claim over to ses_new.
+    raw.run(
+      "INSERT INTO chat_sessions (session_id, name, project, host_kind, auto, registered_at, last_seen) VALUES ('ses_new', 'h-a0001', 'p', 'opencode', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    );
+    raw.run("INSERT INTO chat_name_claims (name, session_id) VALUES ('h-a0001', 'ses_old')");
+    expect(store.unregister("ses_new", "explicit")).toBe(true);
+    expect(store.find("h-a0001")).toBeNull();
+    const claim = raw.query("SELECT session_id FROM chat_name_claims WHERE name = ?").get("h-a0001") as any;
+    expect(claim.session_id).toBe("ses_old");
+    // ses_new got no claim of its own: a rejoin draws fresh via the
+    // register path's retry leg.
+    expect(raw.query("SELECT name FROM chat_name_claims WHERE session_id = ?").all("ses_new")).toEqual([]);
     rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -1367,7 +1392,7 @@ describe("the hourly sweep's parented-corpse cleanup (broadcast-wake-gap)", () =
     reg("ses_lens", "lens-corpse");
     // The corpse is FRESH (the hosted-corpse shape) and carries unread
     // broadcast mail; the top-level row is fresh and clean.
-    db.sendChatMessage("ses_a", "lens-corpse-00001", "intake desk note");
+    db.sendChatMessage("ses_a", "lens-corpse-a0001", "intake desk note");
     expect(db.unreadChatCount("ses_lens")).toBe(1);
     // The host db knows ses_lens is parented; ses_top is not.
     const sweeping = new ThatchDB(dbPath, {
@@ -1383,7 +1408,7 @@ describe("the hourly sweep's parented-corpse cleanup (broadcast-wake-gap)", () =
       expect(sweeping.unreadChatCount("ses_lens")).toBe(0);
       // The name claim is recorded (the never-reuse invariant holds for
       // every delete path, even ones that can never re-register).
-      const claim = raw.query("SELECT session_id FROM chat_name_claims WHERE name = 'lens-corpse-00001'").get() as any;
+      const claim = raw.query("SELECT session_id FROM chat_name_claims WHERE name = 'lens-corpse-a0001'").get() as any;
       expect(claim?.session_id).toBe("ses_lens");
     } finally {
       sweeping.close();

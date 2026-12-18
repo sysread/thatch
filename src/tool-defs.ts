@@ -3468,7 +3468,7 @@ const chatListDef: ToolDef = {
       `its harness is alive but no tab is open (wake delivery not guaranteed); ` +
       `stale = its harness has missed its heartbeat and may be gone. ` +
       `Names are assigned by thatch and never reused or reassigned, so the ` +
-      `same name is always the same session.`
+      `same handle is always the same session.`
     );
   },
 };
@@ -3883,7 +3883,7 @@ const sessionTabOpenDef: ToolDef = {
     "roster) or its session id.",
   args: {
     session: z.string().min(1).describe(
-      "Which session's tab to open: its chat name (e.g. 'bishop-the-synthetic-00001') or its session id (ses_...).",
+      "Which session's tab to open: its chat name (e.g. 'bishop-the-synthetic-a0001') or its session id (ses_...).",
     ),
   },
   opencodeOnly: true,
@@ -3961,7 +3961,7 @@ const sessionTabCloseDef: ToolDef = {
   args: {
     session: z.string().min(1).describe(
       "Which subordinate's tab to close: the chat name assigned when it was spawned " +
-      "(e.g. 'bishop-the-synthetic-00001') or its session id (ses_...).",
+      "(e.g. 'bishop-the-synthetic-a0001') or its session id (ses_...).",
     ),
   },
   opencodeOnly: true,

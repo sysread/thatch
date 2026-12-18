@@ -278,17 +278,17 @@ const SPLIT_CONTINUED = "(continued in next message)";
 // to block. At the 2000-char default part size that is at most 10 parts.
 export const CHAT_MAX_BODY_CHARS = envChatInt("THATCH_CHAT_MAX_BODY_CHARS", 20_000, 1_000, 1_000_000);
 
-// Assigned names are lowercase slugs of a pool name with a numeric counter
-// suffix ("al-go-rithm-00001"), which satisfies NAME_CHARSET. The charset
-// stays exported for the pool conformance test. Slugs never contain
+// Assigned handles are lowercase slugs of a pool name with a 5-char hex
+// counter suffix ("al-go-rithm-a0001"), which satisfies NAME_CHARSET. The
+// charset stays exported for the pool conformance test. Slugs never contain
 // underscores, so the name-cannot-shadow-an-ID invariant in find() still
 // holds.
 export const NAME_CHARSET = /^[\p{L}\p{N} '.\-]+$/u;
 
 // Sentinel from_session for messages written outside any chat session -
 // currently the CLI's `thatch chat broadcast`. It is deliberately not a
-// legal display name shape: pool names always carry a numeric counter
-// suffix, so a bare "cli" can never collide with an assigned name, and it
+// legal display name shape: pool names always carry a hex counter
+// suffix, so a bare "cli" can never collide with an assigned handle, and it
 // has no underscore, so it can never shadow a session ID either (the
 // name-cannot-shadow-an-ID invariant in find()).
 export const CHAT_CLI_SENDER = "cli";
@@ -339,7 +339,7 @@ const MAX_TOPIC_LEN = 80;
 
 // Auto-registered sessions whose host has not heartbeat-ed them for this
 // many days are pruned from the directory. Counters never decrement, so a
-// pruned session's name is never reissued - pruning cannot create identity
+// pruned session's handle is never reissued - pruning cannot create identity
 // confusion, only roster silence.
 export const CHAT_AUTO_TTL_DAYS = 7;
 
@@ -518,7 +518,7 @@ export function ensureMcpChatIdentity(db: ThatchDB, hostSessionID: string, repo:
 export function mcpChatHookLine(db: ThatchDB, hostSessionID: string, repo: string, transcriptPath?: string): string {
   const sessionID = mcpSessionID(hostSessionID);
   if (db.hasChatLeaveTombstone(sessionID) && !db.chatLeaveSuperseded(sessionID, repo)) {
-    return `[thatch] chat: this conversation left the chat directory (chat_unregister) and will not receive mail. If the user asks to rejoin, call thatch_chat_register with no arguments - that rejoins you under your old name; the name stays yours.`;
+    return `[thatch] chat: this conversation left the chat directory (chat_unregister) and will not receive mail. If the user asks to rejoin, call thatch_chat_register with no arguments - that rejoins you under your old handle; the handle (name + suffix) is permanently assigned to your session.`;
   }
   const me = ensureMcpChatIdentity(db, hostSessionID, repo, transcriptPath);
   if (!me) return "";
@@ -945,14 +945,15 @@ export class ChatStore {
   }
 
   /**
-   * Joins the directory, or refreshes an existing registration. Names are
-   * assigned by the system, never claimed: a new session gets
-   * "<slug>-<counter>" (e.g. "al-go-rithm-00001"), where the slug is a
+   * Joins the directory, or refreshes an existing registration. Handles are
+   * assigned by the system, never chosen: a new session gets
+   * "<slug>-<counter>" (e.g. "al-go-rithm-a0001", the counter rendered as
+   * 5-char hex), where the slug is a
    * random pool name (chat-names.ts) and the per-base counter only ever
-   * increments - so a name is minted exactly once, machine-wide, and
-   * pruning an old session can never reissue its name to someone else. The
+   * increments - so a handle is minted exactly once, machine-wide, and
+   * pruning an old session can never reissue its handle to someone else. The
    * one exception is the session itself: a reaped row leaves a claim, and
-   * the same session id re-registering reclaims its old name (crash-and-
+   * the same session id re-registering reclaims its old handle (crash-and-
    * resume keeps its identity). The
    * session title never feeds the name; it rides along as the topic, so a
    * placeholder or later-edited title cannot leave a misleading name
@@ -994,13 +995,15 @@ export class ChatStore {
     const gate = this.#tombstoneGate(sessionID, kind);
     if (gate) return gate;
     const cleanTopic = this.#cleanTopic(topic);
-    // A reaped row or a prior unregister leaves a name claim: this session
-    // owned that name before it left or its harness died, so reclaim it
+    // A reaped row or a prior unregister leaves a handle claim: this session
+    // owned that handle before it left or its harness died, so reclaim it
     // instead of minting a new one. The claim is cleared on success (a
-    // later reap or unregister re-records it); if the name
-    // is somehow taken, fall through to the counter draw.
+    // later reap or unregister re-records it); if the handle
+    // is somehow taken, the failed reclaim also deletes the claim - the
+    // handle is held by another row, so the claim could never succeed and
+    // would only block a fresh draw - and the counter draw takes over.
     const claim = this.#db
-      .query("SELECT name FROM chat_name_claims WHERE session_id = ?")
+      .query("SELECT name FROM chat_name_claims WHERE session_id = ? ORDER BY rowid DESC LIMIT 1")
       .get(sessionID) as { name: string } | null;
     if (claim) {
       const reclaimed = this.#insertSession(sessionID, claim.name, project, cleanTopic, kind, worktree);
@@ -1020,7 +1023,7 @@ export class ChatStore {
     // loop always makes forward progress and terminates.
     for (let attempt = 0; attempt < 10; attempt++) {
       const next = this.#bumpCounter(base);
-      const name = `${base}-${String(next).padStart(5, "0")}`;
+      const name = `${base}-${next.toString(16).padStart(5, "0")}`;
       const claimed = this.#insertSession(sessionID, name, project, cleanTopic, kind, worktree);
       if (claimed.ok) return { ok: true, name, topic: cleanTopic, created: true };
       if (claimed.reason === "already-registered") {
@@ -1044,10 +1047,11 @@ export class ChatStore {
    * chat_register rejoin), or "deleted" (session.deleted bookkeeping - no
    * restore exists for a deleted session, but a resumed subordinate's
    * rejoin is desired, so it clears like "exit").
-   * The session's name binding is recorded in chat_name_claims (the same
-   * mechanism the reap paths use): the name stays permanently assigned to
-   * this session, so any rejoin reclaims the exact name instead of
-   * minting a fresh counter draw.
+   * The session's handle binding is recorded in chat_name_claims (the
+   * same mechanism the reap paths use): the full handle (name + suffix) is
+   * permanently assigned to this session - other sessions can draw the
+   * same pool word, and the suffix tells them apart - so any rejoin
+   * reclaims the exact handle instead of minting a fresh counter draw.
    */
   unregister(sessionID: string, reason: LeaveTombstoneReason = "explicit"): boolean {
     const existing = this.#find(sessionID);
@@ -1071,13 +1075,12 @@ export class ChatStore {
         "INSERT OR REPLACE INTO chat_leave_tombstones (session_id, left_at, reason) VALUES (?, ?, ?)",
         [sessionID, nowIso(), reason],
       );
-      // The name never leaves the session: record the binding so a rejoin
-      // reclaims it (the reap paths' claim mechanism). Only the owning
-      // session id resolves a claim, so no other session can receive it.
-      this.#db.run(
-        "INSERT INTO chat_name_claims (name, session_id) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET session_id = excluded.session_id",
-        [existing.name, sessionID],
-      );
+      // The handle never leaves the session: record the binding so a
+      // rejoin reclaims it (the reap paths' claim mechanism). The write is
+      // a plain INSERT, never an upsert - a name conflict leaves the
+      // standing claim untouched rather than reassigning it (see
+      // #recordNameClaim).
+      this.#recordNameClaim(existing.name, sessionID);
       this.#db.run("DELETE FROM chat_sessions WHERE session_id = ?", [sessionID]);
     })();
     return true;
@@ -1181,32 +1184,37 @@ export class ChatStore {
    * history and mail from pruned senders to live recipients are kept. A
    * pruned sender's mail renders under the send-time name snapshot on
    * each row; legacy pre-snapshot rows degrade to unknown names. Counters
-   * are NOT touched: never decrementing is what makes reissued names
+   * are NOT touched: never decrementing is what makes reissued handles
    * impossible.
    * Returns the number of directory rows pruned.
    */
   pruneStaleAuto(cutoff: string): number {
-    // Record the name bindings of the rows about to be reaped, so the same
-    // session can reclaim its name when it re-registers (a crash-and-resume
-    // keeps its identity instead of churning to a fresh counter draw).
-    const dying = this.#db
-      .query("SELECT session_id, name FROM chat_sessions WHERE auto = 1 AND last_seen < ?")
-      .all(cutoff) as any[];
-    const result = this.#db.run("DELETE FROM chat_sessions WHERE auto = 1 AND last_seen < ?", [cutoff]);
-    for (const row of dying) {
-      this.#db.run(
-        "INSERT INTO chat_name_claims (name, session_id) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET session_id = excluded.session_id",
-        [row.name, row.session_id],
-      );
-    }
+    // The claim/row pair must not interleave with another instance's pass
+    // (the same transaction discipline as pruneParentedAuto): a
+    // re-registration in the delete-to-claim window would strand an orphan
+    // claim for a handle the session just replaced.
+    let pruned = 0;
+    this.#db.transaction(() => {
+      // Record the name bindings of the rows about to be reaped, so the same
+      // session can reclaim its handle when it re-registers (a crash-and-resume
+      // keeps its identity instead of churning to a fresh counter draw).
+      const dying = this.#db
+        .query("SELECT session_id, name FROM chat_sessions WHERE auto = 1 AND last_seen < ?")
+        .all(cutoff) as any[];
+      const result = this.#db.run("DELETE FROM chat_sessions WHERE auto = 1 AND last_seen < ?", [cutoff]);
+      pruned = result.changes;
+      for (const row of dying) {
+        this.#recordNameClaim(row.name, row.session_id);
+      }
+    })();
     this.#db.run(
       "DELETE FROM chat_messages WHERE read_at IS NULL AND to_session NOT IN (SELECT session_id FROM chat_sessions) AND created_at < ?",
       [cutoff],
     );
     // Tombstones age out too: they are leave markers, not identity records.
     // A resumed opencode session whose tombstone expired simply
-    // auto-registers again (its name claim is still on file, so the old
-    // name comes back) - the expiry window is the
+    // auto-registers again (its handle claim is still on file, so the old
+    // handle comes back) - the expiry window is the
     // grace period for that. Growth is bounded (one row per distinct
     // session), but the sweep keeps the table from growing monotonically
     // forever.
@@ -1216,7 +1224,7 @@ export class ChatStore {
     // expired marker cannot let a row come back for a live session (the
     // title guard in the registration paths covers the residue).
     this.#db.run("DELETE FROM chat_machinery WHERE created_at < ?", [cutoff]);
-    return result.changes;
+    return pruned;
   }
 
   /**
@@ -1253,10 +1261,7 @@ export class ChatStore {
       const result = this.#db.run(`DELETE FROM chat_sessions WHERE auto = 1 AND session_id IN (${marks})`, sessionIDs);
       deleted = result.changes;
       for (const row of dying) {
-        this.#db.run(
-          "INSERT INTO chat_name_claims (name, session_id) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET session_id = excluded.session_id",
-          [row.name, row.session_id],
-        );
+        this.#recordNameClaim(row.name, row.session_id);
       }
       // Unread mail TO the dying rows dies with them. The dying ids are
       // captured BEFORE the delete above - the chat_sessions rows are
@@ -1352,8 +1357,8 @@ export class ChatStore {
       }
       for (const part of parts) {
         // The name columns are load-bearing, not a convenience: they are
-        // the row's permanent record of who sent what (names are never
-        // reused, so a send-time snapshot is correct forever). Every
+        // the row's permanent record of who sent what (handles are never
+        // reissued, so a send-time snapshot is correct forever). Every
         // message-insert path must populate them - a path that omits them
         // mints legacy-style rows whose departed sender renders as
         // "unknown".
@@ -2057,19 +2062,29 @@ export class ChatStore {
 
   /**
    * Atomically draws the next counter value for a name base: the INSERT
-   * ... ON CONFLICT upsert seeds the counter at 2 on first draw and
-   * increments it on every later draw, returning the drawn value in one
+   * ... ON CONFLICT upsert seeds the counter at 0xA0002 on first draw,
+   * clamps a legacy counter up to that floor, and increments it on every
+   * later draw, returning the drawn value in one
    * statement - two processes racing the same base can never draw the same
-   * number. Counters only ever increment (prune included), which is what
-   * makes assigned names immortal.
+   * number. Counters only ever move up (prune included), which is what
+   * makes assigned handles immortal.
+   *
+   * The drawn value renders as 5-char lowercase hex. The stored seed is
+   * 0xA0002 and the first drawn value is 0xA0001 (the stored value is one
+   * ahead of the handed-out value), so every five-character suffix begins
+   * with a letter. Suffixes from before the switch were decimal digits, so
+   * a hex suffix
+   * can never equal a retired decimal one - a new registration cannot
+   * reissue a retired handle and silently take over its persisted name
+   * claim. A base whose counter is still decimal jumps to the floor on
+   * its first draw after the switch: the largest decimal counter was
+   * about 100k, far below 0xA0002, so the draw needs no migration code
+   * and never reads history.
    */
   #bumpCounter(base: string): number {
-    // The insert seeds the counter at 2 (1 is being handed out now) so the
-    // stored value always reads as the next unassigned number; the RETURNING
-    // hands out the drawn value. One statement, race-safe.
     const row = this.#db
       .query(
-        "INSERT INTO chat_name_counters (base, next) VALUES (?, 2) ON CONFLICT(base) DO UPDATE SET next = next + 1 RETURNING next - 1 AS drawn",
+        "INSERT INTO chat_name_counters (base, next) VALUES (?, 0xA0002) ON CONFLICT(base) DO UPDATE SET next = max(next + 1, 0xA0002) RETURNING next - 1 AS drawn",
       )
       .get(base) as { drawn: number };
     return row.drawn;
@@ -2109,6 +2124,27 @@ export class ChatStore {
 
   #isConstraintError(err: unknown): boolean {
     return String((err as any)?.code ?? err).includes("CONSTRAINT");
+  }
+
+  /**
+   * Records a handle claim (name + suffix -> owning session id). A plain
+   * INSERT, never an upsert: a name conflict means a claim row already
+   * binds this exact handle to another session, and upserting would
+   * silently reassign it. On conflict the standing claim is left untouched
+   * and the caller's leave proceeds without a claim - the session's rejoin
+   * then draws a fresh counter value, which the register path already
+   * retries.
+   * Defense in depth: the letter-initial floor makes a conflict between
+   * two sessions nearly impossible. A conflict can still happen when the
+   * same session re-records its own claim. In that case the row is already
+   * correct, so leaving it is right.
+   */
+  #recordNameClaim(name: string, sessionID: string): void {
+    try {
+      this.#db.run("INSERT INTO chat_name_claims (name, session_id) VALUES (?, ?)", [name, sessionID]);
+    } catch (err) {
+      if (!this.#isConstraintError(err)) throw err;
+    }
   }
 }
 

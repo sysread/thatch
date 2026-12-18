@@ -71,7 +71,7 @@ const useCase: UseCase = {
       }
     };
 
-    const assignedName = /^[\p{L}\p{N}-]+-\d{5}$/u;
+    const assignedName = /^[\p{L}\p{N}-]+-[0-9a-f]{5}$/u;
     const rows = () =>
       new Database(ctx.env.THATCH_DB_PATH, { readonly: true })
         .query("SELECT session_id, name FROM chat_sessions ORDER BY registered_at")

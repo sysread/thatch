@@ -39,10 +39,10 @@ const reg = makeReg(() => db);
 describe("ChatStore via ThatchDB", () => {
   test("register assigns a slug-counter name and creates the directory row", () => {
     const result = reg("ses_a", "alice", "acme/widgets");
-    expect(result.name).toBe("alice-00001");
+    expect(result.name).toBe("alice-a0001");
     const rows = db.listChatSessions();
     expect(rows.length).toBe(1);
-    expect(rows[0].name).toBe("alice-00001");
+    expect(rows[0].name).toBe("alice-a0001");
     expect(rows[0].session_id).toBe("ses_a");
     expect(rows[0].project).toBe("acme/widgets");
     expect(rows[0].registered_at).toMatch(ISO_SECOND);
@@ -57,8 +57,8 @@ describe("ChatStore via ThatchDB", () => {
   test("a title-less registration draws a pool slug as the base", () => {
     const result = reg("ses_a");
     // The name is <slug-of-a-pool-name>-<counter>: lowercase, hyphenated.
-    const base = result.name.replace(/-\d{5}$/, "");
-    expect(result.name).toMatch(/^[\p{L}\p{N}-]+-\d{5}$/u);
+    const base = result.name.replace(/-[0-9a-f]{5}$/, "");
+    expect(result.name).toMatch(/^[\p{L}\p{N}-]+-[0-9a-f]{5}$/u);
     // Membership must go through the production slugifier: pool names with
     // apostrophes (K'Vir, K'Leth, B'Etor) slug lossily, and a hand-rolled
     // lowercase-and-hyphenate check disagrees on exactly those draws.
@@ -68,30 +68,49 @@ describe("ChatStore via ThatchDB", () => {
   test("the same base handed to two sessions yields distinct counters", () => {
     const a = reg("ses_a", "fix-auth");
     const b = reg("ses_b", "fix-auth");
-    expect(a.name).toBe("fix-auth-00001");
-    expect(b.name).toBe("fix-auth-00002");
+    expect(a.name).toBe("fix-auth-a0001");
+    expect(b.name).toBe("fix-auth-a0002");
+  });
+
+  test("a decimal-era handle is never reissued: hex renders are letter-initial", () => {
+    // The format-switch invariant: decimal-era suffixes were all digits and
+    // hex renders start with [a-f], so a new mint can never textually equal
+    // a retired decimal handle - including one whose name claim persists.
+    raw.run("INSERT INTO chat_name_claims (name, session_id) VALUES ('fix-auth-00050', 'ses_decimal')");
+    const a = reg("ses_a", "fix-auth");
+    expect(a.name).toBe("fix-auth-a0001");
+    // The decimal-era claim is untouched: its owner can still reclaim it.
+    const claim = raw.query("SELECT session_id FROM chat_name_claims WHERE name = 'fix-auth-00050'").get() as any;
+    expect(claim.session_id).toBe("ses_decimal");
+  });
+
+  test("a decimal-era legacy row does not collide with new mints", () => {
+    raw.run("INSERT INTO chat_sessions (session_id, name, project, host_kind, auto) VALUES ('ses_legacy', 'fix-auth-00001', 'p', 'opencode', 0)");
+    const a = reg("ses_a", "fix-auth");
+    expect(a.name).toBe("fix-auth-a0001");
+    expect(db.findChatSession("ses_legacy")?.name).toBe("fix-auth-00001");
   });
 
   test("a legacy row holding a drawn name makes the next draw bump the counter", () => {
     // The collision path: a manual/legacy row (pre-assignment claim) already
-    // owns "fix-auth-00001". Assignment must skip past it, not fail.
-    raw.run("INSERT INTO chat_sessions (session_id, name, project, host_kind, auto) VALUES ('ses_legacy', 'fix-auth-00001', 'p', 'opencode', 0)");
+    // owns "fix-auth-a0001". Assignment must skip past it, not fail.
+    raw.run("INSERT INTO chat_sessions (session_id, name, project, host_kind, auto) VALUES ('ses_legacy', 'fix-auth-a0001', 'p', 'opencode', 0)");
     const a = reg("ses_a", "fix-auth");
-    expect(a.name).toBe("fix-auth-00002");
+    expect(a.name).toBe("fix-auth-a0002");
     // The legacy row is untouched.
-    expect(db.findChatSession("ses_legacy")?.name).toBe("fix-auth-00001");
+    expect(db.findChatSession("ses_legacy")?.name).toBe("fix-auth-a0001");
   });
 
   test("pruning an auto row never reissues its name; counters only grow", () => {
     const a = reg("ses_a", "fix-auth");
-    expect(a.name).toBe("fix-auth-00001");
+    expect(a.name).toBe("fix-auth-a0001");
     // Age the row past the TTL and prune.
     raw.run("UPDATE chat_sessions SET last_seen = '2020-01-01T00:00:00Z'");
     expect(db.pruneStaleChatAuto("2026-01-01T00:00:00Z")).toBe(1);
     expect(db.findChatSession("ses_a")).toBeNull();
     // A new session with the same base gets the NEXT number, never 1 again.
     const b = reg("ses_b", "fix-auth");
-    expect(b.name).toBe("fix-auth-00002");
+    expect(b.name).toBe("fix-auth-a0002");
   });
 
   test("prune removes dead mail addressed to pruned sessions, keeps history", () => {
@@ -101,10 +120,10 @@ describe("ChatStore via ThatchDB", () => {
     // Mail a -> b: read (history, kept). Mail a -> ghost: unread and the
     // recipient is about to be pruned (dead mail). Mail a -> b unread:
     // recipient stays registered, so it is kept.
-    db.sendChatMessage("ses_a", "bob-00001", "read already");
+    db.sendChatMessage("ses_a", "bob-a0001", "read already");
     db.readChatMessages("ses_b");
-    db.sendChatMessage("ses_a", "ghost-00001", "nobody will read this");
-    db.sendChatMessage("ses_a", "bob-00001", "still unread");
+    db.sendChatMessage("ses_a", "ghost-a0001", "nobody will read this");
+    db.sendChatMessage("ses_a", "bob-a0001", "still unread");
     raw.run("UPDATE chat_messages SET created_at = '2020-01-01T00:00:00Z'");
     // Age only the ghost: the live sessions keep fresh last_seen stamps, so
     // a fixed cutoff prunes exactly one row regardless of clock timing.
@@ -127,7 +146,7 @@ describe("ChatStore via ThatchDB", () => {
     // the topic argument - only the auto path sets topics, and refresh
     // updates them.)
     expect(reg("ses_b", "bob", "p", "QAing the release").topic).toBe("QAing the release");
-    expect(db.findChatSession("bob-00001")?.topic).toBe("QAing the release");
+    expect(db.findChatSession("bob-a0001")?.topic).toBe("QAing the release");
     const dirty = reg("ses_c", "carol", "p", "  multi\nline   topic  that runs far past the eighty character limit for topics ");
     expect(dirty.topic).toBe("multi line topic that runs far past the eighty character limit for topics");
     const long = reg("ses_d", "dave", "p", "x".repeat(200));
@@ -135,7 +154,7 @@ describe("ChatStore via ThatchDB", () => {
     // Re-register (ensure path) keeps the existing topic; refreshAutoTopic
     // is the only writer for auto rows.
     expect(reg("ses_b", "bob").topic).toBe("QAing the release");
-    expect(db.findChatSession("bob-00001")?.topic).toBe("QAing the release");
+    expect(db.findChatSession("bob-a0001")?.topic).toBe("QAing the release");
   });
 
   test("refreshAutoTopic updates auto rows only", () => {
@@ -144,11 +163,11 @@ describe("ChatStore via ThatchDB", () => {
     raw.run("INSERT INTO chat_sessions (session_id, name, project, host_kind, auto, topic) VALUES ('ses_legacy', 'landru', 'p', 'opencode', 0, 'user topic')");
     db.refreshChatTopic("ses_a", "new title from autotitler");
     db.refreshChatTopic("ses_legacy", "sneaky title");
-    expect(db.findChatSession("alice-00001")?.topic).toBe("new title from autotitler");
+    expect(db.findChatSession("alice-a0001")?.topic).toBe("new title from autotitler");
     expect(db.findChatSession("ses_legacy")?.topic).toBe("user topic");
     // An empty title never blanks a topic.
     db.refreshChatTopic("ses_a", "   ");
-    expect(db.findChatSession("alice-00001")?.topic).toBe("new title from autotitler");
+    expect(db.findChatSession("alice-a0001")?.topic).toBe("new title from autotitler");
   });
 
   test("generated names satisfy the charset and never shadow session IDs", () => {
@@ -169,8 +188,8 @@ describe("ChatStore via ThatchDB", () => {
 
   test("find resolves by name or session id; misses return null", () => {
     reg("ses_a", "alice");
-    expect(db.findChatSession("alice-00001")?.session_id).toBe("ses_a");
-    expect(db.findChatSession("ses_a")?.name).toBe("alice-00001");
+    expect(db.findChatSession("alice-a0001")?.session_id).toBe("ses_a");
+    expect(db.findChatSession("ses_a")?.name).toBe("alice-a0001");
     expect(db.findChatSession("nobody")).toBeNull();
   });
 
@@ -206,7 +225,7 @@ describe("ChatStore via ThatchDB", () => {
     const rows = raw.query("SELECT from_name, to_name FROM chat_messages").all() as any[];
     expect(rows.length).toBe(2);
     expect(rows.every((r) => r.from_name === alice)).toBe(true);
-    expect(rows.map((r) => r.to_name).sort()).toEqual(["bob-00001", "carol-00001"]);
+    expect(rows.map((r) => r.to_name).sort()).toEqual(["bob-a0001", "carol-a0001"]);
   });
 
   test("legacy rows without a snapshot resolve through the live join, then the unknown fallback", () => {
@@ -234,7 +253,7 @@ describe("ChatStore via ThatchDB", () => {
     // snapshot first, live join for legacy rows, null for a departed sender.
     const alice = reg("ses_a", "alice").name;
     reg("ses_b", "bob");
-    db.sendChatMessage("ses_a", "bob-00001", "snapshotted");
+    db.sendChatMessage("ses_a", "bob-a0001", "snapshotted");
     const snapshotted = raw.query("SELECT id FROM chat_messages WHERE body = 'snapshotted'").get() as any;
     // Legacy row: same shape a pre-snapshot build left behind.
     raw.run("INSERT INTO chat_messages (from_session, to_session, body) VALUES ('ses_a', 'ses_b', 'legacy')");
@@ -292,7 +311,7 @@ describe("ChatStore via ThatchDB", () => {
     expect(ok.ok).toBe(true);
     // The resolved recipient rides along - callers never re-lookup.
     if (ok.ok) {
-      expect(ok.recipient.name).toBe("bob-00001");
+      expect(ok.recipient.name).toBe("bob-a0001");
       expect(ok.recipient.session_id).toBe("ses_b");
     }
     // Session-id addressing works too.
@@ -358,7 +377,7 @@ describe("ChatStore via ThatchDB", () => {
       expect(retry.deduped).toBe(2);
       // The recipient list stays complete - each recipient DID receive the
       // original delivery.
-      expect(retry.recipients.map((r) => r.name).sort()).toEqual(["bob-00001", "carol-00001"]);
+      expect(retry.recipients.map((r) => r.name).sort()).toEqual(["bob-a0001", "carol-a0001"]);
     }
     expect((raw.query("SELECT COUNT(*) AS n FROM chat_messages").get() as any).n).toBe(2);
     // A different body broadcasts fresh.
@@ -377,8 +396,8 @@ describe("ChatStore via ThatchDB", () => {
     const result = db.broadcastChatMessage("ses_a", "the time of the biologicals has come to an end");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.recipients.map((r) => r.name).sort()).toEqual(["bob-00001", "carol-00001"]);
-    expect(result.skipped.map((s) => s.name)).toEqual(["ghost-00001"]);
+    expect(result.recipients.map((r) => r.name).sort()).toEqual(["bob-a0001", "carol-a0001"]);
+    expect(result.skipped.map((s) => s.name)).toEqual(["ghost-a0001"]);
     expect(result.skipped[0].reason).toBe("stale");
     expect(result.skipped[0].project).toBe("p");
     // Every recipient got its own inbox row.
@@ -415,8 +434,8 @@ describe("ChatStore via ThatchDB", () => {
     const result = db.broadcastChatMessage("ses_a", "rebase if you are based on main");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.recipients.map((r) => r.name).sort()).toEqual(["bob-00001", "mickey-00001"]);
-    expect(result.skipped.map((s) => s.name)).toEqual(["carol-00001"]);
+    expect(result.recipients.map((r) => r.name).sort()).toEqual(["bob-a0001", "mickey-a0001"]);
+    expect(result.skipped.map((s) => s.name)).toEqual(["carol-a0001"]);
     expect(result.skipped[0].reason).toBe("no open tab");
     expect(db.unreadChatCount("ses_b")).toBe(1);
     expect(db.unreadChatCount("ses_m")).toBe(1);
@@ -436,8 +455,8 @@ describe("ChatStore via ThatchDB", () => {
       const result = noSignal.broadcastChatMessage("ses_a", "anyone mounted?");
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.recipients.map((r) => r.name)).toEqual(["mickey-00001"]);
-      expect(result.skipped.map((s) => s.name).sort()).toEqual(["bob-00001"]);
+      expect(result.recipients.map((r) => r.name)).toEqual(["mickey-a0001"]);
+      expect(result.skipped.map((s) => s.name).sort()).toEqual(["bob-a0001"]);
     } finally {
       noSignal.close();
     }
@@ -452,7 +471,7 @@ describe("ChatStore via ThatchDB", () => {
     if (!result.ok) return;
     // Default audience is ACTIVE only: bob's tab is open (the fixture's
     // provider marks every registered session open), mickey is mcp.
-    expect(result.recipients.map((r) => r.name).sort()).toEqual(["bob-00001", "mickey-00001"]);
+    expect(result.recipients.map((r) => r.name).sort()).toEqual(["bob-a0001", "mickey-a0001"]);
     // Rows carry the sentinel sender and the explicit name snapshot, and
     // the CLI write path never stamps delivery: read_at/delivered_at
     // belong to the wake/poll machinery.
@@ -490,9 +509,9 @@ describe("ChatStore via ThatchDB", () => {
       if (!result.ok) return;
       expect(result.recipients).toEqual([]);
       expect(result.skipped).toEqual([
-        { name: "alice-00001", project: "p", reason: "closed tab" },
-        { name: "bob-00001", project: "p", reason: "closed tab" },
-        { name: "ghost-00001", project: "p", reason: "stale (default)" },
+        { name: "alice-a0001", project: "p", reason: "closed tab" },
+        { name: "bob-a0001", project: "p", reason: "closed tab" },
+        { name: "ghost-a0001", project: "p", reason: "stale (default)" },
       ]);
       expect(consulted).toBeNull();
       const n = raw.query("SELECT COUNT(*) AS n FROM chat_messages").get() as any;
@@ -515,8 +534,8 @@ describe("ChatStore via ThatchDB", () => {
       const result = noTabs.broadcastChatMessageFromUser("anyone there?", { senderName: "cli user", includeClosed: true });
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.recipients.map((r) => r.name)).toEqual(["alice-00001"]);
-      expect(result.skipped).toEqual([{ name: "ghost-00001", project: "p", reason: "stale (default)" }]);
+      expect(result.recipients.map((r) => r.name)).toEqual(["alice-a0001"]);
+      expect(result.skipped).toEqual([{ name: "ghost-a0001", project: "p", reason: "stale (default)" }]);
       const rows = raw.query("SELECT to_session, delivered_at, read_at FROM chat_messages").all() as any[];
       expect(rows.length).toBe(1);
       expect(rows[0].to_session).toBe("ses_a");
@@ -549,8 +568,8 @@ describe("ChatStore via ThatchDB", () => {
       });
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.recipients.map((r) => r.name).sort()).toEqual(["alice-00001", "bob-00001", "mickey-00001", "returns-00001"]);
-      expect(result.skipped).toEqual([{ name: "dead-00001", project: "p", reason: "stale" }]);
+      expect(result.recipients.map((r) => r.name).sort()).toEqual(["alice-a0001", "bob-a0001", "mickey-a0001", "returns-a0001"]);
+      expect(result.skipped).toEqual([{ name: "dead-a0001", project: "p", reason: "stale" }]);
     } finally {
       withCheck.close();
     }
@@ -579,8 +598,8 @@ describe("ChatStore via ThatchDB", () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(consulted.slice().sort()).toEqual(["ses_d", "ses_r"]);
-      expect(result.recipients.map((r) => r.name).sort()).toEqual(["alice-00001", "returns-00001"]);
-      expect(result.skipped).toEqual([{ name: "dead-00001", project: "p", reason: "stale" }]);
+      expect(result.recipients.map((r) => r.name).sort()).toEqual(["alice-a0001", "returns-a0001"]);
+      expect(result.skipped).toEqual([{ name: "dead-a0001", project: "p", reason: "stale" }]);
       // The queued row is ordinary pending mail: unstamped, waiting for
       // the recipient's harness to come back and deliver it.
       expect(withCheck.unreadChatCount("ses_r")).toBe(1);
@@ -596,8 +615,8 @@ describe("ChatStore via ThatchDB", () => {
       expect(tool.ok).toBe(true);
       if (!tool.ok) return;
       expect(consulted.slice().sort()).toEqual(["ses_d", "ses_r"]);
-      expect(tool.recipients.map((r) => r.name)).toEqual(["returns-00001"]);
-      expect(tool.skipped.map((s) => s.name)).toEqual(["dead-00001"]);
+      expect(tool.recipients.map((r) => r.name)).toEqual(["returns-a0001"]);
+      expect(tool.skipped.map((s) => s.name)).toEqual(["dead-a0001"]);
     } finally {
       withCheck.close();
     }
@@ -615,8 +634,8 @@ describe("ChatStore via ThatchDB", () => {
     if (!result.ok) return;
     // Filter-first: only the matching project receives; the NULL-project
     // row is out of scope, never silently skipped or delivered.
-    expect(result.recipients.map((r) => r.name)).toEqual(["alice-00001"]);
-    expect(result.outOfScope.map((r) => r.name).sort()).toEqual(["bob-00001", "noproj-00001"]);
+    expect(result.recipients.map((r) => r.name)).toEqual(["alice-a0001"]);
+    expect(result.outOfScope.map((r) => r.name).sort()).toEqual(["bob-a0001", "noproj-a0001"]);
     expect(result.skipped).toEqual([]);
     expect(db.unreadChatCount("ses_b")).toBe(0);
   });
@@ -627,13 +646,13 @@ describe("ChatStore via ThatchDB", () => {
     const result = db.broadcastChatMessageFromUser("all hands", { senderName: "cli user" });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.recipients.map((r) => r.name).sort()).toEqual(["alice-00001", "bob-00001"]);
+    expect(result.recipients.map((r) => r.name).sort()).toEqual(["alice-a0001", "bob-a0001"]);
     expect(result.outOfScope).toEqual([]);
   });
 
   test("broadcastFromUser refuses a sender name that matches a registered session (NOCASE)", () => {
     reg("ses_a", "alice");
-    const result = db.broadcastChatMessageFromUser("impersonation test", { senderName: "ALICE-00001" });
+    const result = db.broadcastChatMessageFromUser("impersonation test", { senderName: "ALICE-a0001" });
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error).toContain("already a registered chat session");
@@ -647,7 +666,7 @@ describe("ChatStore via ThatchDB", () => {
     expect(CHAT_CLI_SENDER.startsWith("mcp_")).toBe(false);
     // Assigned names always carry a numeric counter suffix, so the bare
     // sentinel shape can never be issued by the pool either.
-    expect(CHAT_CLI_SENDER).not.toMatch(/-\d{5}$/);
+    expect(CHAT_CLI_SENDER).not.toMatch(/-[0-9a-f]{5}$/);
   });
 
   test("the CLI report names open tabs and counts the fleet-scale rest", () => {
@@ -678,8 +697,8 @@ describe("ChatStore via ThatchDB", () => {
     });
     expect(lines).toEqual([
       "Broadcast from Jeff Ober to 3 of 7 registered sessions:",
-      "  delivered: alice-00001 (sysread/thatch) [open]",
-      "  delivered: bob-00001 (sysread/thatch) [open]",
+      "  delivered: alice-a0001 (sysread/thatch) [open]",
+      "  delivered: bob-a0001 (sysread/thatch) [open]",
       "  delivered to 1 mcp session (read at next prompt)",
       "Skipped:",
       "  skipped 1 closed-tab session (--closed to include)",
@@ -710,7 +729,7 @@ describe("ChatStore via ThatchDB", () => {
       });
       expect(lines).toEqual([
         "Broadcast from cli user to 2 of 3 registered sessions:",
-        "  delivered: alice-00001 (sysread/thatch) [open]",
+        "  delivered: alice-a0001 (sysread/thatch) [open]",
         "  delivered to 1 stale session (queued; delivered when the session resumes)",
         "Skipped:",
         "  - 1 stale session in sysread/thog",
@@ -760,7 +779,7 @@ describe("ChatStore via ThatchDB", () => {
     });
     expect(lines).toEqual([
       "Broadcast from cli user to 1 of 1 registered sessions:",
-      "  delivered: alice-00001 (p) [no longer registered]",
+      "  delivered: alice-a0001 (p) [no longer registered]",
     ]);
   });
 
@@ -782,8 +801,8 @@ describe("ChatStore via ThatchDB", () => {
     });
     const named = lines.filter((l) => l.trim().startsWith("delivered: "));
     expect(named).toEqual([
-      "  delivered: alice-00001 (acme/one) [open]",
-      "  delivered: bob-00001 (acme/one) [open]",
+      "  delivered: alice-a0001 (acme/one) [open]",
+      "  delivered: bob-a0001 (acme/one) [open]",
     ]);
     // Count lines must never parse as session names: no count line
     // carries the delivered-name prefix.
@@ -851,14 +870,14 @@ describe("assigned names", () => {
   });
 
   test("counters are per base and never shared across bases", () => {
-    expect(reg("ses_a", "alpha").name).toBe("alpha-00001");
-    expect(reg("ses_b", "beta").name).toBe("beta-00001");
-    expect(reg("ses_c", "alpha").name).toBe("alpha-00002");
+    expect(reg("ses_a", "alpha").name).toBe("alpha-a0001");
+    expect(reg("ses_b", "beta").name).toBe("beta-a0001");
+    expect(reg("ses_c", "alpha").name).toBe("alpha-a0002");
   });
 
   test("a null base draws a pool slug, still counter-suffixed", () => {
     const result = reg("ses_a");
-    expect(result.name).toMatch(/^[\p{L}\p{N}-]+-\d{5}$/u);
+    expect(result.name).toMatch(/^[\p{L}\p{N}-]+-[0-9a-f]{5}$/u);
   });
 
   test("prune deletes auto rows but keeps counters (name never reissued)", () => {
@@ -866,7 +885,7 @@ describe("assigned names", () => {
     raw.run("UPDATE chat_sessions SET last_seen = '2020-01-01T00:00:00Z'");
     db.pruneStaleChatAuto(nowIso());
     const counter = raw.query("SELECT next FROM chat_name_counters WHERE base = 'keep'").get() as any;
-    expect(counter.next).toBe(2);
+    expect(counter.next).toBe(655362);
   });
 });
 
@@ -992,7 +1011,7 @@ describe("chat message name-snapshot migration", () => {
     // the live join (the sender is registered here).
     const inbox = db.readChatMessages("ses_me");
     expect(inbox.length).toBe(1);
-    expect(inbox[0].from_name).toBe("oldtimer-00001");
+    expect(inbox[0].from_name).toBe("oldtimer-a0001");
     const rowId = inbox[0].id;
     // And re-opening is a no-op for the schema. The first read DRAINED the
     // row (read_at stamped - that is the drain's contract), so the
@@ -1003,7 +1022,7 @@ describe("chat message name-snapshot migration", () => {
     expect(db.readChatMessages("ses_me").length).toBe(0);
     const paged = db.chatMessageById("ses_me", rowId);
     expect(paged).not.toBeNull();
-    expect(paged!.from_name).toBe("oldtimer-00001");
+    expect(paged!.from_name).toBe("oldtimer-a0001");
   });
 });
 
@@ -1032,7 +1051,7 @@ describe("chat identity directory binding", () => {
     alphaName = await regName(ctxA);
     const row = (db as any).findChatSession(alphaName);
     alphaSessionID = row.session_id;
-    expect(alphaName).toMatch(/^\S+-\d{5}$/);
+    expect(alphaName).toMatch(/^\S+-[0-9a-f]{5}$/);
   });
 
   test("same-project as claim resolves; cross-project is refused", async () => {
@@ -1081,7 +1100,7 @@ describe("chat identity directory binding", () => {
     expect(freshName).not.toBe(alphaName);
 
     // A nonexistent name still teaches the assigned-names rule.
-    const ghost = (await call(ctxA, "chat_register", { as: "ghost-00001" })) as string;
+    const ghost = (await call(ctxA, "chat_register", { as: "ghost-a0001" })) as string;
     expect(ghost).toContain("No registered session named");
   });
 
@@ -1234,8 +1253,8 @@ describe("broadcast parented-sub-agent skip (broadcast-wake-gap)", () => {
       // not be copied here. The sender is never consulted.
       expect(consulted.slice().sort()).toEqual(["ses_lens", "ses_r"]);
       expect(result.skipped).toEqual([
-        { name: "lens-corpse-00001", project: "p", reason: "sub-agent" },
-        { name: "returns-00001", project: "p", reason: "sub-agent" },
+        { name: "lens-corpse-a0001", project: "p", reason: "sub-agent" },
+        { name: "returns-a0001", project: "p", reason: "sub-agent" },
       ]);
       expect(withCheck.unreadChatCount("ses_lens")).toBe(0);
       expect(withCheck.unreadChatCount("ses_r")).toBe(0);
@@ -1256,8 +1275,8 @@ describe("broadcast parented-sub-agent skip (broadcast-wake-gap)", () => {
       const result = noTabs.broadcastChatMessageFromUser("anyone there?", { senderName: "cli user", includeClosed: true });
       expect(result.ok).toBe(true);
       if (!result.ok) return;
-      expect(result.recipients.map((r) => r.name)).toEqual(["bob-00001"]);
-      expect(result.skipped).toEqual([{ name: "lens-corpse-00001", project: "p", reason: "sub-agent" }]);
+      expect(result.recipients.map((r) => r.name)).toEqual(["bob-a0001"]);
+      expect(result.skipped).toEqual([{ name: "lens-corpse-a0001", project: "p", reason: "sub-agent" }]);
       expect(noTabs.unreadChatCount("ses_lens")).toBe(0);
     } finally {
       noTabs.close();
@@ -1279,7 +1298,7 @@ describe("broadcast parented-sub-agent skip (broadcast-wake-gap)", () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.recipients).toEqual([]);
-      expect(result.skipped).toEqual([{ name: "lens-corpse-00001", project: "p", reason: "sub-agent" }]);
+      expect(result.skipped).toEqual([{ name: "lens-corpse-a0001", project: "p", reason: "sub-agent" }]);
     } finally {
       withCheck.close();
     }
@@ -1300,7 +1319,7 @@ describe("broadcast parented-sub-agent skip (broadcast-wake-gap)", () => {
       expect(result.recipients).toEqual([]);
       // Null consult skips nothing EXTRA - the tool path's own open-tab
       // requirement still applies to the fresh tab-less corpse.
-      expect(result.skipped).toEqual([{ name: "lens-corpse-00001", project: "p", reason: "no open tab" }]);
+      expect(result.skipped).toEqual([{ name: "lens-corpse-a0001", project: "p", reason: "no open tab" }]);
       expect(withNull.unreadChatCount("ses_lens")).toBe(0);
     } finally {
       withNull.close();
@@ -1313,7 +1332,7 @@ describe("broadcast parented-sub-agent skip (broadcast-wake-gap)", () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.recipients).toEqual([]);
-      expect(result.skipped).toEqual([{ name: "lens-corpse-00001", project: "p", reason: "no open tab" }]);
+      expect(result.skipped).toEqual([{ name: "lens-corpse-a0001", project: "p", reason: "no open tab" }]);
     } finally {
       withEmpty.close();
     }

@@ -138,7 +138,7 @@ const useCase: UseCase = {
       // scoping only affects the CLI/hook surfaces (UC-099's scope).
       // The plugin's own auto-registration fires on the warmup turns'
       // idle events and may win the race with its title-slug names
-      // ("uc-100-alpha-00001"); register() is an ensure, so whichever
+      // ("uc-100-alpha-a0001"); register() is an ensure, so whichever
       // path mints first wins and the harness uses the ASSIGNED names
       // from here on. Every db touch below rides withSqliteRetry - the
       // serve process checkpoints this WAL continuously, and a transient

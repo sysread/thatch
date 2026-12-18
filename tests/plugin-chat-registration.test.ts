@@ -97,7 +97,7 @@ describe("chat auto-registration (idle, prompt, startup)", () => {
     await queueEvent(parentIdle("ses_ar1"));
     await waitFor("first idle registration", () => dbRow("ses_ar1") !== undefined);
     const row1 = dbRow("ses_ar1")!;
-    expect(row1.name).toMatch(/^[\p{L}\p{N}-]+-\d{5}$/u);
+    expect(row1.name).toMatch(/^[\p{L}\p{N}-]+-[0-9a-f]{5}$/u);
     expect(row1.topic).toBeNull();
     // First registration toasts; it must not say anything on later idles.
     await waitFor("the registration toast", () => toastWith("registered in chat as") !== undefined);
@@ -228,13 +228,13 @@ describe("chat auto-registration (idle, prompt, startup)", () => {
       await waitFor("the -s startup registration", () => dbRow("ses_resume") !== undefined);
       const row = dbRow("ses_resume")!;
       // Same row, SAME NAME (owned by the session id), heartbeat fresh again.
-      expect(row.name).toMatch(/^[\p{L}\p{N}-]+-\d{5}$/u);
+      expect(row.name).toMatch(/^[\p{L}\p{N}-]+-[0-9a-f]{5}$/u);
       expect(Date.now() - Date.parse(row.last_seen)).toBeLessThan(60_000);
       expect(row.topic).toBe("Continued session");
       // The asleep-mail woke it at init - a WAKING synthetic (no resume
       // key; a noReply delivery would carry resume: false).
       await waitFor("the asleep-mail wake", () =>
-        sessionSyntheticCalls.some((c: any) => c?.sessionID === "ses_resume" && String(c?.text).includes("1 unread message from resender-00001")),
+        sessionSyntheticCalls.some((c: any) => c?.sessionID === "ses_resume" && String(c?.text).includes("1 unread message from resender-a0001")),
       );
       const wake = sessionSyntheticCalls.find((c: any) => c?.sessionID === "ses_resume");
       expect(wake?.resume).toBeUndefined();
@@ -340,7 +340,7 @@ describe("chat auto-registration (idle, prompt, startup)", () => {
     await promptHook!({ sessionID: "ses_pr1", messageID: "msg_pr1", prompt: { text: "hello, what is your chat name?" } });
     const row = dbRow("ses_pr1");
     expect(row).toBeDefined();
-    expect(row!.name).toMatch(/^[\p{L}\p{N}-]+-\d{5}$/u);
+    expect(row!.name).toMatch(/^[\p{L}\p{N}-]+-[0-9a-f]{5}$/u);
     // Placeholder title at prompt time - the topic converges on idle.
     expect(row!.topic).toBeNull();
     expect(toastWith("registered in chat as")).toBeDefined();
@@ -571,7 +571,7 @@ describe("-c startup chat registration (v2 session.list path)", () => {
       expect(row).toBeDefined();
       // Same row, same never-reused name shape, heartbeat fresh again,
       // topic converged from the title fetch.
-      expect(row!.name).toMatch(/^[\p{L}\p{N}-]+-\d{5}$/u);
+      expect(row!.name).toMatch(/^[\p{L}\p{N}-]+-[0-9a-f]{5}$/u);
       expect(Date.now() - Date.parse(row!.last_seen)).toBeLessThan(60_000);
       // The newer child session is not registered (not top-level).
       expect(dbRow("ses_cont_child")).toBeUndefined();

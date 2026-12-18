@@ -95,7 +95,7 @@ const useCase: UseCase = {
         console.log(`  FAIL: no mcp_ row after flush-tools. Rows: ${JSON.stringify(rows)}`);
         return "FAIL";
       }
-      if (!/^[a-z0-9-]+-\d{5}$/.test(mcp.name)) {
+      if (!/^[a-z0-9-]+-[0-9a-f]{5}$/.test(mcp.name)) {
         console.log(`  FAIL: assigned name not counter-suffixed: ${mcp.name}`);
         return "FAIL";
       }
@@ -172,7 +172,7 @@ const useCase: UseCase = {
         return "FAIL";
       }
       if (rejoined.name !== assignedName) {
-        console.log(`  FAIL: rejoin did not reclaim the old name (${rejoined.name} != ${assignedName})`);
+        console.log(`  FAIL: rejoin did not reclaim the old handle (${rejoined.name} != ${assignedName})`);
         return "FAIL";
       }
       const fifth = await flush("claude-session-abc");

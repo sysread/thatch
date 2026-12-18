@@ -124,7 +124,7 @@ Both arms are journaled to `runtime_state` (kind `wrapup`) at arming. Resolution
 Restoring an exited session undoes the exit's chat-directory leave: the
 startup resume paths (`-s <id>` / `-c`) and the prompt auto-register path
 clear the session's `exit` (or `deleted`) leave tombstone and register a
-fresh roster row under the session's reclaimed name (the "rejoined chat
+fresh roster row under the session's reclaimed handle (the "rejoined chat
 as ..." toast announces it). A
 deliberate leave -- the `chat_unregister` tool's `explicit` tombstone --
 is NOT cleared by restore; it persists until an explicit

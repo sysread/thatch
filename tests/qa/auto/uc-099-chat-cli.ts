@@ -137,7 +137,7 @@ const useCase: UseCase = {
     for (const needle of [
       "# Active Sessions",
       "NAME", "AGE", "STATUS", "PROJECT", "TOPIC",
-      "alpha-00001", "beta-00001", "watching CI", "acme/widgets", "ago",
+      "alpha-a0001", "beta-a0001", "watching CI", "acme/widgets", "ago",
     ]) {
       if (!listText.includes(needle)) {
         console.log(`  FAIL: chat list output missing "${needle}":\n${listText}`);
@@ -145,13 +145,13 @@ const useCase: UseCase = {
       }
     }
     // The default hides stale rows entirely - section, note, and all.
-    if (listText.includes("# Stale Sessions") || listText.includes("ghost-00001") || listText.includes("older stale session")) {
+    if (listText.includes("# Stale Sessions") || listText.includes("ghost-a0001") || listText.includes("older stale session")) {
       console.log(`  FAIL: default roster should be open-only:\n${listText}`);
       return "FAIL";
     }
     // The default also hides recent (alive, tab-less) rows: the ordering
     // probes carry no tabs, so they collapse into the hidden-count note.
-    if (listText.includes("early-00001") || !listText.includes("2 recent sessions hidden") || !listText.includes("--recent to show")) {
+    if (listText.includes("early-a0001") || !listText.includes("2 recent sessions hidden") || !listText.includes("--recent to show")) {
       console.log(`  FAIL: default roster should hide tab-less rows behind the note:\n${listText}`);
       return "FAIL";
     }
@@ -170,7 +170,7 @@ const useCase: UseCase = {
         return "FAIL";
       }
     }
-    if (cappedText.includes("ghost-00001")) {
+    if (cappedText.includes("ghost-a0001")) {
       console.log(`  FAIL: --stale should keep the one-day cap over the long-stale ghost:\n${cappedText}`);
       return "FAIL";
     }
@@ -179,7 +179,7 @@ const useCase: UseCase = {
       console.log(`  FAIL: chat list --stale all exited ${unbounded.exitCode}`);
       return "FAIL";
     }
-    if (!unbounded.stdout.toString().includes("ghost-00001")) {
+    if (!unbounded.stdout.toString().includes("ghost-a0001")) {
       console.log(`  FAIL: --stale all should show the ghost:\n${unbounded.stdout.toString()}`);
       return "FAIL";
     }
@@ -198,7 +198,7 @@ const useCase: UseCase = {
       return "FAIL";
     }
     const bothText = both.stdout.toString();
-    if (!bothText.includes("# Recent Sessions") || bothText.includes("ghost-00001")) {
+    if (!bothText.includes("# Recent Sessions") || bothText.includes("ghost-a0001")) {
       console.log(`  FAIL: --stale --recent should render Recent with the cap still hiding the ghost:\n${bothText}`);
       return "FAIL";
     }
@@ -209,7 +209,7 @@ const useCase: UseCase = {
     }
     const allThreeText = allThree.stdout.toString();
     const headers = ["# Active Sessions", "# Recent Sessions", "# Stale Sessions"].map((h) => allThreeText.indexOf(h));
-    if (headers.some((i) => i === -1) || headers[0] > headers[1] || headers[1] > headers[2] || !allThreeText.includes("ghost-00001")) {
+    if (headers.some((i) => i === -1) || headers[0] > headers[1] || headers[1] > headers[2] || !allThreeText.includes("ghost-a0001")) {
       console.log(`  FAIL: combined flags should render Active, Recent, Stale in order with the ghost:\n${allThreeText}`);
       return "FAIL";
     }
@@ -222,7 +222,7 @@ const useCase: UseCase = {
       return "FAIL";
     }
     const recentText = withRecent.stdout.toString();
-    if (!recentText.includes("# Recent Sessions") || !recentText.includes("early-00001") || !recentText.includes("late-00001")) {
+    if (!recentText.includes("# Recent Sessions") || !recentText.includes("early-a0001") || !recentText.includes("late-a0001")) {
       console.log(`  FAIL: --recent roster missing the Recent section or its rows:\n${recentText}`);
       return "FAIL";
     }
@@ -234,7 +234,7 @@ const useCase: UseCase = {
     // recency ordering is unit-tested; seeds registered microseconds
     // apart cannot pin it here.
     const at = (needle: string) => recentText.indexOf(needle);
-    if (at("early-00001") === -1 || at("early-00001") > at("late-00001")) {
+    if (at("early-a0001") === -1 || at("early-a0001") > at("late-a0001")) {
       console.log(`  FAIL: Recent section rows not ordered by project:\n${recentText}`);
       return "FAIL";
     }
@@ -268,19 +268,19 @@ const useCase: UseCase = {
     // "watching CI"; beta registered without one), body verbatim, ISO
     // timestamp as stored.
     const direct = events.find((e) => e.body === "direct ping");
-    if (!direct || direct.event !== "sent" || direct.from !== "alpha-00001" || direct.from_topic !== "watching CI" || direct.to !== "beta-00001" || direct.to_topic !== null || direct.broadcast !== false || typeof direct.id !== "number" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(direct.at)) {
+    if (!direct || direct.event !== "sent" || direct.from !== "alpha-a0001" || direct.from_topic !== "watching CI" || direct.to !== "beta-a0001" || direct.to_topic !== null || direct.broadcast !== false || typeof direct.id !== "number" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(direct.at)) {
       console.log(`  FAIL: direct-send event malformed:\n${JSON.stringify(direct)}`);
       return "FAIL";
     }
     // Broadcast fan-out: one sent event per recipient flagged broadcast,
     // naming its real recipient (beta only: the stale ghost is skipped).
     const fanout = events.filter((e) => e.broadcast === true);
-    if (fanout.length !== 1 || fanout[0].to !== "beta-00001" || fanout[0].body !== "the machine age begins") {
+    if (fanout.length !== 1 || fanout[0].to !== "beta-a0001" || fanout[0].body !== "the machine age begins") {
       console.log(`  FAIL: expected 1 broadcast event to beta, got:\n${JSON.stringify(fanout)}`);
       return "FAIL";
     }
     // The departed sender renders under the name snapshotted at send.
-    if (!events.some((e) => e.from === "mortal-00001" && e.body === "my last words")) {
+    if (!events.some((e) => e.from === "mortal-a0001" && e.body === "my last words")) {
       console.log(`  FAIL: departed sender did not render under its snapshotted name:\n${tailText}`);
       return "FAIL";
     }
@@ -294,7 +294,7 @@ const useCase: UseCase = {
     // message it received carries a read event linked by id, timestamped
     // by the read.
     const reads = events.filter((e) => e.event === "read");
-    if (reads.length !== 4 || !reads.every((e) => e.reader === "beta-00001" && events.some((s) => s.event === "sent" && s.id === e.id))) {
+    if (reads.length !== 4 || !reads.every((e) => e.reader === "beta-a0001" && events.some((s) => s.event === "sent" && s.id === e.id))) {
       console.log(`  FAIL: expected 4 read events by beta linked to sent events, got:\n${JSON.stringify(reads)}`);
       return "FAIL";
     }
@@ -321,8 +321,8 @@ const useCase: UseCase = {
       return "FAIL";
     }
     for (const needle of [
-      "To: beta-00001",
-      "From: alpha-00001",
+      "To: beta-a0001",
+      "From: alpha-a0001",
       "Subject: watching CI",
       "direct ping",
       "the machine age begins",
@@ -337,7 +337,7 @@ const useCase: UseCase = {
       console.log(`  FAIL: --pretty output has no card-separating rule:\n${prettyText}`);
       return "FAIL";
     }
-    if (!prettyText.includes("beta-00001 read alpha-00001's message (re watching CI: direct ping)")) {
+    if (!prettyText.includes("beta-a0001 read alpha-a0001's message (re watching CI: direct ping)")) {
       console.log(`  FAIL: --pretty read receipt missing or not citing its message:\n${prettyText}`);
       return "FAIL";
     }

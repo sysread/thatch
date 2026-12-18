@@ -136,8 +136,8 @@ const useCase: UseCase = {
     const wideText = wide.stdout.toString();
     for (const needle of [
       "Broadcast from Fence Holler to 3 of 7 registered sessions:",
-      "  delivered: alpha-00001 (acme/alpha-proj) [open]",
-      "  delivered: beta-00001 (acme/alpha-proj) [open]",
+      "  delivered: alpha-a0001 (acme/alpha-proj) [open]",
+      "  delivered: beta-a0001 (acme/alpha-proj) [open]",
       "  delivered to 1 mcp session (read at next prompt)",
       "Skipped:",
       "  skipped 2 closed-tab sessions (--closed to include)",
@@ -150,7 +150,7 @@ const useCase: UseCase = {
     }
     // No session name may appear outside its named delivered line: the
     // count lines summarize, they never name.
-    for (const name of ["gamma-00001", "mike-00001", "noplan-00001", "ghost-00001", "dead-00001"]) {
+    for (const name of ["gamma-a0001", "mike-a0001", "noplan-a0001", "ghost-a0001", "dead-a0001"]) {
       if (wideText.includes(name)) {
         console.log(`  FAIL: bulk recipient "${name}" named in the summarized report:\n${wideText}`);
         return "FAIL";
@@ -182,8 +182,8 @@ const useCase: UseCase = {
     const fullText = full.stdout.toString();
     for (const needle of [
       "Broadcast from Fence Holler to 6 of 7 registered sessions:",
-      "  delivered: alpha-00001 (acme/alpha-proj) [open]",
-      "  delivered: beta-00001 (acme/alpha-proj) [open]",
+      "  delivered: alpha-a0001 (acme/alpha-proj) [open]",
+      "  delivered: beta-a0001 (acme/alpha-proj) [open]",
       "  delivered to 2 sessions with no open tab (single nudge; otherwise read at next prompt)",
       "  delivered to 1 mcp session (read at next prompt)",
       "  delivered to 1 stale session (queued; delivered when the session resumes)",
@@ -208,8 +208,8 @@ const useCase: UseCase = {
     const filteredText = filtered.stdout.toString();
     for (const needle of [
       "Broadcast from Fence Holler to 5 of 7 registered sessions (projects: acme/alpha-proj, acme/gamma-proj):",
-      "  delivered: alpha-00001 (acme/alpha-proj) [open]",
-      "  delivered: beta-00001 (acme/alpha-proj) [open]",
+      "  delivered: alpha-a0001 (acme/alpha-proj) [open]",
+      "  delivered: beta-a0001 (acme/alpha-proj) [open]",
       "  delivered to 1 session with no open tab (single nudge; otherwise read at next prompt)",
       "  delivered to 1 mcp session (read at next prompt)",
       "  delivered to 1 stale session (queued; delivered when the session resumes)",
@@ -223,7 +223,7 @@ const useCase: UseCase = {
         return "FAIL";
       }
     }
-    if (filteredText.includes("noplan-00001")) {
+    if (filteredText.includes("noplan-a0001")) {
       console.log(`  FAIL: NULL-project row named instead of counted:\n${filteredText}`);
       return "FAIL";
     }

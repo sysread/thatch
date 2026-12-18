@@ -521,7 +521,7 @@ describe("chat transcript echo text", () => {
       const otherHost = { sessionID: "ses_other", agent: "test" };
       const other = await call("chat_register", {}, otherHost);
       const otherName = (other.match(/\[registered\] (.+)/) ?? [])[1]!;
-      expect(otherName).toMatch(/^\S+-\d{5}$/);
+      expect(otherName).toMatch(/^\S+-[0-9a-f]{5}$/);
       const sent = await call("chat_send", { to: selfName, body: "hello" }, otherHost);
       expect(chatEchoText("thatch_chat_send", { to: selfName, body: "body" }, sent)).toContain(selfName);
 

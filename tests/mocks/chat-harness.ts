@@ -35,7 +35,8 @@ export function disposeChatDbFixture(f: ChatDbFixture): void {
 
 /** Registers a session with an assigned name. On a fresh DB the per-base
  *  counter starts at 1, so base "alice" deterministically yields
- *  "alice-00001". Throws on failure so tests fail at the setup line. */
+ *  "alice-a0001" (the counter seeds at 0xA0002, so the first draw is
+ *  0xA0001). Throws on failure so tests fail at the setup line. */
 export function makeReg(getDb: () => ThatchDB) {
   return (sesID: string, base?: string, project = "p", topic: string | null = null) => {
     const r = getDb().registerChatSession(sesID, project, topic, "opencode", base ?? null);

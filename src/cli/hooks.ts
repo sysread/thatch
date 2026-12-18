@@ -113,10 +113,12 @@ export function createHookHelpers(dbPath: string) {
       // the turn that issued it, on MCP hosts as on opencode. The line is
       // the standing signal - it repeats every prompt until the model
       // rejoins, and it says plainly that rejoining brings back the same
-      // name (the name stays bound to the session across the leave; the
-      // tombstone keeps the leave sticky until an explicit register).
+      // handle: the full handle (name plus suffix) is permanently assigned
+      // to the session, and other sessions can still draw the same pool
+      // word with a different suffix. The tombstone keeps the leave sticky
+      // until an explicit register.
       if (db.hasChatLeaveTombstone(sessionID) && !db.chatLeaveSuperseded(sessionID, repo)) {
-        return `[thatch] chat: this conversation left the chat directory (chat_unregister) and will not receive mail. If the user asks to rejoin, call thatch_chat_register with no arguments - that rejoins you under your old name; the name stays yours.`;
+        return `[thatch] chat: this conversation left the chat directory (chat_unregister) and will not receive mail. If the user asks to rejoin, call thatch_chat_register with no arguments - that rejoins you under your old handle; the handle (name + suffix) is permanently assigned to your session.`;
       }
       db.registerChatSession(sessionID, repo, null, "mcp");
       const me = db.findChatSession(sessionID);
