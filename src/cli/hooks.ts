@@ -112,12 +112,11 @@ export function createHookHelpers(dbPath: string) {
       // The leave tombstone blocks this ensure: chat_unregister must outlive
       // the turn that issued it, on MCP hosts as on opencode. The line is
       // the standing signal - it repeats every prompt until the model
-      // rejoins, and it says plainly that rejoining mints a fresh identity,
-      // because the old one is closed for good (assigned names are never
-      // reused, so a tombstoned identity cannot be resurrected by a later
-      // register).
+      // rejoins, and it says plainly that rejoining brings back the same
+      // name (the name stays bound to the session across the leave; the
+      // tombstone keeps the leave sticky until an explicit register).
       if (db.hasChatLeaveTombstone(sessionID) && !db.chatLeaveSuperseded(sessionID, repo)) {
-        return `[thatch] chat: this conversation left the chat directory (chat_unregister) and will not receive mail. If the user asks to rejoin, call thatch_chat_register with no arguments - that mints a fresh identity; the old one stays closed.`;
+        return `[thatch] chat: this conversation left the chat directory (chat_unregister) and will not receive mail. If the user asks to rejoin, call thatch_chat_register with no arguments - that rejoins you under your old name; the name stays yours.`;
       }
       db.registerChatSession(sessionID, repo, null, "mcp");
       const me = db.findChatSession(sessionID);

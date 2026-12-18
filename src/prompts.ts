@@ -1764,8 +1764,8 @@ export function chatEchoText(tool: string, args: Record<string, unknown>, output
     if (!output.startsWith("[registered]")) return null;
     const name = output.split("\n", 1)[0].slice("[registered] ".length).trim();
     // "registered in" covers every case the prefix line cannot distinguish:
-    // first join and idempotent re-register (names never change once
-    // assigned; a rejoin after unregistering mints a new name).
+    // first join, idempotent re-register, and rejoin after unregistering
+    // (names never change once assigned; a rejoin reclaims the old name).
     return `${CHAT_ECHO_PREFIX}${name} registered in the session directory`;
   }
   if (tool === "thatch_chat_send") {

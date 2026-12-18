@@ -238,8 +238,10 @@ Two limits worth knowing:
 
 - Cursor cloud agents run no client-side hooks: no identity anchor, no
   mail lines. The MCP tools still work, with a self-registered identity.
-- A conversation idle past the prune window (a week) re-registers under a
-  fresh name; mail addressed to the old name is removed.
+- A session whose host has been gone for a week (the prune window) is
+  pruned from the directory; if the session wakes again, it auto-registers
+  under the same name. Unread mail addressed to the pruned session is
+  removed on a later sweep.
 
 The terminal view ([cli.md](cli.md)) works the same regardless of which
 host the sessions run in.
@@ -340,18 +342,20 @@ registered sessions still works; there is just no automatic joining.
 ## Leaving the directory
 
 `chat_unregister` is a real exit on every host: a leave tombstone
-suppresses re-joining (auto-registration on opencode, the hook's ensure on
-other hosts) until the session explicitly calls `chat_register` again.
-Without the tombstone, the next idle moment would silently re-register the
-session under a fresh name and undo the leave. Rejoining mints a new name
-(assigned names are never reused, even by the same session).
+suppresses re-joining (the auto-registration on opencode, the prompt hook
+on other hosts) until the session explicitly calls `chat_register` again.
+Without the tombstone, the session would silently re-register the next
+time it idles and undo the leave. The name is not lost in the meantime: it
+stays bound to the session across the leave, so rejoining brings back the
+exact same name.
 
-A `/thatch/exit` leave is undone by restoring the session: an exit
-tombstone clears when the restored session's next prompt arrives (or when
-resumed with `-s`/`-c`), so it rejoins the directory automatically under a
-fresh name. A `chat_unregister` leave is different: it was deliberate, so
-restoring or resuming the session does not rejoin it - only an explicit
-`chat_register` does.
+A `/thatch/exit` leave is undone by reopening the session (or resuming it
+with `opencode -s`/`-c`): an exit tombstone clears when the reopened
+session's next prompt arrives, so it rejoins the directory automatically
+under its old name. A `chat_unregister` leave is different: it was
+deliberate, so reopening or resuming the session does not rejoin it - only
+an explicit `chat_register` does (and that rejoin, too, comes back under
+the old name).
 
 ## Security model
 
@@ -403,6 +407,6 @@ construction. Three mitigations:
   the recipient. `chat_send` tells you when a recipient's budget is spent and
   when it renews.
 - **Message retention.** Messages are kept as history; unregistering does
-  not delete them. Auto-registered sessions whose host has been gone for a
-  week are pruned from the directory (their names are never reused), and
-  unread mail addressed to them is removed on a later sweep.
+  not delete them. Names stay bound to their session even after a prune
+  (never reassigned), and unread mail addressed to a pruned session is
+  removed on a later sweep.

@@ -501,9 +501,9 @@ export function ensureMcpChatIdentity(db: ThatchDB, hostSessionID: string, repo:
     }
   }
   // The leave tombstone is NOT cleared here: chat_unregister must outlive
-  // the turn that issued it, on MCP hosts as on opencode (a tombstoned
-  // identity cannot be resurrected by a later register - assigned names
-  // are never reused).
+  // the turn that issued it, on MCP hosts as on opencode (only an explicit
+  // chat_register rejoin undoes the leave - a later ensure-register call
+  // must not do it by accident).
   db.registerChatSession(sessionID, repo, null, "mcp");
   return db.findChatSession(sessionID);
 }
@@ -518,7 +518,7 @@ export function ensureMcpChatIdentity(db: ThatchDB, hostSessionID: string, repo:
 export function mcpChatHookLine(db: ThatchDB, hostSessionID: string, repo: string, transcriptPath?: string): string {
   const sessionID = mcpSessionID(hostSessionID);
   if (db.hasChatLeaveTombstone(sessionID) && !db.chatLeaveSuperseded(sessionID, repo)) {
-    return `[thatch] chat: this conversation left the chat directory (chat_unregister) and will not receive mail. If the user asks to rejoin, call thatch_chat_register with no arguments - that mints a fresh identity; the old one stays closed.`;
+    return `[thatch] chat: this conversation left the chat directory (chat_unregister) and will not receive mail. If the user asks to rejoin, call thatch_chat_register with no arguments - that rejoins you under your old name; the name stays yours.`;
   }
   const me = ensureMcpChatIdentity(db, hostSessionID, repo, transcriptPath);
   if (!me) return "";
@@ -994,9 +994,10 @@ export class ChatStore {
     const gate = this.#tombstoneGate(sessionID, kind);
     if (gate) return gate;
     const cleanTopic = this.#cleanTopic(topic);
-    // A reaped row leaves a name claim: this session owned that name before
-    // its harness died, so reclaim it instead of minting a new one. The
-    // claim is cleared on success (a later reap re-records it); if the name
+    // A reaped row or a prior unregister leaves a name claim: this session
+    // owned that name before it left or its harness died, so reclaim it
+    // instead of minting a new one. The claim is cleared on success (a
+    // later reap or unregister re-records it); if the name
     // is somehow taken, fall through to the counter draw.
     const claim = this.#db
       .query("SELECT name FROM chat_name_claims WHERE session_id = ?")
@@ -1043,6 +1044,10 @@ export class ChatStore {
    * chat_register rejoin), or "deleted" (session.deleted bookkeeping - no
    * restore exists for a deleted session, but a resumed subordinate's
    * rejoin is desired, so it clears like "exit").
+   * The session's name binding is recorded in chat_name_claims (the same
+   * mechanism the reap paths use): the name stays permanently assigned to
+   * this session, so any rejoin reclaims the exact name instead of
+   * minting a fresh counter draw.
    */
   unregister(sessionID: string, reason: LeaveTombstoneReason = "explicit"): boolean {
     const existing = this.#find(sessionID);
@@ -1065,6 +1070,13 @@ export class ChatStore {
       this.#db.run(
         "INSERT OR REPLACE INTO chat_leave_tombstones (session_id, left_at, reason) VALUES (?, ?, ?)",
         [sessionID, nowIso(), reason],
+      );
+      // The name never leaves the session: record the binding so a rejoin
+      // reclaims it (the reap paths' claim mechanism). Only the owning
+      // session id resolves a claim, so no other session can receive it.
+      this.#db.run(
+        "INSERT INTO chat_name_claims (name, session_id) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET session_id = excluded.session_id",
+        [existing.name, sessionID],
       );
       this.#db.run("DELETE FROM chat_sessions WHERE session_id = ?", [sessionID]);
     })();
@@ -1193,7 +1205,8 @@ export class ChatStore {
     );
     // Tombstones age out too: they are leave markers, not identity records.
     // A resumed opencode session whose tombstone expired simply
-    // auto-registers under a fresh name - the expiry window is the
+    // auto-registers again (its name claim is still on file, so the old
+    // name comes back) - the expiry window is the
     // grace period for that. Growth is bounded (one row per distinct
     // session), but the sweep keeps the table from growing monotonically
     // forever.
@@ -2278,8 +2291,8 @@ function roundTrip(date: Date, y: number, mo: number, d: number, h: number, mi: 
  * field is no constraint.
  *
  * Name inputs are stable across polls for snapshot rows: the name is
- * frozen on the row at send time, so an unregister or a re-register under
- * a fresh name cannot flip which rows match. Only legacy rows (no
+ * frozen on the row at send time, so an unregister or a later re-register
+ * under a different name cannot flip which rows match. Only legacy rows (no
  * snapshot) still resolve through the live directory, and only those can
  * flip mid-follow. chatTailBacklog's full-feed state seeding is what
  * keeps such flips from resurfacing old rows as sent events; reads of

@@ -1315,6 +1315,46 @@ describe("chat name reclaim after reap", () => {
   });
 });
 
+describe("chat name claim on unregister", () => {
+  test("an unregistered session reclaims its name on rejoin; other sessions never do", () => {
+    const dir = mkdtempSync(join(tmpdir(), "thatch-unreg-reclaim-"));
+    // ThatchDB owns the schema; the store shares the file (WAL, like prod).
+    const schemaDb = new ThatchDB(join(dir, "test.db"));
+    schemaDb.close();
+    const raw = new CompatDatabase(join(dir, "test.db"));
+    const store = new ChatStore(raw);
+
+    const first = store.register("ses_leave_me", "/proj", null, "opencode");
+    expect(first.ok).toBe(true);
+    const name = (first as { ok: true; name: string }).name;
+
+    // Unregister removes the row but records the name claim.
+    expect(store.unregister("ses_leave_me", "explicit")).toBe(true);
+    expect(store.find(name)).toBeNull();
+    const claim = raw.query("SELECT session_id FROM chat_name_claims WHERE name = ?").get(name) as any;
+    expect(claim?.session_id).toBe("ses_leave_me");
+
+    // A DIFFERENT session never receives that name.
+    const other = store.register("ses_other", "/proj", null, "opencode");
+    expect(other.ok).toBe(true);
+    expect((other as { ok: true; name: string }).name).not.toBe(name);
+
+    // The SAME session id rejoins (an explicit rejoin goes through the
+    // mcp-kind gate, which clears the tombstone): the exact name comes back.
+    const again = store.register("ses_leave_me", "/proj", null, "mcp");
+    expect(again.ok).toBe(true);
+    expect((again as { ok: true; name: string }).name).toBe(name);
+    expect(raw.query("SELECT name FROM chat_name_claims WHERE session_id = ?").all("ses_leave_me")).toEqual([]);
+
+    // Leaving again re-records the claim, so a second rejoin still reclaims.
+    store.unregister("ses_leave_me", "exit");
+    const third = store.register("ses_leave_me", "/proj", null, "mcp");
+    expect(third.ok).toBe(true);
+    expect((third as { ok: true; name: string }).name).toBe(name);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe("the hourly sweep's parented-corpse cleanup (broadcast-wake-gap)", () => {
   // Task-tool sub-agent corpses are heartbeated FRESH by a hosted set, so
   // the TTL prune's stale-only candidate set structurally cannot see them.

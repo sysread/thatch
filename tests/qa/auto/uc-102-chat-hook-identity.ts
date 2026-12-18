@@ -35,7 +35,7 @@ const useCase: UseCase = {
     "3. Run flush-tools again with the same session_id; verify the same name (identity is stable per conversation).",
     "4. Register a peer, send mail to the hook session, run flush-tools; verify the line reports the unread count.",
     "5. Unregister the hook session, run flush-tools; verify the leave line shows instead of an identity, the row is gone, and a tombstone exists.",
-    "6. Rejoin explicitly (register + tombstone clear), run flush-tools; verify the new identity line.",
+    "6. Rejoin explicitly (register + tombstone clear), run flush-tools; verify the same name comes back.",
     "7. Tombstone reasons: exit and deleted tombstones clear via clearRejoinableTombstone; an explicit tombstone survives it.",
   ].join("\n"),
   expected: [
@@ -44,6 +44,7 @@ const useCase: UseCase = {
     "- The identity is stable across prompts of the same host conversation.",
     "- The line reports the caller's unread count.",
     "- chat_unregister sticks: the hook prints the leave line instead of re-registering, the row stays deleted, and a tombstone row exists.",
+    "- Rejoining after chat_unregister reclaims the SAME assigned name (it is never minted fresh).",
     "- Restore-rejoin: exit/deleted tombstones clear as rejoinable; an explicit tombstone persists until chat_register.",
   ].join("\n"),
 
@@ -158,13 +159,20 @@ const useCase: UseCase = {
         return "FAIL";
       }
       // Rejoin clears the tombstone and returns the conversation to the
-      // directory (a fresh name - assigned identities are never reused).
+      // directory under its OLD name: the name stayed bound to the session
+      // across the leave (recorded as a chat_name_claims row on
+      // unregister), so the rejoin reclaims it instead of minting a new
+      // one.
       const db3 = new ThatchDB(dbPath);
       const rejoined = db3.registerChatSession(assignedID, dir.split("/").pop()!, null, "mcp");
       db3.clearChatLeaveTombstone(assignedID);
       db3.close();
       if (!rejoined.ok) {
         console.log(`  FAIL: rejoin failed: ${JSON.stringify(rejoined)}`);
+        return "FAIL";
+      }
+      if (rejoined.name !== assignedName) {
+        console.log(`  FAIL: rejoin did not reclaim the old name (${rejoined.name} != ${assignedName})`);
         return "FAIL";
       }
       const fifth = await flush("claude-session-abc");
