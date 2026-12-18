@@ -15,7 +15,8 @@ Run the bug-intake desk for the sysread/thatch repository. Load the
 rules, intake, verification against source, routing, fix coordination,
 review, landing, and close-out. This command adds the parts that are specific
 to this repo: watching the GitHub issue tracker, the duplicate-work check,
-the landing convention, and the reply-before-close rule.
+the landing convention, the wake automation, the changeset-report gate, and
+the reply-before-close rule.
 
 ## Step 1: arm the issue watcher
 
@@ -73,7 +74,63 @@ pushes or merges; you review its changeset and land it.
 Landing convention: squash the fix to main, and reference the issue in the
 commit body with `Fixes #NNN`.
 
-## Step 5: reply before close
+A supervision period starts at the first fix-worker dispatch and ends when
+every dispatched worker is landed or closed out and the issue replies are
+posted. When you dispatch the first fix worker of a supervision period, arm
+ONE recurring wake automation, not one per worker. A worker can finish, stall,
+or get stuck and then go idle without reporting, and a closed tab silently
+swallows chat wakes, so a chase message may not land either. The desk wakes
+itself:
+
+```
+automation.create({
+  name: 'delegates wake',
+  trigger: { type: 'every', every: '15 minutes' },
+  action: { type: 'prompt', prompt: '<the standing wake text below>' },
+})
+```
+
+The prompt action goes to the creating session by default. Standing wake
+text, ready to paste:
+
+```
+Enumerate your active subordinates and their last-report times. Any
+subordinate silent past a reasonable reporting interval - the
+next-report ETA from its brief, when it gave one - gets chased over
+chat. A subordinate that cannot be reached — its closed tab swallows
+chat wakes — gets its session state inspected instead, and is then
+re-dispatched or closed out. If no subordinates remain active, delete
+this automation.
+```
+
+Prefer recurring `every` triggers over one-shot `at` - a one-shot `at`
+automation was observed missing its due time once; recurring `every` jobs
+have not shown that failure. Delete the automation with `automation.delete`
+before you declare the supervision period over. A forgotten wake automation
+wakes you forever.
+
+## Step 5: gate every changeset report
+
+A worker's done-report is a claim, not a fact. Before you review a changeset
+or land anything, require the report to state its gates, and probe each one
+by name:
+
+- Which review form ran: the full structured battery (the
+  `thatch-code-review` lens fan-out) or an inline pass (a review you run
+  yourself in this session, without the lens fan-out) - with the reason
+  the lighter form was used. A skipped battery is reported as skipped,
+  never folded into a green-sounding line.
+- The cold-read verdict on any touched prose: N findings, M fixed,
+  K declined with reasons. Evidence-checking the prose's claims against
+  source is not a cold read; it must not be reported as one.
+
+Probe each named gate yourself: re-run it, or get the worker's evidence
+that it ran. A worker's green line is not evidence.
+
+Surfaces: gate, tests, QA, docs, isolation, self-review. A report that
+does not name them is not a report; it is a claim. Send it back.
+
+## Step 6: reply before close
 
 Every issue close gets a substantive reply posted on the issue. A bare or
 auto-close with no comment is a failure mode. The reply carries:
