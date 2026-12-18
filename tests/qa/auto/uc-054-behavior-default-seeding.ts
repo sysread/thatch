@@ -25,7 +25,7 @@ const useCase: UseCase = {
     "4. Call `behavior_list(store='global')` to verify no duplicates.",
   ].join("\n"),
   expected: [
-    "- Step 2: behavior_list shows all default behaviors in the global store. Each has confidence=0.50, evidence count=0, one matcher, and one provenance entry (codify). The rationale for each carries a version stamp.",
+    "- Step 2: behavior_list lists all default behaviors in the global store as compact rows (confidence=0.50, evidence count=0, id, matcher preview); verbose=true adds one matcher, one provenance entry (codify), and a version-stamped rationale for each.",
     "- Step 4: Same set of behaviors — no duplicates. The idempotence check uses findNearestBehaviorMatcher with cosine >= 0.85. If a matcher already exists, the seed skips.",
   ].join("\n"),
 

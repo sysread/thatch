@@ -92,14 +92,42 @@ Confidence starts at P0 (0.5) with 0 evidence.
 
 ### Feedback (`behavior_feedback` tool)
 
-Parameters: `behavior` (statement, semantic match at cosine >= 0.85),
-`relevant` (boolean), `context` (situation description for provenance).
+Parameters: `behavior` (id, statement, or situation line - see resolution
+below), `relevant` (boolean), `context` (situation description for
+provenance).
+
+The `behavior` parameter resolves in precedence order:
+
+1. **Id** — an exact `getBehavior` lookup on the trimmed value. Wins over
+   any text match (the chat tools' id-wins convention); a non-id value
+   misses and falls through to text matching.
+2. **Exact matcher text** — semantic match on statements, then on matcher
+   descriptions through their edges, at cosine >= 0.85.
+3. **Situation-line prefix** — a deterministic case-insensitive prefix
+   scan over statements and matcher descriptions (minimum 20 chars). A
+   verbatim-but-shortened situation line from the nudge can fall below
+   the cosine threshold even in the live store; this pass resolves it
+   without a second round-trip.
 
 - `relevant: true` = ham = confirm signal.
 - `relevant: false` = spam = disconfirm signal.
 - Adjusts confidence and records provenance tagged `ham:` or `spam:`.
 - Returns updated confidence and confirm/disconfirm counts.
 - Returns a "not found" message if no behavior matches.
+
+### List (`behavior_list` tool)
+
+Parameters: `store` (optional, defaults to project store + global),
+`verbose` (optional, default false).
+
+- Default: one compact row per behavior - confidence, evidence count,
+  id, statement preview (80 chars), and a first-matcher preview. Sized
+  for finding an id or surveying the store; the ~250KB verbose output of
+  a large store is unusable for that.
+- `verbose: true`: the full rendering - complete statement, rationale,
+  every matcher, and the provenance trail.
+- The ids in the compact rows are the exact and preferred input to
+  `behavior_feedback`.
 
 ### Auto-fire (opencode: `chat.message` hook)
 

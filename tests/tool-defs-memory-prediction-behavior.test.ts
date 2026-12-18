@@ -1006,9 +1006,12 @@ describe("behavior tool execute functions", () => {
     expect(result).toContain("(0/0)"); // confidence unchanged
 
     // behavior_list should show two matchers linked to the same behavior
+    // (full matcher detail lives behind verbose in the compact default).
     const list = await findTool("behavior_list").execute({}, ctx);
     expect(list).toContain("investigating a new codebase");
-    expect(list).toContain("starting a new ticket in an unfamiliar area");
+    const verbose = await findTool("behavior_list").execute({ verbose: true }, ctx);
+    expect(verbose).toContain("investigating a new codebase");
+    expect(verbose).toContain("starting a new ticket in an unfamiliar area");
   });
 
   test("behavior_codify cross-store duplicate reinforces in its home store", async () => {
@@ -1108,10 +1111,93 @@ describe("behavior tool execute functions", () => {
       rationale: "SoC is the prime directive",
     }, ctx);
 
-    const list = await findTool("behavior_list").execute({}, ctx);
+    const list = await findTool("behavior_list").execute({ verbose: true }, ctx);
     expect(list).toContain("provenance:");
     expect(list).toContain("codify:");
     expect(list).toContain("separation of concerns");
+  });
+
+  test("behavior_list compact rows pin: id, statement preview, matcher preview, no provenance", async () => {
+    const situation = "reviewing a changeset for log noise";
+    await findTool("behavior_codify").execute({
+      situation,
+      behavior: "audit log levels against the message contract before committing",
+      rationale: "log noise trains users to ignore alerts",
+    }, ctx);
+
+    const list = await findTool("behavior_list").execute({}, ctx);
+    expect(list).toContain("(id: ");
+    expect(list).toContain("[0.50 conf, 0 tests]");
+    expect(list).toContain("audit log levels against the message contract before committing");
+    expect(list).toContain(`| when: "${situation}"`);
+    expect(list).not.toContain("provenance:");
+    expect(list).not.toContain("rationale:");
+  });
+
+  test("behavior_feedback resolves a behavior by id", async () => {
+    await findTool("behavior_codify").execute({
+      situation: "handling filesystem paths from user input",
+      behavior: "resolve symlinks before writing files",
+      rationale: "a symlinked path can escape the target directory",
+    }, ctx);
+    const list = await findTool("behavior_list").execute({}, ctx);
+    const id = list.match(/\(id: ([^)]+)\)/)![1];
+
+    const result = await findTool("behavior_feedback").execute({
+      behavior: id,
+      relevant: true,
+      context: "path came from a config file",
+    }, ctx);
+    expect(result).toContain("[confirm]");
+    expect(result).toContain("resolve symlinks before writing files");
+    expect(result).toContain("(1/0)");
+  });
+
+  test("behavior_feedback id wins over matcher text", async () => {
+    // Two behaviors, distinct situations. Passing the FIRST behavior's id
+    // must land the feedback on that row even though the other behavior's
+    // situation text is also in the scan set - the id is exact, text
+    // matching is fuzzy.
+    await findTool("behavior_codify").execute({
+      situation: "deleting rows from a shared database",
+      behavior: "wrap destructive SQL in a transaction",
+      rationale: "a mistyped WHERE clause is unrecoverable",
+    }, ctx);
+    await findTool("behavior_codify").execute({
+      situation: "editing a schema migration under an open PR",
+      behavior: "check the migration number for collisions",
+      rationale: "merged migrations win the numbers first",
+    }, ctx);
+    const list = await findTool("behavior_list").execute({}, ctx);
+    const firstId = list.split("\n").find((l) => l.includes("wrap destructive SQL"))!.match(/\(id: ([^)]+)\)/)![1];
+
+    const result = await findTool("behavior_feedback").execute({
+      behavior: firstId,
+      relevant: true,
+      context: "cleaning up test rows",
+    }, ctx);
+    expect(result).toContain("wrap destructive SQL in a transaction");
+    expect(result).not.toContain("check the migration number for collisions");
+  });
+
+  test("behavior_feedback resolves a situation-line prefix that fails cosine matching", async () => {
+    // Distinct texts land near-orthogonal in the mock embedding space, so
+    // a verbatim-but-shortened situation line falls below the cosine
+    // threshold - the live-store failure this fallback exists for.
+    const situation = "onboarding a new contributor to a large unfamiliar monorepo";
+    await findTool("behavior_codify").execute({
+      situation,
+      behavior: "map the package boundaries before proposing changes",
+      rationale: "package structure is invisible from a single file",
+    }, ctx);
+
+    const result = await findTool("behavior_feedback").execute({
+      behavior: situation.slice(0, 30),
+      relevant: true,
+      context: "rule fired during onboarding work",
+    }, ctx);
+    expect(result).toContain("[confirm]");
+    expect(result).toContain("map the package boundaries before proposing changes");
   });
 });
 describe("locutus tool execute functions", () => {

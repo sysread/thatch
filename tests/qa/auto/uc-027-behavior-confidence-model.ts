@@ -30,7 +30,7 @@ const useCase: UseCase = {
     "- Step 2: Returns `[confirm]`, confidence > 0.50. Formula: (1 + 5*0.5) / (1 + 0 + 5) = 0.583. Counts (1/0).",
     "- Step 3: Returns `[soft]` (if applicable), confidence drops slightly. Soft adds 0.25 to disconfirm_count. Formula: (1 + 2.5) / (1 + 0.25 + 5) = 0.571. Counts (1/0.25).",
     "- Step 4: Returns `[disconfirm]`, confidence drops further. Formula: (1 + 2.5) / (1 + 1.25 + 5) = 0.524. Counts (1/1.25).",
-    "- Step 5: `behavior_list` shows the behavior with accumulated provenance entries sorted newest-first.",
+    "- Step 5: `behavior_list(verbose=true)` shows the behavior with accumulated provenance entries sorted newest-first.",
   ].join("\n"),
 
   async run(ctx: QaContext) {

@@ -191,8 +191,8 @@ Stores are created automatically. No setup required.
 | Tool | What it does |
 |------|-------------|
 | `thatch_behavior_codify` | Codify a self-discipline rule: when situation X arises, the agent should do Y. For the agent's own operational discipline, not user preferences. |
-| `thatch_behavior_feedback` | Record ham/spam feedback on a surfaced behavior. `relevant: true` (ham) confirms the rule applies; `relevant: false` (spam) disconfirms. Trains the classifier. |
-| `thatch_behavior_list` | List all codified behaviors with matchers, confidence, and provenance. |
+| `thatch_behavior_feedback` | Record ham/spam feedback on a surfaced behavior, by id (preferred), rule text, or situation line. `relevant: true` (ham) confirms the rule applies; `relevant: false` (spam) disconfirms. Trains the classifier. |
+| `thatch_behavior_list` | List codified behaviors as compact rows (id, statement preview, matcher preview, confidence). `verbose: true` adds rationale, all matchers, and provenance (the rule's feedback history). |
 | `thatch_behavior_delete` | Delete a behavior by semantic match, along with the ham/spam feedback history recorded for it. |
 
 ### Locutus tools

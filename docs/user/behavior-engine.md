@@ -42,9 +42,12 @@ The agent evaluates each surfaced rule against the current situation.
 If relevant (ham), it follows the rule and calls `behavior_feedback`
 with `relevant: true`. If not relevant (spam), it calls
 `behavior_feedback` with `relevant: false`. This trains the classifier
-so future nudges are more accurate. On Claude Code and Cursor the
-footer's tool name appears with its MCP spelling
-(`mcp__thatch__behavior_list`).
+so future nudges are more accurate. Feedback accepts the behavior's id
+(from `behavior_list` compact rows) - the id resolves exactly, while
+text matches are fuzzy and can miss - or the rule text, or the
+situation line from the injected block. On Claude Code and Cursor the
+tool name shown at the bottom of that block appears with its MCP
+spelling (`mcp__thatch__behavior_list`).
 
 ## Default behaviors
 
@@ -75,8 +78,8 @@ new release, the old version is automatically replaced on next startup.
 | Tool | What it does |
 |------|-------------|
 | `thatch_behavior_codify` | Create a self-discipline rule: situation, behavior, rationale. |
-| `thatch_behavior_feedback` | Record ham/spam feedback on a surfaced behavior. `relevant: true` confirms; `relevant: false` disconfirms. |
-| `thatch_behavior_list` | List all codified behaviors with matchers, confidence, and provenance. |
+| `thatch_behavior_feedback` | Grade a rule shown in the Situational behaviors block, by id (preferred), rule text, or situation line. `relevant: true` confirms the rule applies; `relevant: false` disconfirms. |
+| `thatch_behavior_list` | List codified behaviors as compact rows (id, statement preview, matcher preview, confidence). `verbose: true` adds rationale, all matchers, and provenance (the rule's feedback history). |
 | `thatch_behavior_delete` | Delete a behavior by semantic match, along with the ham/spam feedback history recorded for it. |
 
 ## Configuration

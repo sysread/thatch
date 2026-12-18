@@ -18,7 +18,7 @@ const useCase: UseCase = {
   ].join("\n"),
   steps: [
     "1. Seed two behaviors in the same store.",
-    "2. `behavior_list` to see both behaviors with matchers, confidence, and provenance.",
+    "2. `behavior_list(verbose=true)` to see both behaviors with matchers, confidence, and provenance.",
     '3. `behavior_delete(statement="first behavior text")` to remove one.',
     "4. `behavior_list` to verify only one behavior remains.",
     '5. `behavior_delete(statement="nonexistent behavior")` to test not-found handling.',

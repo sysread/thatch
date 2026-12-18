@@ -24,7 +24,7 @@ const useCase: UseCase = {
   ].join("\n"),
   expected: [
     '- Step 2: Returns `[confirm] "<statement>" confidence=0.58 (1/0)`. `confirm_count` increases by 1. Confidence rises from 0.50 to 0.583. A provenance entry with signal "confirm" and detail `ham: <context>` is recorded.',
-    "- Step 3: `behavior_list` shows the behavior with confidence=0.58, evidence count=1, and provenance entries for both the codify and confirm signals (newest-first).",
+    "- Step 3: `behavior_list` shows the behavior with confidence=0.58 and evidence count=1 in its compact row; `behavior_list(verbose=true)` shows provenance entries for both the codify and confirm signals (newest-first).",
   ].join("\n"),
 
   async run(ctx: QaContext) {
@@ -80,13 +80,14 @@ const useCase: UseCase = {
         console.log(`  FAIL: behavior_list should show 1 test, got: ${list}`);
         return "FAIL";
       }
-      // Provenance should have both codify and confirm entries.
-      if (!list.includes("codify:")) {
-        console.log(`  FAIL: behavior_list should show codify provenance, got: ${list}`);
+      // Provenance is visible under verbose; the compact row is not.
+      const verbose = await findTool("behavior_list").execute({ verbose: true }, coreCtx);
+      if (!verbose.includes("codify:")) {
+        console.log(`  FAIL: verbose behavior_list should show codify provenance, got: ${verbose}`);
         return "FAIL";
       }
-      if (!list.includes("confirm:")) {
-        console.log(`  FAIL: behavior_list should show confirm provenance, got: ${list}`);
+      if (!verbose.includes("confirm:")) {
+        console.log(`  FAIL: verbose behavior_list should show confirm provenance, got: ${verbose}`);
         return "FAIL";
       }
 

@@ -395,9 +395,11 @@ behavior cycle (agent-driven, self-graded)
   → consumption: agent evaluates each surfaced behavior against the current
     situation. If relevant (ham), follows it and calls behavior_feedback with
     relevant: true (confirm). If not relevant (spam), calls behavior_feedback
-    with relevant: false (disconfirm). The feedback adjusts the Bayesian
+    with relevant: false (disconfirm). Feedback resolves by id (preferred),
+    statement, or situation line. The feedback adjusts the Bayesian
     confidence the same way prediction signals do. thatch_behavior_list
-    inspects with provenance; thatch_behavior_delete removes bad rules
+    lists compact rows (id, statement preview, matcher preview) with full
+    detail behind verbose; thatch_behavior_delete removes bad rules
     (cascade clears edges and provenance).
 ```
 

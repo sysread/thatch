@@ -121,8 +121,9 @@ function dedupScanStores(store: string): string[] {
  * EITHER half (observed live three times: the situation half was fed back
  * and statement search failed, even though the text was verbatim from the
  * nudge). Try the statement first, then the matcher description resolved
- * through its edge to the linked behavior. Returns the behavior row, an
- * ambiguity list (the situation is shared by multiple behaviors), or null.
+ * through its edge to the linked behavior, then a deterministic prefix
+ * scan over both texts. Returns the behavior row, an ambiguity list (the
+ * text is shared by multiple behaviors), or null.
  */
 async function resolveBehaviorForFeedback(
   ctx: CoreContext,
@@ -142,6 +143,26 @@ async function resolveBehaviorForFeedback(
       return null;
     }
     if (linked.length > 1) return { ambiguous: linked.map((l) => l.statement) };
+  }
+  // Deterministic prefix fallback: a caller quoting a shortened situation
+  // line can fall below the cosine threshold even when the text is
+  // verbatim from behavior_list output (observed live: a ~100-char
+  // prefix failed twice while the near-full statement matched). Scan
+  // statements and matcher descriptions for a unique case-insensitive
+  // prefix match; the minimum length keeps one or two common words from
+  // matching generically.
+  const needle = text.trim().toLowerCase();
+  if (needle.length >= 20) {
+    const hits: { id: string; statement: string }[] = [];
+    for (const s of dedupScanStores(store)) {
+      for (const b of ctx.db.listBehaviors(s)) {
+        const isPrefix = b.statement.toLowerCase().startsWith(needle) ||
+          b.matchers.some((m) => m.description.toLowerCase().startsWith(needle));
+        if (isPrefix && !hits.some((h) => h.id === b.id)) hits.push({ id: b.id, statement: b.statement });
+      }
+    }
+    if (hits.length === 1) return { behavior: hits[0], via: "text prefix" };
+    if (hits.length > 1) return { ambiguous: hits.map((h) => h.statement) };
   }
   return null;
 }
@@ -1727,19 +1748,20 @@ const behaviorFeedbackDef: ToolDef = {
     "or relevant: false (spam) if it does not. This trains the classifier " +
     "so future nudges are more accurate. Also use when the user corrects " +
     "your behavior and you realize a codified rule led you astray or " +
-    "should have been followed. The nudge line carries two texts - the " +
-    "situation (\"When ...\") and the behavior statement (after \"do\") - " +
-    "and EITHER is accepted: the tool resolves the situation back to its " +
+    "should have been followed. The behavior parameter accepts, in " +
+    "precedence order: the behavior's id (from behavior_list compact " +
+    "rows - the exact and preferred path), the behavior statement, or the " +
+    "situation line (\"When ...\") from the nudge, which resolves to its " +
     "linked behavior. If it reports no match, the behavior may live in a " +
     "different store than your default (seeded behaviors live in the " +
     "global store): list with behavior_list and retry, passing the store " +
     "the behavior was listed from.",
   args: {
     behavior: z.string().describe(
-      "The behavior statement to provide feedback on. The situation line " +
-      "from the nudge (\"When ...\") is also accepted and resolves to its " +
-      "linked behavior. Use behavior_list to find the exact text; " +
-      "matching is semantic (cosine >= 0.85).",
+      "The behavior's id (from behavior_list compact rows - the exact and " +
+      "preferred path), its statement, or the situation line from the " +
+      "nudge (\"When ...\"), which resolves to its linked behavior. " +
+      "The id wins when the text could also match a statement.",
     ),
     relevant: z.boolean().describe(
       "true (ham) if the behavior is relevant to the current situation. " +
@@ -1755,20 +1777,26 @@ const behaviorFeedbackDef: ToolDef = {
   },
   async execute(args, ctx) {
     const store = resolveStore(args, ctx);
-    const behaviorText = args.behavior as string;
+    const behaviorText = (args.behavior as string).trim();
     const relevant = args.relevant as boolean;
     const contextText = args.context as string;
 
-    const resolved = await embedOrFail(() => resolveBehaviorForFeedback(ctx, store, behaviorText), "the feedback was not recorded");
+    // Id path first: an exact id lookup is deterministic and beats any
+    // semantic text match (the chat tools' id-wins convention). A value
+    // that is not an id returns null and falls through to text matching.
+    const byId = ctx.db.getBehavior(behaviorText);
+    const resolved = byId
+      ? { behavior: byId, via: "id" }
+      : await embedOrFail(() => resolveBehaviorForFeedback(ctx, store, behaviorText), "the feedback was not recorded");
     if (!resolved) {
       return (
-        `No behavior matching "${behaviorText}" found in any of ${dedupScanStores(store).join(", ")} ` +
-        `(tried both statements and matcher descriptions). Use behavior_list to see the exact statements.`
+        `No behavior with id or text matching "${behaviorText}" found in any of ${dedupScanStores(store).join(", ")} ` +
+        `(tried statements and matcher descriptions). Use behavior_list to see ids and statements.`
       );
     }
     if ("ambiguous" in resolved) {
       return (
-        `That text matches a situation shared by multiple behaviors - re-run with the exact statement: ` +
+        `That text matches a situation shared by multiple behaviors - re-run with the behavior's id from behavior_list: ` +
         resolved.ambiguous.map((s) => `"${s}"`).join("; ")
       );
     }
@@ -1787,11 +1815,20 @@ const behaviorFeedbackDef: ToolDef = {
 const behaviorListDef: ToolDef = {
   name: "behavior_list",
   description:
-    "List all codified behaviors with their matchers, confidence, and " +
-    "evidence count. For inspection and debugging.",
+    "List codified behaviors as compact rows: id, statement preview, " +
+    "matcher preview, confidence, and evidence count. Use the ids with " +
+    "behavior_feedback (the exact and preferred path). Pass verbose: " +
+    "true for full detail (complete statements, rationale, every " +
+    "matcher, provenance) - compact is the right default for finding an " +
+    "id or surveying the store; verbose output for a large store is " +
+    "hundreds of lines of prose.",
   args: {
     store: z.string().optional().describe(
       "Which store to list. Defaults to the project store and global.",
+    ),
+    verbose: z.boolean().optional().describe(
+      "Include full detail per behavior: complete statement, rationale, " +
+      "every matcher, and provenance. Default false (compact rows).",
     ),
   },
   async execute(args, ctx) {
@@ -1800,15 +1837,24 @@ const behaviorListDef: ToolDef = {
       : [ctx.defaultStore, "global"];
     const behaviors = stores.flatMap((s) => ctx.db.listBehaviors(s));
     if (behaviors.length === 0) return `No behaviors in "${stores.join('", "')}".`;
+    if (args.verbose) {
+      return behaviors.map((b) => {
+        const matchers = b.matchers.map((m) => `    - "${m.description}" (w:${m.weight})`).join("\n");
+        const provenance = ctx.db.getBehaviorProvenance(b.id);
+        const provLines = provenance.map((pr) => `    - [${pr.created_at.slice(0, 10)}] ${pr.signal}: ${pr.detail ?? ""}`).join("\n");
+        return `[${b.confidence.toFixed(2)} conf, ${b.evidence_count} tests] (id: ${b.id}) ${b.statement}` +
+          (b.rationale ? `\n  rationale: ${b.rationale}` : "") +
+          (matchers ? `\n  matchers:\n${matchers}` : "") +
+          (provLines ? `\n  provenance:\n${provLines}` : "");
+      }).join("\n\n");
+    }
     return behaviors.map((b) => {
-      const matchers = b.matchers.map((m) => `    - "${m.description}" (w:${m.weight})`).join("\n");
-      const provenance = ctx.db.getBehaviorProvenance(b.id);
-      const provLines = provenance.map((pr) => `    - [${pr.created_at.slice(0, 10)}] ${pr.signal}: ${pr.detail ?? ""}`).join("\n");
-      return `[${b.confidence.toFixed(2)} conf, ${b.evidence_count} tests] (id: ${b.id}) ${b.statement}` +
-        (b.rationale ? `\n  rationale: ${b.rationale}` : "") +
-        (matchers ? `\n  matchers:\n${matchers}` : "") +
-        (provLines ? `\n  provenance:\n${provLines}` : "");
-    }).join("\n\n");
+      const statement = b.statement.length > 80 ? `${b.statement.slice(0, 77)}...` : b.statement;
+      const matcher = b.matchers[0]?.description ?? "";
+      const matcherPreview = matcher.length > 60 ? `${matcher.slice(0, 57)}...` : matcher;
+      return `[${b.confidence.toFixed(2)} conf, ${b.evidence_count} tests] (id: ${b.id}) "${statement}"` +
+        (matcher ? ` | when: "${matcherPreview}"` : "");
+    }).join("\n");
   },
 };
 

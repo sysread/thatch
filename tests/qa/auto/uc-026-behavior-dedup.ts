@@ -26,7 +26,7 @@ const useCase: UseCase = {
   expected: [
     '- Step 2: `findNearestBehavior` finds the existing behavior (cosine > 0.85). The tool returns `[linked]` (not `[codified]`). The new matcher is linked via an edge. No duplicate behavior is created. Confidence is unchanged (codify is confidence-neutral).',
     "- Step 3: Same behavior is found. The matcher edge already exists (ON CONFLICT DO NOTHING). Confidence is adjusted upward by the confirm signal (ham). Returns `[confirm]` with updated confidence.",
-    '- Step 4: `behavior_list` shows one behavior with two matchers ("editing a large function" and "refactoring a complex module"), confidence reflecting one confirm, and provenance entries for both the codify and feedback signals.',
+    '- Step 4: `behavior_list(verbose=true)` shows one behavior with two matchers ("editing a large function" and "refactoring a complex module"), confidence reflecting one confirm, and provenance entries for both the codify and feedback signals.',
   ].join("\n"),
 
   async run(ctx: QaContext) {
