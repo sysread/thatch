@@ -137,3 +137,5 @@ import "./uc-160-install-cli";
 import "./uc-161-setup-cli-link-offer";
 import "./uc-162-session-search-v2-schema";
 import "./uc-163-mcp-embedding-degrade";
+import "./uc-164-repeat-command-watcher";
+import "./uc-165-subagent-register-rejection";

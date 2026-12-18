@@ -17,7 +17,10 @@ participants, and never appear in the roster. Spawned sub-agents (the
 reviewer and research agents a session dispatches) never appear either: the
 host session database marks them as children, they have no chat tools, and
 thatch keeps them out of the directory so broadcasts can never wake them
-into a turn they cannot act on. Names are assigned by thatch, never chosen: a name drawn from a
+into a turn they cannot act on. The directory exclusion is enforced in
+the `chat_register` tool itself: a sub-agent session that tries to join
+explicitly is refused, and it reports through its task result instead -
+which goes to the session that dispatched it. Names are assigned by thatch, never chosen: a name drawn from a
 built-in pool plus a counter (`al-go-rithm-00001`). The counter only ever
 increments, so a name is
 minted exactly once per machine - pruning an old session never reissues its

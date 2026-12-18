@@ -336,6 +336,32 @@ describe("watch_command_create", () => {
     const result = await findTool().execute({ command: "test -f /tmp/marker" }, ctx);
     expect(result).toContain("unavailable");
   });
+
+  test("repeat: true registers a repeat-mode watcher and reports the mode", async () => {
+    const registry = registryWith();
+    const watchCtx = { ...ctx, watchers: registry, projectDir: "/tmp/project" };
+    const result = await findTool().execute({ command: "ci status", repeat: true }, watchCtx, host);
+    expect(result).toContain("mode: repeat - fires on EVERY watched exit (0)");
+    expect(result).toContain("watch_cancel or TTL expiry");
+    const watcher = registry.listForSession(host.sessionID)[0];
+    if (watcher.source !== "command") throw new Error("expected a command watcher");
+    expect(watcher.once).toBe(false);
+  });
+
+  test("watch_list tags a repeat watcher [repeat]", async () => {
+    const listTool = (name: string) => TOOL_DEFS.find((t) => t.name === name)!;
+    const registry = registryWith();
+    const watchCtx = { ...ctx, watchers: registry, projectDir: "/tmp/project" };
+    await findTool().execute({ command: "ci status", repeat: true }, watchCtx, host);
+    const list = await listTool("watch_list").execute({}, watchCtx, host);
+    expect(list).toContain("[repeat]");
+    // A one-shot still reads as [once], not [repeat].
+    await listTool("watch_cancel").execute({ id: registry.listForSession(host.sessionID)[0]!.id }, watchCtx, host);
+    await findTool().execute({ command: "ci status" }, watchCtx, host);
+    const oneShotList = await listTool("watch_list").execute({}, watchCtx, host);
+    expect(oneShotList).toContain("[once]");
+    expect(oneShotList).not.toContain("[repeat]");
+  });
 });
 
 describe("chat delivery model in tool output", () => {
@@ -576,6 +602,28 @@ describe("chat delivery model in tool output", () => {
     const rejoin = await findChatTool("chat_register").execute({}, ctx, ocHost);
     expect(rejoin).toContain("[registered]");
     expect(ctx.db.hasChatLeaveTombstone("ses_tomb")).toBe(false);
+  });
+
+  test("chat_register refuses a sub-agent session before touching directory state", async () => {
+    // Register then explicitly leave: the child now has an "explicit"
+    // tombstone, exactly the state a rejoin would clear.
+    const childHost = { sessionID: "ses_child", agent: "build" };
+    await findChatTool("chat_register").execute({}, ctx, childHost);
+    await findChatTool("chat_unregister").execute({}, ctx, childHost);
+    expect(ctx.db.hasChatLeaveTombstone("ses_child")).toBe(true);
+
+    const subCtx = { ...ctx, isSubAgentSession: (id: string) => id === "ses_child" };
+    const refused = await findChatTool("chat_register").execute({}, subCtx, childHost);
+    expect(refused).toContain("Registration refused");
+    expect(refused).toContain("sub-agent");
+
+    // The gate precedes the tombstone clear: a refused rejoin cannot
+    // clear the child's tombstone as a side effect.
+    expect(ctx.db.hasChatLeaveTombstone("ses_child")).toBe(true);
+
+    // A top-level session in the same context registers normally.
+    const ok = await findChatTool("chat_register").execute({}, subCtx, { sessionID: "ses_toplevel", agent: "build" });
+    expect(ok).toContain("[registered]");
   });
 });
 

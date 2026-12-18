@@ -266,6 +266,12 @@ export interface CoreContext {
    *  authoritative over the caller-claimed `as` argument. Returns null when
    *  no fresh mapping exists (Cursor, unknown server process). */
   chatDerivedIdentity?: () => string | null;
+  /** Whether the calling session is a sub-agent child (the runtime's
+   *  childToParent link). Wired by the opencode runtime only; chat_register
+   *  consults it to enforce the top-level-only rule host-side. Unwired
+   *  (tests, other hosts) means no gate - the auto-registration paths'
+   *  own checks still apply. */
+  isSubAgentSession?: (sessionID: string) => boolean;
   /** Reads the sessions that have an opencode tab open RIGHT NOW (the
    *  per-channel tabs.json reader plus confirmed-close overrides, computed
    *  fresh at each call). Roster rows carrying a tab render "open"; fresh
@@ -2856,7 +2862,9 @@ const watchListDef: ToolDef = {
         // hydrated defs render the retired events=[command_success] literal
         // (display-only - the poller never filters command events) and the
         // default watched set is filled in the same way #pollOne does.
-        return `${w.id}: cmd: ${commandTargetLabel(w.command)} [${w.source}]${w.once ? " [once]" : ""} watched=[${(w.exitCodes ?? DEFAULT_COMMAND_EXIT_CODES).join(",")}] events=[${w.events.join(",")}] expires in ${minutesLeft(w)}m lastExit=${w.state.lastExit}`;
+        // once=false on a command watcher IS repeat mode (the tool's
+        // repeat argument stores as once:false), so the tag names it.
+        return `${w.id}: cmd: ${commandTargetLabel(w.command)} [${w.source}]${w.once ? " [once]" : " [repeat]"} watched=[${(w.exitCodes ?? DEFAULT_COMMAND_EXIT_CODES).join(",")}] events=[${w.events.join(",")}] expires in ${minutesLeft(w)}m lastExit=${w.state.lastExit}`;
       }
       const target = w.source === "pr" ? `${w.repo}#${w.pr}` : `${w.repo}@${w.branch}`;
       return `${w.id}: ${target} [${w.source}]${w.once ? " [once]" : ""} events=[${w.events.join(",")}] expires in ${minutesLeft(w)}m head=${w.state.headSha.slice(0, 7)}`;
@@ -2978,7 +2986,7 @@ const watchCommandCreateDef: ToolDef = {
   bundledServable: true,
   description:
     "Register a local shell command as a background condition and get " +
-    "notified in this session when it first exits a watched exit code " +
+    "notified in this session when it exits a watched exit code " +
     "(exit 0 by default; pass exit_codes to widen the set). THE COMMAND IS A " +
     "CONDITION VARIABLE, NOT A DATA PIPE: the watcher only reads its exit " +
     "code - stdout and stderr are discarded, never returned to you. Write " +
@@ -2994,19 +3002,28 @@ const watchCommandCreateDef: ToolDef = {
     "(or the cd path) via bash -c about every 60s, killed at a 30s " +
     "per-run timeout " +
     "(THATCH_WATCH_COMMAND_TIMEOUT_SECONDS overrides; a timed-out run " +
-    "means not-done-yet). One-shot by design: it fires once on the first " +
+    "means not-done-yet). One-shot by default: it fires once on the first " +
     "watched exit, auto-cancels, and the notification carries only the exit " +
     "code and duration - re-run the command or read logs yourself if you " +
-    "need details. CONDITIONS WITH A TERMINAL FAILURE (CI runs, test " +
+    "need details. Pass repeat: true for an unattended pipeline that needs " +
+    "every occurrence: the watcher stays registered and fires on EVERY " +
+    "cycle whose run exits a watched code, until watch_cancel or TTL " +
+    "expiry (if you forget to cancel, the watch still reports its own " +
+    "expiry when the TTL passes - register a repeat watch only with a " +
+    "plan to cancel or renew it). " +
+    "CONDITIONS WITH A TERMINAL FAILURE (CI runs, test " +
     "suites): a watcher on exit 0 alone NEVER fires when the condition " +
     "fails terminally - map each outcome to a distinct exit code and watch " +
     "them all (green -> 0, red -> 2, still running -> anything else). " +
     "The command runs once at registration as validation: if it " +
     "already exits a watched code the watcher is refused (the condition is " +
     "already met - proceed instead), and a command-not-found (exit 127) is " +
-    "refused too. A one-shot that has not fired after 30 minutes sends a " +
+    "refused too. A watch that has not fired after 30 minutes sends a " +
     "single verification nudge, so a never-matching condition (a typo'd " +
-    "name or URL in the command) is not silent for its whole TTL. " +
+    "name or URL in the command) is not silent for its whole TTL; a repeat " +
+    "watch that has fired once never gets the nudge. While a notification " +
+    "is still pending delivery (this session busy), later fires of a repeat " +
+    "watch coalesce into it - the notification names how many exits merged. " +
     "CONDITIONS ON MCP TOOL RESULTS ARE OUT OF SCOPE: the " +
     "runner executes shell commands only and cannot call MCP tools, so a " +
     "tool's output never reaches a watcher (a Slack reply, a Notion " +
@@ -3027,6 +3044,13 @@ const watchCommandCreateDef: ToolDef = {
       "Default [0]. Include the code your command exits on terminal " +
       "failure (e.g. a red CI run), or the watcher never fires when the " +
       "condition fails.",
+    ),
+    repeat: z.boolean().optional().describe(
+      "Keep the watcher registered after each fire: it notifies on EVERY " +
+      "cycle whose run exits a watched code, until watch_cancel or TTL " +
+      "expiry. Use for unattended pipelines that must not silently stop " +
+      "after the first event. Default false (one-shot: fires once, then " +
+      "auto-cancels).",
     ),
     cd: z.string().optional().describe(
       "Directory the command runs in (the bash cwd). Defaults to the " +
@@ -3049,7 +3073,8 @@ const watchCommandCreateDef: ToolDef = {
     }
     const command = args.command as string;
     const exitCodes = args.exit_codes as number[] | undefined;
-    const result = await ctx.watchers.createCommand(host.sessionID, command, dir, { exitCodes });
+    const repeat = args.repeat === true;
+    const result = await ctx.watchers.createCommand(host.sessionID, command, dir, { exitCodes, repeat });
     if (!result.ok) return `Watcher not created: ${result.error}`;
     const w = result.watcher;
     const watchedList = w.exitCodes.join(", ");
@@ -3060,10 +3085,13 @@ const watchCommandCreateDef: ToolDef = {
     const exitWarning = w.exitCodes.every((c) => c === 0)
       ? "Non-zero exits are treated as not-done-yet and never notify. If your condition can FAIL TERMINALLY (a finished-but-red CI run, a failed test suite), this watcher will never fire - cancel it and re-register with exit_codes covering the failure code."
       : `Exit codes ${watchedList} fire; any other exit, even 0 when it is not watched, means not-done-yet and never notifies.`;
+    const modeLine = repeat
+      ? `mode: repeat - fires on EVERY watched exit (${watchedList}); stops on watch_cancel or TTL expiry\n`
+      : `mode: one-shot - fires on the first watched exit (${watchedList}), then auto-cancels\n`;
     return (
       `[watching] cmd: ${commandTargetLabel(w.command)}\n` +
       `id: ${w.id}\n` +
-      `mode: one-shot - fires on the first watched exit (${watchedList}), then auto-cancels\n` +
+      modeLine +
       `lastExit: ${w.state.lastExit} (baseline exit code; 124 = the baseline run was killed at the timeout)\n\n` +
       `${exitWarning}\n\n` +
       `The command re-runs about every ${ctx.watchers.pollSeconds}s and the first check already happened at registration - ` +
@@ -3331,6 +3359,20 @@ const chatRegisterDef: ToolDef = {
       // identity on MCP hosts comes from the hook, which re-registers the
       // same session ID and prints the assigned name each prompt.
       return registerFreshMcpIdentity(ctx, kind);
+    }
+    // Host-side enforcement of the top-level-only rule: a sub-agent child
+    // (the runtime's childToParent link) must never join the directory.
+    // The auto-registration paths already check the same map; the explicit
+    // tool path is the hole this closes. Checked BEFORE the tombstone
+    // clear: a refused sub-agent must not mutate any directory state.
+    // MCP paths have no session-parentage signal, so the gate is
+    // opencode-only; the rule stays prompt-level there.
+    if (ctx.isSubAgentSession?.(host.sessionID)) {
+      return (
+        "Registration refused: only top-level sessions may join the chat directory - " +
+        "sub-agent sessions must never register. Report through your task result instead; " +
+        "your parent session delivers it."
+      );
     }
     // An explicit join clears the leave tombstone BEFORE registering:
     // "I want back in" is the opposite of "I left", and the tombstone must
@@ -4153,6 +4195,7 @@ export interface CoreContextExtensions {
   extractionPayloadProvider?: CoreContext["extractionPayloadProvider"];
   drainExtractionQueue?: CoreContext["drainExtractionQueue"];
   extractionTargetResolver?: CoreContext["extractionTargetResolver"];
+  isSubAgentSession?: CoreContext["isSubAgentSession"];
   pluginStage?: CoreContext["pluginStage"];
   pluginLifecycle?: CoreContext["pluginLifecycle"];
   pluginChatWake?: CoreContext["pluginChatWake"];
@@ -4187,6 +4230,7 @@ export function buildCoreContext(
     extractionPayloadProvider: extensions?.extractionPayloadProvider,
     drainExtractionQueue: extensions?.drainExtractionQueue,
     extractionTargetResolver: extensions?.extractionTargetResolver,
+    isSubAgentSession: extensions?.isSubAgentSession,
     pluginStage: extensions?.pluginStage,
     pluginLifecycle: extensions?.pluginLifecycle,
     pluginChatWake: extensions?.pluginChatWake,

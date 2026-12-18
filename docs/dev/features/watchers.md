@@ -135,6 +135,40 @@ when this run finishes" request from leaving a standing watch polling
 a target nobody is waiting on. `watch_list` marks one-shot watchers
 with a `[once]` tag, and the registration output states the mode.
 
+### Command watchers: one-shot and repeat
+
+`watch_command_create` is one-shot by default. The `repeat` argument
+flips it to a standing watch: the stored definition is the same
+`once` bit every watcher already carries (`repeat: true` stores
+`once: false` - there is no separate flag to keep in sync across
+journal hydration, which restores definitions verbatim). A repeat
+command watcher is never cancelled by firing; it stops on
+`watch_cancel`, TTL expiry, session deletion, or registry dispose, and
+it persists across plugin reloads through the same journal/hydrate
+path as a one-shot. `watch_list` tags a repeat command watcher
+`[repeat]` and a one-shot `[once]`.
+
+Two interactions are worth knowing:
+
+- **Pending coalescing.** The pending queue holds at most one event
+  per watcher (the dedup invariant from the 44d1981 double-fire fix,
+  which keys on `watcherId` because command summaries embed the run
+  duration). For a repeat watcher, a fire whose `watcherId` is already
+  queued therefore refreshes the queued event in place - latest
+  summary plus a `coalescedFires` count - instead of adding a second
+  event. The delivered notification names how many watched exits
+  merged; nothing is silently dropped, but individual fires inside one
+  busy window are not individually delivered either. That is the
+  condition-variable contract: consecutive watched exits between
+  deliveries are one fact with a count.
+- **Stall nudge eligibility.** The 30-minute never-fires nudge covers
+  every one-shot watcher and every repeat command watcher that has
+  never fired (`CommandState.lastFireAt`, stamped on fire, journaled
+  with the state). The wording says "repeating watch" for repeat
+  mode. A repeat watcher that fired and then went quiet is nudged
+  never - the nudge is a registration-time sanity check, not a
+  liveness monitor; the TTL expiry report is the backstop.
+
 ### Expiry
 
 A watch whose TTL passes is dropped at the next poll cycle, and the

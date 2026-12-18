@@ -178,9 +178,13 @@ opencode (identity is the host session ID, which the model cannot know or
 forge), a fresh identity per conversation on MCP hosts, or a reclaim of an
 existing name via `as`. Re-registering keeps the name. Unregistered
 sessions are invisible and unmessageable in both directions. Only
-top-level sessions should register - sub-agent children are ephemeral -
-which the tool descriptions and system prompt state; there is no
-mechanical barrier, a documented trust posture.
+top-level sessions can register: a sub-agent child (the runtime's
+`childToParent` link) is refused host-side in the tool itself - the same
+link every auto-register path already checks - with an error naming the
+rule (report through the task result instead). The refusal predates the
+tombstone clear, so a refused rejoin mutates no directory state. MCP
+hosts have no session-parentage signal, so there the rule remains
+prompt-level (tool descriptions and system prompt).
 
 ### Leave tombstones
 

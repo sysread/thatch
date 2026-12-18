@@ -132,6 +132,16 @@ export interface WatcherEvent {
    * carry the run duration, which differs between fires.
    */
   watcherId?: string;
+  /**
+   * Repeat-mode coalescing count: how many watched exits collapsed into
+   * this pending event before delivery. Set (greater than 1) only when a
+   * repeat watcher fired again while an earlier event from the same watch
+   * was still queued undelivered - the pending queue holds at most one
+   * event per watcher (the dedup invariant from the 44d1981 double-fire
+   * fix), so the count is how the delivered notification stays honest
+   * about fires it merges.
+   */
+  coalescedFires?: number;
 }
 
 /** A comment seen on the PR. Only identifying fields - never comment text. */
@@ -252,6 +262,14 @@ export interface BranchWatcher {
 /** The last-seen state of a command watch: the most recent observed exit code. */
 export interface CommandState {
   lastExit: number;
+  /**
+   * Epoch ms of the most recent cycle whose run exited a watched code (a
+   * "fire"). Set only on an actual fire; definitions hydrated from journals
+   * before the field existed have none. Consumed by the stall nudge: a
+   * repeat watcher that has already fired once never gets the nudge, so its
+   * "has not fired in N min" text stays truthful.
+   */
+  lastFireAt?: number;
 }
 
 export interface CommandWatcher {
@@ -273,8 +291,15 @@ export interface CommandWatcher {
    * without it, so #pollOne must still default.
    */
   exitCodes: number[];
-  /** Command watchers are inherently one-shot: they fire on the first watched exit and cancel. */
-  once: true;
+  /**
+   * True (the default) is one-shot: the watcher fires on the first watched
+   * exit and cancels. False is repeat mode (the tool's repeat argument):
+   * the watcher stays registered and fires on EVERY cycle whose command
+   * run exits a watched code, until watch_cancel, TTL expiry, session
+   * deletion, or dispose stops it. Pr/branch watchers only ever use true;
+   * definitions hydrated from journals restore this field verbatim.
+   */
+  once: boolean;
   /** Epoch ms. When now > expiresAt the watcher is silently dropped. */
   expiresAt: number;
   createdAt: number;
@@ -1370,21 +1395,25 @@ export class WatcherRegistry {
 
   /**
    * Registers a command watcher: the poller runs the command (as a condition
-   * variable - exit code only) every cycle until it first exits a watched
-   * code, notifies, and cancels. Watched codes default to [0]; exitCodes
-   * widens the set so a terminal failure (a finished-but-red CI run) can
-   * fire too. The baseline run doubles as validation, like createPr: a
-   * command that already exits a watched code means the condition is already
-   * met (refuse, so the caller proceeds now), exit 127 means the command
-   * does not exist (refused even when 127 is watched - the more specific
-   * error teaches more), and a spawn failure fails with a real error
-   * instead of a watcher that can never fire.
+   * variable - exit code only) every cycle until it exits a watched code,
+   * notifies, and - in the default one-shot mode - cancels. Watched codes
+   * default to [0]; exitCodes widens the set so a terminal failure (a
+   * finished-but-red CI run) can fire too. The baseline run doubles as
+   * validation, like createPr: a command that already exits a watched code
+   * means the condition is already met (refuse, so the caller proceeds
+   * now), exit 127 means the command does not exist (refused even when 127
+   * is watched - the more specific error teaches more), and a spawn failure
+   * fails with a real error instead of a watcher that can never fire.
+   * opts.repeat keeps the watcher registered after each fire: it notifies
+   * on EVERY cycle whose run exits a watched code, and stops only on
+   * watch_cancel, TTL expiry, session deletion, or dispose (same journal
+   * persistence as a one-shot across plugin reloads).
    */
   async createCommand(
     sessionID: string,
     command: string,
     cwd: string,
-    opts: { exitCodes?: number[] } = {},
+    opts: { exitCodes?: number[]; repeat?: boolean } = {},
   ): Promise<{ ok: true; watcher: CommandWatcher } | { ok: false; error: string }> {
     const limit = this.#checkLimit(sessionID);
     if (limit) return { ok: false, error: limit };
@@ -1426,7 +1455,9 @@ export class WatcherRegistry {
       timeoutMs: this.#opts.commandTimeoutMs,
       events: [...COMMAND_EVENT_TYPES],
       exitCodes,
-      once: true,
+      // Repeat mode is stored as once: false - the single bit the poller
+      // and watch_list already read. No separate flag survives hydration.
+      once: opts.repeat !== true,
       expiresAt: Date.now() + this.#opts.ttlMinutes * 60_000,
       createdAt: Date.now(),
       // A timed-out baseline has no meaningful exit code - the killed process
@@ -1559,6 +1590,20 @@ export class WatcherRegistry {
               queue.push(...fresh);
               this.#pending.set(watcher.sessionID, queue);
               this.#journalPendingNow(watcher.sessionID);
+            } else if (!watcher.once) {
+              // Repeat mode: a fire while an earlier event from this same
+              // watch is still queued undelivered coalesces into that event
+              // instead of dropping. The queue keeps at most one pending
+              // event per watcher (the dedup invariant below), so the
+              // coalesced count is what keeps the delivered notification
+              // honest about the fires it merges.
+              const queued = queue.find((e) => e.watcherId === watcher.id);
+              if (queued) {
+                const count = (queued.coalescedFires ?? 1) + events.length;
+                queued.coalescedFires = count;
+                queued.summary = `${events[events.length - 1]!.summary} (+${count - 1} more watched exit${count === 2 ? "" : "s"} coalesced while pending)`;
+                this.#journalPendingNow(watcher.sessionID);
+              }
             }
             // One-shot watchers end at first detection, not first delivery:
             // the queued events deliver through the normal pending path even
@@ -1580,21 +1625,29 @@ export class WatcherRegistry {
           // poller replays already-delivered events on the next diff.
           if (stateChanged) this.#emit(watcher.sessionID);
 
-          // The stalled one-shot nudge: a never-matching condition is
+          // The stalled-watch nudge: a never-matching condition is
           // otherwise silent until the TTL expires (8h default) - two live
           // incidents of exactly that (2026-11-11, 2026-12-14), both found
-          // by luck. Informational only; the watch keeps waiting. No
-          // watcherId on the event: the delivery dedup keys on it, and the
-          // real event that follows this nudge must not be swallowed as its
-          // duplicate.
-          if (watcher.once && !this.#stallNudged.has(id) && now - watcher.createdAt >= STALL_NUDGE_MS) {
+          // by luck. One-shot watchers of every source are eligible; a
+          // repeat command watcher is eligible only while it has never
+          // fired, so the "has not fired" text stays truthful. (A repeat
+          // watcher that fired and then went quiet is the one gap: the
+          // nudge is a registration-time sanity check, not a liveness
+          // monitor - the TTL expiry is the backstop.) Informational only;
+          // the watch keeps waiting. No watcherId on the event: the
+          // delivery dedup keys on it, and the real event that follows this
+          // nudge must not be swallowed as its duplicate.
+          const stallEligible =
+            watcher.once || (watcher.source === "command" && watcher.state.lastFireAt === undefined);
+          if (stallEligible && !this.#stallNudged.has(id) && now - watcher.createdAt >= STALL_NUDGE_MS) {
             this.#stallNudged.add(id);
             const target = watcherTarget(watcher);
+            const kind = watcher.once ? "one-shot watch" : "repeating watch";
             const queue = this.#pending.get(watcher.sessionID) ?? [];
             queue.push({
               type: "watch_stalled",
               target,
-              summary: `one-shot watch ${id} (condition: ${target}) has not fired in ${Math.round((now - watcher.createdAt) / 60_000)} min. If the condition can never match, it stays silent until its TTL expires - verify it or cancel with watch_cancel ${id}`,
+              summary: `${kind} ${id} (condition: ${target}) has not fired in ${Math.round((now - watcher.createdAt) / 60_000)} min. If the condition can never match, it stays silent until its TTL expires - verify it or cancel with watch_cancel ${id}`,
               url: this.#watchUrl(watcher),
             });
             this.#pending.set(watcher.sessionID, queue);
@@ -1640,12 +1693,23 @@ export class WatcherRegistry {
       const exitCodes = watcher.exitCodes ?? DEFAULT_COMMAND_EXIT_CODES;
       const watched = exitCodes.includes(result.exitCode);
       // No transition guard on the watched-exit side: the baseline refusal
-      // keeps lastExit outside the watched set at registration, and the
-      // one-shot cancel in poll() removes the watcher the moment this event
-      // fires. The 124-sentinel baseline is the one exception - harmless,
-      // since firing is what the caller asked for anyway.
+      // keeps lastExit outside the watched set at registration, and a
+      // one-shot's cancel in poll() removes the watcher the moment this
+      // event fires. The 124-sentinel baseline is the one exception -
+      // harmless, since firing is what the caller asked for anyway.
       const stateChanged = !result.timedOut && watcher.state.lastExit !== result.exitCode;
-      if (!result.timedOut) watcher.state = { lastExit: result.exitCode };
+      if (!result.timedOut) {
+        watcher.state = {
+          lastExit: result.exitCode,
+          // A fire stamps lastFireAt (the stall nudge reads it); a run that
+          // did not fire must preserve an earlier stamp, not erase it.
+          ...(!watched
+            ? watcher.state.lastFireAt !== undefined
+              ? { lastFireAt: watcher.state.lastFireAt }
+              : {}
+            : { lastFireAt: Date.now() }),
+        };
+      }
       if (result.timedOut || !watched) return { events: [], stateChanged };
       return {
         events: [{

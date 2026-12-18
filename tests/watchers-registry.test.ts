@@ -832,6 +832,83 @@ describe("command watchers in the registry", () => {
     reg.dispose();
   });
 
+  test("a repeat watcher fires on every watched exit and stays registered", async () => {
+    // Baseline exits 1; each poll exits 0 - a one-shot would cancel at the
+    // first fire, a repeat watcher keeps polling and firing.
+    const reg = makeRegistry([1, 0, 0]);
+    const result = await reg.createCommand("s1", "ci status check", "/tmp", { repeat: true });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.watcher.once).toBe(false);
+
+    await reg.poll();
+    expect(delivered).toHaveLength(1);
+    expect(reg.listForSession("s1")).toHaveLength(1);
+    const fired = reg.listForSession("s1")[0]!;
+    if (fired.source !== "command") throw new Error("expected a command watcher");
+    expect(fired.once).toBe(false);
+    expect(fired.state.lastFireAt).toBeDefined();
+
+    await reg.poll();
+    expect(delivered).toHaveLength(2);
+    expect(reg.listForSession("s1")).toHaveLength(1);
+    reg.dispose();
+  });
+
+  test("a repeat watcher coalesces fires while delivery is pending", async () => {
+    // canDeliver false keeps the first fire queued; the next fire (still
+    // queued) must coalesce into it - one pending event per watcher, with
+    // the merged count - not a second queue entry. Run order: baseline (1),
+    // poll 1 (0, fires), poll 2 (0, coalesces), poll 3 (1, no fire).
+    const reg = makeRegistry([1, 0, 0, 1]);
+    canDeliver = false;
+    await reg.createCommand("s1", "ci status check", "/tmp", { repeat: true });
+
+    await reg.poll();
+    expect(reg.pendingEvents("s1")).toHaveLength(1);
+
+    await reg.poll();
+    const pending = reg.pendingEvents("s1");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.coalescedFires).toBe(2);
+    expect(pending[0]!.summary).toContain("+1 more watched exit coalesced while pending");
+
+    // Delivery flushes the coalesced event with its count intact.
+    canDeliver = true;
+    await reg.poll();
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0].events[0]!.coalescedFires).toBe(2);
+    reg.dispose();
+  });
+
+  test("a hydrated once:false command watcher repeats instead of cancelling", async () => {
+    // Journals persist once:false verbatim; the rehydrated watcher must
+    // behave as repeat mode, not resurrect as a one-shot.
+    const reg = makeRegistry([0, 0]);
+    reg.hydrate([
+      {
+        id: "watch_hydr",
+        source: "command",
+        sessionID: "s1",
+        command: "ci status check",
+        cwd: "/tmp",
+        timeoutMs: 30_000,
+        events: ["command_exit"],
+        exitCodes: [0],
+        once: false,
+        expiresAt: Date.now() + 600_000,
+        createdAt: Date.now(),
+        state: { lastExit: 1 },
+      },
+    ]);
+    await reg.poll();
+    expect(delivered).toHaveLength(1);
+    expect(reg.listForSession("s1")).toHaveLength(1);
+    await reg.poll();
+    expect(delivered).toHaveLength(2);
+    reg.dispose();
+  });
+
   test("an unwatched non-zero exit keeps polling without events", async () => {
     // Exit 2 is a terminal outcome for the command, but the watcher only
     // watches [0] by default: this is the never-fires footgun, pinned as
@@ -1145,6 +1222,47 @@ describe("stalled one-shot nudge", () => {
     const s2 = reg.pendingEvents("s2");
     expect(s2.map((e) => e.type)).toEqual(["command_exit"]);
     expect(s2.filter((e) => e.type === "watch_stalled")).toHaveLength(0);
+    reg.dispose();
+  });
+
+  test("an aged repeat watcher that has never fired gets one nudge, worded as repeating", async () => {
+    // Baseline exit 1, polls exit 1 forever: never fires.
+    const reg = makeReg([{ exitCode: 1, timedOut: false, stderr: "", durationMs: 100 }]);
+    await reg.createCommand("s1", "true", "/tmp", { repeat: true });
+    const id = reg.listForSession("s1")[0]!.id;
+    ageWatcher(reg, "s1", 31);
+    await reg.poll();
+    const afterFirst = reg.pendingEvents("s1").filter((e) => e.type === "watch_stalled");
+    expect(afterFirst).toHaveLength(1);
+    expect(afterFirst[0]!.summary).toContain(`repeating watch ${id} (condition:`);
+    expect(afterFirst[0]!.summary).toContain("has not fired");
+    expect(afterFirst[0]!.summary).toContain(`watch_cancel ${id}`);
+    // The nudge fires once, not every cycle.
+    await reg.poll();
+    expect(reg.pendingEvents("s1").filter((e) => e.type === "watch_stalled")).toHaveLength(1);
+    // Informational only: the watch itself is still armed.
+    expect(reg.listForSession("s1")).toHaveLength(1);
+    reg.dispose();
+  });
+
+  test("a repeat watcher that has already fired never nudges", async () => {
+    // Baseline exit 1, first poll exits 0 (fires - and stamps lastFireAt),
+    // later polls exit 1 again. The "has not fired" text must never lie,
+    // so a fired repeat watcher is nudge-ineligible for good.
+    const reg = makeReg([
+      { exitCode: 1, timedOut: false, stderr: "", durationMs: 100 },
+      { exitCode: 0, timedOut: false, stderr: "", durationMs: 100 },
+      { exitCode: 1, timedOut: false, stderr: "", durationMs: 100 },
+    ]);
+    await reg.createCommand("s1", "true", "/tmp", { repeat: true });
+    ageWatcher(reg, "s1", 31);
+    await reg.poll();
+    const pending = reg.pendingEvents("s1");
+    expect(pending.map((e) => e.type)).toEqual(["command_exit"]);
+    expect(pending.filter((e) => e.type === "watch_stalled")).toHaveLength(0);
+    await reg.poll();
+    expect(reg.pendingEvents("s1").filter((e) => e.type === "watch_stalled")).toHaveLength(0);
+    expect(reg.listForSession("s1")).toHaveLength(1);
     reg.dispose();
   });
 });

@@ -385,6 +385,10 @@ default; exit_codes widens the set - a watcher on exit 0 alone never
 fires when the condition fails terminally, e.g. a red CI run). Its
 output is discarded; the notification carries only the exit code and
 duration, so re-run the command or read logs yourself when notified.
+A command watch is one-shot by default (fires once, then cancels); pass
+repeat: true when the pipeline needs every occurrence - the watch stays
+registered and fires on each watched exit until cancelled or expired,
+so register it only with a plan to cancel or renew it.
 A blocking command is not
 refused: the per-run timeout kills it each cycle, wasting up to 30s of
 the shared poll cycle, so never register "gh run watch", "tail -f", or

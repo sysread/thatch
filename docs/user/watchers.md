@@ -52,14 +52,25 @@ Branch watched events:
 
 Command watched events:
 
-- `command_exit` - the watched command reached a watched exit code. The
+- `command_exit` - the command exited a code on its watch list. The
   agent calls `thatch_watch_command_create` with a shell command whose
   exit code answers the question "is the thing I am waiting for done
   yet?": the watcher re-runs
-  it every poll and reads only the exit code - the command's output is
-  discarded, never delivered. A command watch is one-shot by design:
+  it on the same once-a-minute poll and reads only the exit code - the
+  command's output is
+  discarded, never delivered. By default a command watch is one-shot:
   the first watched exit fires one notification, then the watcher
-  cancels itself. The command must be a fast, repeatable status check (a
+  cancels itself. With `repeat: true` the watcher stays registered and
+  fires on every poll whose run exits a watched code, which is what an
+  unattended pipeline needs - a one-shot watch is silent again after
+  its first event unless the agent re-registers it. A repeat watch
+  stops on `watch_cancel`, its TTL expiry (reported to the session
+  like any watch's), or the session ending. A poll whose command run
+  exits an unwatched code fires nothing. While a notification is still
+  waiting for the session to go idle, a later fire of the same repeat
+  watch merges into it: the pending queue holds one event per watcher,
+  and the delivered notification says how many watched exits merged.
+  The command must be a fast, repeatable status check (a
   marker-file test, a health endpoint curl, a `gh run list` query).
   Blocking waits like `gh run watch` or `tail -f` are not refused -
   the tool guidance tells the agent not to use them, and a blocking
@@ -177,12 +188,15 @@ restarts:
   recovery dialog), the watch keeps
   running from the session's new location. The move itself is silent -
   the watch continues as if it never happened.
-- A one-shot watch that has not fired after 30 minutes sends a single
+- A watch that has not fired after 30 minutes sends a single
   verification nudge: "the condition may never match - verify it or
   cancel the watch." A never-matching condition (a typo'd check name in
   the command, a wrong URL) is otherwise silent until the watch's TTL
-  expires, and two such incidents were found only by luck. The nudge is
-  informational: the watch keeps waiting afterward.
+  expires. The nudge is informational: the watch keeps waiting
+  afterward. A repeat command watch gets the same nudge at the same 30
+  minutes, worded as "repeating watch", but only while it has never
+  fired - a repeat watch that fired and went quiet gets no nudge; the
+  TTL expiry is the backstop.
 - Watch definitions whose 8-hour TTL expired while the session was
   away are not re-armed; the re-arm notice reports how many expired.
 - If a watched session's tab is closed, its watchers are not cancelled
@@ -213,9 +227,12 @@ restarts:
   the budget).
 - A one-shot watch cancels itself after its first event - a single
   "tell me when this run finishes" request leaves nothing polling
-  afterwards. Standing watches (the default) keep going until they
-  are cancelled, expire (and say so), or the process ends. Command
-  watches are always one-shot.
+  afterwards. Standing watches (the default for PR and branch watches)
+  keep going until they
+  are cancelled, expire (and report their expiry), or the session's
+  host process ends. Command
+  watches are one-shot by default; `repeat: true` turns one into a
+  standing watch that fires on every watched exit.
 
 ## Requirements and limitations
 

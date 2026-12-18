@@ -24,6 +24,7 @@ import {
   continuesLastSessionId,
 } from "../src/index";
 import {
+  addedTools,
   dbDir,
   makeContext,
   promptHook,
@@ -36,6 +37,10 @@ import {
   teardownTestEnv,
   waitFor,
 } from "./mocks/opencode-v2-harness";
+
+// v2 tool execute results are { content } parts; the plain string the
+// tool defs return is wrapped by the adapter at registration.
+const textOf = (r: unknown): string => String((r as any)?.content ?? "");
 
 // These tests pump async events through the v2 adapter harness; under a
 // loaded CI runner the pump can lag. Bun's default per-test timeout is 5s
@@ -356,6 +361,25 @@ describe("chat auto-registration (idle, prompt, startup)", () => {
     // settle before asserting.
     await new Promise((r) => setTimeout(r, 300));
     expect(dbRow("ses_pr_child")).toBeUndefined();
+  });
+
+  test("explicit chat_register is host-refused for a sub-agent child session", async () => {
+    // The prompt-level rule ("never register a sub-agent session") missed a
+    // dispatched sub-agent's briefing; the host now enforces the rule in
+    // the tool itself, off the same childToParent link the auto paths check.
+    cleanup = (await setup(makeContext() as any)) as () => Promise<void>;
+    await queueEvent(sessionEvent("session.created", {
+      sessionID: "ses_explicit_child",
+      info: { id: "ses_explicit_child", parentID: "ses_explicit_parent" },
+    }));
+    await new Promise((r) => setTimeout(r, 300));
+    const register = addedTools.find((t) => t.name === "thatch_chat_register")!;
+    const refused = await register.execute({}, { sessionID: "ses_explicit_child", agent: "general" });
+    expect(textOf(refused)).toContain("Registration refused");
+    expect(dbRow("ses_explicit_child")).toBeUndefined();
+    // A top-level session in the same instance registers through the same tool.
+    const ok = await register.execute({}, { sessionID: "ses_explicit_top", agent: "general" });
+    expect(textOf(ok)).toContain("[registered]");
   });
 
   test("first idle does not register a sub-agent child session", async () => {

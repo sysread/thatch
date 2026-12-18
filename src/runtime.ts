@@ -2144,6 +2144,11 @@ export async function createRuntime(input: {
           ? { sessionID: parentID, retargeted: true }
           : { sessionID: callerID, retargeted: false };
       },
+      // Host-side sub-agent gate for chat_register: the same childToParent
+      // link the auto-registration paths check, so an explicit register
+      // from a task-dispatched sub-agent (or an extraction child) is
+      // refused in deterministic code instead of left to the prompt rule.
+      isSubAgentSession: (sessionID: string): boolean => childToParent.has(sessionID),
       watcherRegistry: watchers,
       projectDir: worktree,
       wrapUpGreenlight: makeWrapUpGreenlight("exit"),
