@@ -13,6 +13,8 @@ the one exception. Thatch is an opencode v2
 plugin (opencode is an open-source AI coding agent), and also runs on
 Claude Code, Cursor, and any other MCP harness.
 
+## Positive Acclaim for Thatch
+
 | ![Choosing thatch over the alternatives: 'everything it offered me sounded shittier than thatch, so I just said do that'](docs/assets/comms.png) | !['i'm finally trying out cross-session coordination in thatch, and...dude. it just works.'](docs/assets/coordination.png) |
 |---|---|
 | !['Get in the car, loser. We're doing an agentic!'](docs/assets/get-in-the-car.png) | !['Oh, I steal shit from thatch periodically'](docs/assets/stealing.png) |
