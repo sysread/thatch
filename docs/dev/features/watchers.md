@@ -333,7 +333,13 @@ hosting session can cross:
 - **Same-pid plugin reload** (v2 re-runs setup after a file change): rows
   with this process's pid AND this instance's directory rehydrate into
   the rebuilt registry at setup, verbatim - baselines included, so no
-  event replays.
+  event replays. A watch REGISTRATION caught mid-baseline by a reload
+  (its gh fetch or command baseline run outliving the 5s in-flight tool
+  drain) cannot persist: the runtime's journal hook drops post-dispose
+  writes and the db is closed. That create fails with an explicit
+  retry-hint error instead of returning ok for a watcher that would
+  answer "no such watcher" after the reload (the 2026-12-18 nak loss);
+  retrying on the reloaded instance registers and journals normally.
 - **Process restart / version upgrade** (foreign pid): the row survives
   boot as DORMANT - no polling, no delivery - and the resumed session's
   first message re-arms it through `rearm()`, which REVALIDATES PR and

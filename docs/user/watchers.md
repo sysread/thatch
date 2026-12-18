@@ -174,7 +174,11 @@ Watchers poll from the plugin process, and their definitions survive
 restarts:
 
 - Plugin reloads (a thatch update while opencode keeps running) re-arm
-  the watches in place - nothing is lost, no notice is needed.
+  the watches in place - nothing is lost, no notice is needed. One edge:
+  if a watch is being created at the exact moment the reload lands (its
+  baseline check still running), the creation fails with an error asking
+  for one retry - the reloaded plugin registers it normally, so nothing
+  is silently lost.
 - Ending the opencode process (or restarting it) stops the polling.
   The watch definitions are kept, though: when you resume the session
   that created them (session picker, or reopening the tab), the

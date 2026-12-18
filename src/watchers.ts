@@ -1052,6 +1052,16 @@ export function diffBranchState(
 // Registry
 // ---------------------------------------------------------------------------
 
+/**
+ * Error returned by the create methods when dispose() ran while their
+ * baseline read was in flight (a v2 plugin reload mid-registration). The
+ * wording mirrors the closed-db retry hint in src/opencode/v2.ts: the
+ * reloaded instance is live, so retrying the same call registers and
+ * journals the watcher normally.
+ */
+const CREATE_AFTER_DISPOSE_ERROR =
+  "the plugin reloaded while the watcher's baseline was being read, so this instance can no longer register or persist it. The reloaded instance is live - retry the same watch creation.";
+
 export class WatcherRegistry {
   #watchers = new Map<string, Watcher>();
   /** sessionID -> events detected but not yet delivered. */
@@ -1067,8 +1077,15 @@ export class WatcherRegistry {
   #delivering = false;
   #polling = false;
   #now: () => number;
-  /**
-   * Persistence hook (optional): called after every membership change with
+  /** True once dispose() ran. A create whose baseline read was in flight
+   *  across a v2 plugin reload resumes here AFTER the swap: the runtime's
+   *  journal hook drops its write (disposed guard) and the db is closed, so
+   *  registering would return ok while the watcher never persists - the
+   *  watcher answers "no such watcher" after the reload (nak incident,
+   *  2026-12-18). Such a create fails with a retry hint instead; the
+   *  reloaded instance registers and journals it normally. */
+  #disposed = false;
+  /** Persistence hook (optional): called after every membership change with
    * the session's current watcher list, so the runtime can journal the
    * definitions and re-arm them after a v2 plugin reload. Passing no hook
    * (tests, MCP) keeps the registry in-memory only.
@@ -1163,6 +1180,7 @@ export class WatcherRegistry {
 
   /** Stops polling and drops all state. Called from the plugin's dispose. */
   dispose(): void {
+    this.#disposed = true;
     this.stop();
     // Only clear the live slot if THIS instance still owns it - a reload's
     // replacement registered under the same key after this one.
@@ -1301,6 +1319,7 @@ export class WatcherRegistry {
     } catch (err) {
       return { ok: false, error: `Failed to read ${repo}#${pr}: ${err instanceof Error ? err.message : String(err)}` };
     }
+    if (this.#disposed) return { ok: false, error: CREATE_AFTER_DISPOSE_ERROR };
     if (!state.headSha) {
       return { ok: false, error: `Could not resolve a head SHA for ${repo}#${pr}. Is it an open PR?` };
     }
@@ -1370,6 +1389,7 @@ export class WatcherRegistry {
     } catch (err) {
       return { ok: false, error: `Failed to read ${repo}@${branch}: ${err instanceof Error ? err.message : String(err)}` };
     }
+    if (this.#disposed) return { ok: false, error: CREATE_AFTER_DISPOSE_ERROR };
     if (!state.headSha) {
       return { ok: false, error: `Could not resolve a head SHA for ${repo}@${branch}. Does the branch exist and have commits?` };
     }
@@ -1436,6 +1456,7 @@ export class WatcherRegistry {
     } catch (err) {
       return { ok: false, error: `Failed to run the command: ${err instanceof Error ? err.message : String(err)}` };
     }
+    if (this.#disposed) return { ok: false, error: CREATE_AFTER_DISPOSE_ERROR };
     if (!baseline.timedOut && baseline.exitCode === 127) {
       return {
         ok: false,

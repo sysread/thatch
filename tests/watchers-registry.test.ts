@@ -355,6 +355,60 @@ describe("WatcherRegistry", () => {
     expect(reg.running).toBe(false);
   });
 
+  test("a branch create whose baseline outlives dispose fails with a retry hint instead of vanishing", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const journalCalls: Array<{ sessionID: string; watchers: Watcher[] }> = [];
+    const reg = new WatcherRegistry({
+      deliver: async () => {},
+      canDeliver: () => true,
+      ghRunner: async () => {
+        await gate;
+        return { commit: { sha: "aaaa1111" } };
+      },
+      journal: (sessionID, watchers) => {
+        journalCalls.push({ sessionID, watchers });
+      },
+      pollIntervalMs: 60_000,
+    });
+    const pending = reg.createBranch("s1", "acme/widgets", "main", ["branch_commit"]);
+    reg.dispose();
+    release();
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("retry");
+    expect(reg.listForSession("s1")).toHaveLength(0);
+    expect(journalCalls).toHaveLength(0);
+  });
+
+  test("a command create whose baseline run outlives dispose fails the same way", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reg = new WatcherRegistry({
+      deliver: async () => {},
+      canDeliver: () => true,
+      ghRunner: quietGh(),
+      commandRunner: async () => {
+        await gate;
+        return { exitCode: 1, timedOut: false, stderr: "", durationMs: 1 };
+      },
+      pollIntervalMs: 60_000,
+    });
+    const pending = reg.createCommand("s1", "slow-condition", "/tmp");
+    reg.dispose();
+    release();
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("retry");
+    expect(reg.listForSession("s1")).toHaveLength(0);
+  });
+
   test("one watcher's poll failure does not block the others", async () => {
     const reg = new WatcherRegistry({
       deliver: async (s, e) => {
