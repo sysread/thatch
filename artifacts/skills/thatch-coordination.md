@@ -27,6 +27,19 @@ Dispatch with `thatch_session_tab`:
 - Dispatch one subordinate per independent task. Two tasks that touch the
   same files are one task, or a sequenced pair — not two tabs.
 
+Every dispatch brief carries the reporting obligation, as text ready to
+paste into the brief:
+
+```
+Report done, stuck, or blocked over chat BEFORE you go idle. If the
+chat send fails, retry at the next opportunity and never go silent.
+When the work will run long, include a next-report ETA.
+```
+
+A subordinate that goes idle without reporting is invisible to you — the
+user ends up being the one who notices. The obligation in the brief is
+the first line of defense; the wake automation (below) is the second.
+
 ## Supervision loop
 
 Reconcile your task list against reality every turn:
@@ -47,6 +60,42 @@ Reconcile your task list against reality every turn:
   subordinate reported, and re-dispatch if the work still matters.
 - Do not block on one subordinate while others run. Answer mail in priority
   order; keep your own turns short.
+
+## The wake automation
+
+A subordinate can finish, stall, or get stuck and then go idle without
+reporting — and a closed tab silently swallows chat wakes, so a chase
+message may not land either. The work stalls until the user notices and
+wakes you. That is backwards: the coordinator wakes itself.
+
+When you dispatch the FIRST subordinate of a supervision period, arm ONE
+recurring wake automation (not one per subordinate):
+
+```
+automation.create({
+  name: 'delegates wake',
+  trigger: { type: 'every', every: '15 minutes' },
+  action: { type: 'prompt', prompt: '<the standing wake text below>' },
+})
+```
+
+The prompt action goes to the creating session by default. Standing wake
+text, ready to paste:
+
+```
+Enumerate your active subordinates and their last-report times. Any
+subordinate silent past a reasonable reporting interval - the
+next-report ETA from its brief, when it gave one - gets chased over
+chat. A subordinate that cannot be reached — its closed tab swallows
+chat wakes — gets its session state inspected instead, and is then
+re-dispatched or closed out. If no subordinates remain active, delete
+this automation.
+```
+
+Prefer recurring `every` triggers over one-shot `at` — a one-shot `at`
+automation was observed missing its due time once (2026-12-03, possibly
+a harness reload that day); recurring `every` jobs have not shown that
+failure.
 
 ## Verification before completion
 
@@ -89,3 +138,7 @@ subordinate's tab disappears (opencode reaps tabs by age), restore it with
 replacement. If a subordinate strands
 an empty or stuck session, tell the user which session id to delete — you
 cannot delete sessions yourself.
+
+Before you declare the supervision period over, delete the wake
+automation with `automation.delete` (see "The wake automation" above). A
+forgotten wake automation wakes you forever.

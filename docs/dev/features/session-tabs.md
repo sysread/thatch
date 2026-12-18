@@ -105,7 +105,12 @@ Key properties:
     the decision cannot matter to the coordinator, and errs toward
     reporting. The coordinator runs the downward direction too, per the
     thatch-coordination skill: it messages every subordinate a pivot
-    touches.
+    touches. On top of this built-in framing, the skill adds two
+    standing rules: every dispatch brief carries a report-before-idle
+    obligation (report done, stuck, or blocked; never go silent; include
+    a next-report ETA for long work), and the coordinator arms a
+    recurring wake automation that chases silent subordinates on a
+    cadence.
 - **The first delegation gets announced**: the spawn tool response tells the
   coordinator to announce its first delegation of the session to the user,
   with the line "This session has been **agentrified**. Great, there goes
