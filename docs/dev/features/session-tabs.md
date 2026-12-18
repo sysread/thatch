@@ -288,6 +288,24 @@ sessions still exist, the terminal-UI tabs described above are
 unaffected. Old desktop or server versions silently never load the
 half (same degraded-but-honest behavior as every absent listener).
 
+The loader requires the bridge's files to be REAL files inside the
+plugin directory. It realpaths the manifest and rejects a manifest
+whose real path escapes the plugin directory, and it refuses to read
+any file that resolves outside the directory - so a symlinked
+`plugin.toml` or a symlinked entry script (`init.js`, `routing.js`)
+pointed at a dev tree fails to load. The failure is easy to miss: the
+extension card shows "the script has no init.js" as an ordinary status
+line, even though the file exists behind the link. Symlinked
+dependencies are fine: a `node_modules` link into a dev tree works,
+because `require` resolves through it. npm installs are unaffected -
+the package ships real files.
+
+The dev-shim recipe follows from that: keep real copies of the entry
+files (`plugin.toml`, `init.js`, `routing.js`) in the shim directory,
+symlink only `node_modules` into the dev checkout, and after each copy
+of updated files into the shim, use the extension card's Reload so the
+running script picks up the new bytes.
+
 ## Install requirement (the `./tui` entrypoint)
 
 A local FILE plugin shim gets a `server` entrypoint only
