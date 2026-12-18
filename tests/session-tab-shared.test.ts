@@ -27,6 +27,7 @@ import {
 import { TOOL_DEFS } from "../src/tool-defs";
 import { ThatchDB } from "../src/db";
 import { MockEmbeddingModel } from "./mocks/embeddings";
+import { OPEN_ROUTE_FIXTURES } from "./session-tab-fixtures";
 import { buildCoreContext } from "../src/tool-defs";
 
 // The session-tab feature's shared contract: validators, the prompt
@@ -199,13 +200,22 @@ describe("TUI plugin guard logic", () => {
     expect(actsOnTabEvent({ type: toastEventType, eventDirectory: "/repo", viewedDirectory: undefined, defaultDirectory: "/repo", windowHoldsCoordinatorTab: false })).toBe(false);
   });
 
-  test("actsOnTabEvent: open acts in the window holding the coordinator's tab, whatever it is viewing", () => {
-    // The 2026-10-20 bug: the coordinator window parked on a worktree or
-    // foreign-repo tab dropped every spawn (the TUI location context follows
-    // the viewed session's directory). The coordinator's own tab is the
-    // stable anchor - the strip holds it regardless of what is on screen.
-    expect(actsOnTabEvent({ type: tabOpenedEventType, eventDirectory: "/repo", viewedDirectory: "/wt-other-repo", defaultDirectory: "/repo", windowHoldsCoordinatorTab: true })).toBe(true);
-    expect(actsOnTabEvent({ type: tabOpenedEventType, eventDirectory: undefined, viewedDirectory: "/anywhere", defaultDirectory: undefined, windowHoldsCoordinatorTab: true })).toBe(true);
+  test("actsOnTabEvent: the shared open-routing fixtures hold for the TUI half", () => {
+    // The physical situations live in tests/session-tab-fixtures.ts -
+    // ONE source of fixtures for BOTH guards (the desktop half's parity
+    // test runs the same array through gui/thatch-tabs/routing.js). The
+    // twins agree everywhere except the two disclosed divergences: the
+    // exit-tab-closed event and the fallback's directory input.
+    for (const fixture of OPEN_ROUTE_FIXTURES) {
+      const actual = actsOnTabEvent({
+        type: tabOpenedEventType,
+        eventDirectory: fixture.eventDirectory,
+        viewedDirectory: fixture.viewedDirectory,
+        defaultDirectory: fixture.defaultDirectory,
+        windowHoldsCoordinatorTab: fixture.windowHoldsCoordinatorTab,
+      });
+      expect(`${fixture.name}: ${actual}`).toBe(`${fixture.name}: ${fixture.expectedTUI}`);
+    }
   });
 
   test("actsOnTabEvent: open falls back to the window's default directory", () => {
@@ -217,13 +227,6 @@ describe("TUI plugin guard logic", () => {
     // Missing locations still fail closed without the tab anchor.
     expect(actsOnTabEvent({ type: tabOpenedEventType, eventDirectory: undefined, viewedDirectory: "/repo", defaultDirectory: "/repo", windowHoldsCoordinatorTab: false })).toBe(false);
     expect(actsOnTabEvent({ type: tabOpenedEventType, eventDirectory: "/repo", viewedDirectory: "/repo", defaultDirectory: undefined, windowHoldsCoordinatorTab: false })).toBe(false);
-  });
-
-  test("actsOnTabEvent: open never leaks into a foreign-project window by viewed directory", () => {
-    // An open must not act just because the VIEWED session's directory
-    // matches: this window's own cwd is another project, so the tab would
-    // be filed under that project. Opens never consult the viewed directory.
-    expect(actsOnTabEvent({ type: tabOpenedEventType, eventDirectory: "/thog", viewedDirectory: "/thog", defaultDirectory: "/thatch", windowHoldsCoordinatorTab: false })).toBe(false);
   });
 });
 
@@ -323,7 +326,7 @@ describe("session_tab registration invariants", () => {
 });
 
 describe("package exports map", () => {
-  test("resolves both the root entry and the TUI entrypoint, and both exist on disk", async () => {
+  test("resolves the root, TUI, and gui-experimental entries, and all exist on disk", async () => {
     // Regression guard: package.json had NO exports field before this
     // feature, and an exports map without "." would break the bare-specifier
     // npm install path (plugins: ["@jeffober/thatch"]). The QA suite bypasses
@@ -332,7 +335,8 @@ describe("package exports map", () => {
     const pkg = JSON.parse(await Bun.file(join(root, "package.json")).text());
     expect(pkg.exports["."]).toBe("./src/index.ts");
     expect(pkg.exports["./tui"]).toBe("./src/opencode/tui-plugin.ts");
-    for (const file of [pkg.exports["."], pkg.exports["./tui"], pkg.main]) {
+    expect(pkg.exports["./gui-experimental"]).toBe("./gui/thatch-tabs/plugin.toml");
+    for (const file of [pkg.exports["."], pkg.exports["./tui"], pkg.exports["./gui-experimental"], pkg.main]) {
       expect(await Bun.file(join(root, file as string)).exists()).toBe(true);
     }
   });

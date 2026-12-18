@@ -7,7 +7,8 @@
   "types": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./tui": "./src/opencode/tui-plugin.ts"
+    "./tui": "./src/opencode/tui-plugin.ts",
+    "./gui-experimental": "./gui/thatch-tabs/plugin.toml"
   },
   "bin": {
     "thatch": "./bin/thatch"
@@ -20,6 +21,7 @@
     "src",
     "dist",
     "docs",
+    "gui",
     "bin",
     "artifacts",
     "hooks",

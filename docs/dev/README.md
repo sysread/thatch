@@ -60,6 +60,9 @@ OpenCode plugin path
   │                     the HostCapabilities implementation
   ├── opencode/tui-plugin.ts → TUI CLI plugin (./tui entrypoint):
   │                     consumes the session-tab rpc events, drives ui.tabs
+  ├── gui/thatch-tabs/ → desktop GUI plugin (./gui-experimental entrypoint):
+  │                     consumes the same rpc events, drives the desktop
+  │                     app's Tabs service (Psychoscript plugin.toml)
   ├── session-tab-shared.ts → SDK-free cross-entry contract: session-tab rpc
   │                     definition, subordinate prompt builder, validators
   ├── capabilities.ts → HostCapabilities seam: the host operations the
@@ -123,6 +126,7 @@ bin/thatch.ts          → CLI: stores|list|show|forget|search|tombstones|rememb
 | `index.ts` | OpenCode plugin entry: the default export `{ id, setup }` is the whole plugin surface (the host's module validator ignores named exports). The adapter is lazy-imported inside `setup`. |
 | `opencode/v2.ts` | The host adapter. Registers through the promise-context domains (ToolEditor, session.hook, event.subscribe, CommandEditor) and implements HostCapabilities over the promise context. Wires the session-tab host flow (create -> move -> chat-register -> rpc emit -> prompt) through the `CoreContext.sessionTabHost` seam, plus the reopen flow (sessionGet + dead-directory guard -> tab-opened emit) behind the same seam. |
 | `opencode/tui-plugin.ts` | The TUI CLI plugin (the package's `./tui` entrypoint): listens for `rpc.thatch-tabs.tab-opened` and `rpc.thatch-tabs.tab-closed` events and opens/closes the subordinate session's tab via `ui.tabs.open`/`ui.tabs.close`. See [features/session-tabs.md](features/session-tabs.md). |
+| `gui/thatch-tabs/` | The desktop GUI plugin (the package's `./gui-experimental` entrypoint, a Psychoscript `plugin.toml` + CommonJS `init.js`): the desktop app's Package tier loads it from the connected server; it consumes the same rpc events and drives the desktop tab strip through the contract's `Tabs` service, with the routing guard (`routing.js`) ported from the TUI half and parity-tested against it. See [features/session-tabs.md](features/session-tabs.md)'s desktop GUI half. |
 | `capabilities.ts` | The `HostCapabilities` seam: the host operations the shared runtime needs (session create/prompt/get/list/enumerate/move/messages/delete, toast, compaction trigger, session close-out - the session's own tab). Implemented over the promise context in `opencode/v2.ts`. |
 | `runtime.ts` | Shared plugin runtime: wires DB, model, extraction; the nudge tiers, system prompt injection, session event handling, child-session bookkeeping, wrap-up resolution. Host-agnostic: consumed by the adapter. |
 | `cli-bin.ts` | Stable CLI symlink maintenance: finds the newest runnable thatch binary across the host caches and atomically re-points `<configHome>/thatch/bin/thatch` at it on every plugin load (called from `runtime.ts` and `mcp.ts`). See [features/cli.md](features/cli.md). |

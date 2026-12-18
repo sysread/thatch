@@ -3791,7 +3791,7 @@ const chatStatusDef: ToolDef = {
 };
 
 /**
- * Spawns a detached subordinate session in a new opencode v2 TUI tab. The
+ * Spawns a detached subordinate session in a new opencode v2 tab (terminal UI or desktop app). The
  * coordinating LLM decomposes work, dispatches one subordinate per piece,
  * and supervises over cross-session chat; docs/dev/features/session-tabs.md
  * owns the design, and the thatch-coordination skill owns the role.
@@ -3809,7 +3809,7 @@ const chatStatusDef: ToolDef = {
 const sessionTabDef: ToolDef = {
   name: "session_tab",
   description:
-    "Spawn a detached subordinate LLM session in a new opencode v2 TUI tab and start it on a " +
+    "Spawn a detached subordinate LLM session in a new opencode v2 tab (terminal UI or desktop app) and start it on a " +
     "task prompt. opencode v2 only. The subordinate is a full peer session - it runs its own " +
     "agent loop across many turns while you keep working; it is NOT a task-tool subagent and " +
     "does not block your turn. Supervise it over cross-session chat (its chat name comes back " +
@@ -3902,7 +3902,7 @@ const sessionTabDef: ToolDef = {
 };
 
 /**
- * Opens a TUI tab for an EXISTING session - the reopen half of the
+ * Opens a tab (terminal UI or desktop app) for an EXISTING session - the reopen half of the
  * session-tab lifecycle (spawn -> supervise -> close -> reopen). opencode
  * reaps tabs by age while the session lives on, and the strip's reopen
  * stack only reaches recent closes; this tool reaches any live session by
@@ -3920,7 +3920,7 @@ const sessionTabDef: ToolDef = {
 const sessionTabOpenDef: ToolDef = {
   name: "session_tab_open",
   description:
-    "Open a TUI tab for an EXISTING session (opencode v2 only). Use when a session's tab " +
+    "Open a tab for an EXISTING session in the terminal UI or desktop app (opencode v2 only). Use when a session's tab " +
     "was closed (opencode reaps tabs by age) but the session is still alive: a coordinator " +
     "reopening a dispatched subordinate's tab, or reopening a session found via " +
     "thatch_session_search. The tab opens UNFOCUSED in this window's strip; nothing is " +
@@ -3985,7 +3985,7 @@ function resolveTabTarget(db: ThatchDB, raw: string): { ok: true; sessionID: str
 }
 
 /**
- * Closes a subordinate session's TUI tab. The counterpart of
+ * Closes a subordinate session's tab (terminal UI or desktop app). The counterpart of
  * thatch_session_tab: the coordinator's cleanup half of the supervision
  * lifecycle (spawn -> supervise -> verify -> close). Tab-level only - the
  * session itself survives (the strip's reopen stack can restore it), and
@@ -4000,7 +4000,7 @@ function resolveTabTarget(db: ThatchDB, raw: string): { ok: true; sessionID: str
 const sessionTabCloseDef: ToolDef = {
   name: "session_tab_close",
   description:
-    "Close a subordinate session's TUI tab (opencode v2 only). The counterpart of " +
+    "Close a subordinate session's tab in the terminal UI or desktop app (opencode v2 only). The counterpart of " +
     "thatch_session_tab: call it when a dispatched subordinate's task is verified and done. " +
     "Tab-level only - the session survives and the user can reopen the tab; nothing is deleted. " +
     "The target is the subordinate's chat name (from the spawn tool's response) or its session id.",

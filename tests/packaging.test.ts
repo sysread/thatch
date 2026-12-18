@@ -101,6 +101,7 @@ describe("slimPackageJson", () => {
       peerDependenciesMeta: { "host-peer": { optional: true } },
       scripts: { test: "bun test", prepack: "bun scripts/prepack.ts" },
       bin: { x: "./bin/x" },
+      exports: { ".": "./src/index.ts", "./gui-experimental": "./gui/thatch-tabs/plugin.toml" },
     });
     expect(slim.devDependencies).toBeUndefined();
     expect(slim.scripts).toBeUndefined();
@@ -108,6 +109,14 @@ describe("slimPackageJson", () => {
     expect(slim.peerDependencies).toEqual({ "host-peer": "^1.0.0" });
     expect(slim.peerDependenciesMeta).toEqual({ "host-peer": { optional: true } });
     expect(slim.bin).toEqual({ x: "./bin/x" });
+    // The SLIMMED manifest is what the opencode server resolves the
+    // desktop's gui-experimental entry through: the exports map must
+    // survive the slim, or the desktop's Package-tier fetch never sees
+    // the bridge (docs/plans/desktop-tab-bridge.md, Distribution).
+    expect(slim.exports).toEqual({
+      ".": "./src/index.ts",
+      "./gui-experimental": "./gui/thatch-tabs/plugin.toml",
+    });
   });
 });
 

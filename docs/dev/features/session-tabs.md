@@ -3,10 +3,12 @@
 ## What it does
 
 `thatch_session_tab` (opencode v2 only) lets a coordinating LLM spawn a
-detached subordinate LLM session in a new TUI tab. The subordinate is a full
-peer session: it runs its own agent loop across many turns, in a directory
-of the coordinator's choosing, while the coordinator keeps working. The user
-sees the subordinate's tab appear beside the coordinator's, unfocused.
+detached subordinate LLM session in a new tab - terminal UI or desktop
+app, whichever the coordinator's user is watching. The subordinate is a
+full peer session: it runs its own agent loop across many turns, in a
+directory of the coordinator's choosing, while the coordinator keeps
+working. The user sees the subordinate's tab appear beside the
+coordinator's, unfocused.
 
 `thatch_session_tab_open` (opencode v2 only) reopens a tab for an EXISTING
 session - the reopen half of the lifecycle
@@ -232,6 +234,60 @@ by the event's location stamp: the stamp names the publishing coordinator
 instance, while the watchers and status bookkeeping live in the instance
 that owns the session - its post-move location.
 
+## The desktop GUI half
+
+The desktop app (packages/desktop in the opencode monorepo) has its own
+consumer of the same rpc events, shipped INSIDE the thatch package:
+`gui/thatch-tabs/`, a Psychoscript JS plugin (the desktop app's plugin
+format: CommonJS with a `plugin.toml` manifest) consisting of
+`init.js` plus the pure routing module `routing.js`, delivered through
+the package's `./gui-experimental` export. The opencode server core
+marks a package plugin's `features.gui` when that export resolves, and
+the desktop polls the connected server for exactly that - plugins the
+SERVER resolved from npm packages (the desktop's "Package tier", as
+opposed to plugins bundled with the app) - so an upgrade that lands the
+gui directory needs no install action to reach the desktop: the next
+server start resolves it, the desktop fetches the bundle, and the only
+user-facing gate is the trust prompt described below.
+
+The desktop half consumes `tab-opened` and `tab-closed` with the same
+coordinator-anchored routing as the TUI half (`gui/thatch-tabs/routing.js`
+is the ported guard; `tests/gui-bridge.test.ts` runs BOTH guards against
+the shared fixtures in `tests/session-tab-fixtures.ts`, so the ports
+cannot drift silently). Two deliberate divergences, both settled by Jeff
+(the package's author; docs/plans/desktop-tab-bridge.md):
+
+- **exit-tab-closed is ignored** by the desktop half (same reason the
+  pump ignores it: the death bookkeeping stays single-pass); the TUI
+  half acts on it.
+- **The open fallback routes by the VIEWED session's directory**
+  (`Sessions.Routed()?.directory`), because the desktop contract exposes
+  no per-window cwd. The coordinator-anchored check contains the
+  2026-10-20 instability (a guard keyed to what the user is viewing
+  drops spawns when the view changes): the fallback only fires when no
+  window holds a coordinator tab. Kept so an untabbed-coordinator spawn
+  still shows a tab ("it shouldn't happen at all, but if it does, it
+  will at least work").
+
+Desktop-specific mechanics, all verified against the desktop repo
+(paths relative to packages/desktop/): the plugin subscribes
+`Server.OnEvent("rpc.thatch-tabs.", { server: "*" })` and passes
+`spec.server = event.serverId` on every action (both service defaults
+point at the window's ACTIVE server - wrong on multi-server desktops);
+opens pass `focus: false` explicitly (`TabOpenSpec.focus` defaults
+true); tabs are keyed by ROOT session id, so the plugin resolves
+coordinators to their root through parent links (`Sessions.Get` walk);
+opens and closes run inside a catch-and-log guard that never throws
+across the event boundary.
+
+Trust: a Package-tier plugin waits for the user's one-click OK before
+first run, re-prompting only when the bridge's files change (the trust
+record hashes the plugin directory's own files, not the npm package).
+A declined prompt leaves the GUI half dormant - tabs stop appearing,
+sessions still exist, the terminal-UI tabs described above are
+unaffected. Old desktop or server versions silently never load the
+half (same degraded-but-honest behavior as every absent listener).
+
 ## Install requirement (the `./tui` entrypoint)
 
 A local FILE plugin shim gets a `server` entrypoint only
@@ -247,14 +303,20 @@ dependency for the TUI entry's runtime resolution.
 ## Testing
 
 - Unit: `tests/session-tab-shared.test.ts` (validators, definition shape,
-  guard logic), `tests/opencode-v2-adapter-tabs.test.ts` (the execute flows'
+  guard logic - its open-routing cases iterate the shared fixtures),
+  `tests/opencode-v2-adapter-tabs.test.ts` (the execute flows'
   ordering via the `makeContext` double with `session.move` + the `rpc`
-  domain, plus the reopen tool's guard and emit tests).
+  domain, plus the reopen tool's guard and emit tests),
+  `tests/gui-bridge.test.ts` (the DESKTOP half's parity net: the shipped
+  `gui/thatch-tabs/routing.js` run against the same fixtures in
+  `tests/session-tab-fixtures.ts`, the event-type divergences, the
+  close lookup, and the packaging pins), `tests/packaging.test.ts`
+  (the slimmed shipped manifest keeps the exports map).
 - QA: uc-059 (tool list + MCP leak check), uc-014/uc-060 (skill counts),
   uc-119 (the live spawn flow through the docker sandbox), uc-125
   (manualOnly: a spawn from a window viewing a different-directory tab
   still opens the strip tab), uc-141 (the reopen tool: event emission +
-  the dead-directory guard).
+  the dead-directory guard), uc-166 (the desktop bridge's packaging pins).
 - Live smoke (recorded 2026-10-08, ALL SCENARIOS PASSED): headless legs -
   directory variant, worktree variant (the move persisted in the session
   row + metadata), headless no-tab; TUI-visual legs (a real container

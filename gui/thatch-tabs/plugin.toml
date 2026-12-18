@@ -1,0 +1,6 @@
+id = "thatch-tabs"
+name = "Thatch session tabs"
+version = "0.7.2"
+contract = "1.14"
+description = "Shows thatch's coordinated subordinate sessions as desktop tabs: the GUI half of the thatch_session_tab bridge"
+entry = "init.js"

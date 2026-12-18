@@ -203,7 +203,7 @@ Tools: thatch_memory_remember, thatch_memory_recall, thatch_memory_list,
         thatch_chat_status, thatch_exit (zero args; closes the session after
         /thatch/exit armed it - the checklist in that command tells you when
         to call it), thatch_compact (zero args; starts compaction after
-        /thatch/compact armed it - same checklist protocol)\n        thatch_session_tab (opencode only - spawn a detached subordinate\n        LLM session in a new TUI tab and supervise it over cross-session chat)\n        thatch_session_tab_open (opencode only - reopen a TUI tab for an\n        EXISTING session: chat name or session id; tab-level only)\n        thatch_session_tab_close (opencode only - close a dispatched\n        subordinate's tab when its task is verified and done)
+        /thatch/compact armed it - same checklist protocol)\n        thatch_session_tab (opencode only - spawn a detached subordinate\n        LLM session in a new tab (terminal UI or desktop app) and supervise it over cross-session chat)\n        thatch_session_tab_open (opencode only - reopen a tab in the terminal UI or desktop app for an\n        EXISTING session: chat name or session id; tab-level only)\n        thatch_session_tab_close (opencode only - close a dispatched\n        subordinate's tab when its task is verified and done)
 
 Argument shapes (one object argument, never a bare positional string):
 - thatch_memory_remember({ content, ... }) - content carries the information; label is optional (derived from the content's first heading or line)
@@ -706,7 +706,7 @@ delivery also works: unread mail reaches you as a system-submitted turn,
 no polling needed. get_session_info, session_search, session_get, exit,
 compact, session_tab, and session_tab_close are intentionally absent
 (they read opencode's session database, need opencode's host-action
-state, or ride opencode v2's TUI tabs) - do not expect them here.
+state, or ride opencode v2's tab surfaces) - do not expect them here.
 Cross-session chat works with the identity your thatch hook assigned
 (pass its printed name as \`as\`).`
     : `get_session_info, session_search,

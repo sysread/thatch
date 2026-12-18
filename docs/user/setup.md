@@ -118,6 +118,15 @@ the shim fails to load.
 
 Or place the thatch repo in `.opencode/plugins/` for auto-loading.
 
+### Session tabs in the desktop app
+
+In the opencode DESKTOP app, spawned subordinate sessions appear as tabs
+automatically: the desktop picks the plugin up from the connected server,
+and you install nothing extra. On first use (and again after upgrades
+that change the plugin) the desktop shows its plugin trust prompt -
+accept it, or the desktop's session tabs stay silent while the
+terminal-UI tabs described above keep working.
+
 ## Claude Code
 
 For Claude Code 2.1.287 or newer, the simplest install is the
