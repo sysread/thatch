@@ -114,10 +114,13 @@ in both directions: every registered name must appear in code, and every
 `THATCH_*` literal in code (minus protocol markers) must be registered.
 
 `notificationDefaults()` supplies the platform fallbacks shown by `config_get`
-and applied by `notify_user`: darwin pins `Zarvox` + `Submarine` (the author's
-preference); other platforms defer to their tools' defaults. The default
-voice constant lives in one place, `DEFAULT_VOICE` in `src/notify.ts`; the
-config default and the tool descriptions derive from it.
+and applied by `notify_user`. The mode default is banner-only on every
+platform: the product ships silent and voice is opt-in. Darwin also pins
+default `voice` and `sound` values (`Zarvox` + `Submarine`) for the user who
+opts in; other platforms leave `voice` and `sound` unset, so the OS tools
+that render them (`say`, `spd-say`, `espeak`) use their own voices. The
+default voice constant lives in one place, `DEFAULT_VOICE` in
+`src/notify.ts`; the config default and the tool descriptions derive from it.
 
 ## Notification dispatch
 

@@ -268,20 +268,24 @@ export function chatAutoRegister(config: Config): boolean {
 
 /**
  * Platform fallbacks shown by config_get and applied by notify_user when the
- * user has not set a preference. Only darwin has opinionated defaults; other
- * platforms use their tools' own voices and sounds.
+ * user has not set a preference. Banner-only on every platform: the product
+ * ships silent and voice is opt-in (set notifications.mode to "both" or
+ * "voice"). Darwin keeps opinionated voice and sound defaults for the user
+ * who opts in; other platforms use their tools' own voices and sounds.
  */
-export function notificationDefaults(): { mode: "both" | "banner" | "voice" | "none"; voice?: string; sound?: string } {
-  if (process.platform === "darwin") {
-    return { mode: "both", voice: DEFAULT_VOICE, sound: "Submarine" };
+export function notificationDefaults(
+  platform: string = process.platform,
+): { mode: "both" | "banner" | "voice" | "none"; voice?: string; sound?: string } {
+  if (platform === "darwin") {
+    return { mode: "banner", voice: DEFAULT_VOICE, sound: "Submarine" };
   }
-  return { mode: "both" };
+  return { mode: "banner" };
 }
 
 /**
  * Channel for one automatic alert event (pause / done / error). Unset means
- * banner: the alerts exist to reach a user who walked away, so voice is
- * opt-in per event rather than bundled with the notify_user default.
+ * banner, the same default notify_user ships with: the alerts exist to reach
+ * a user who walked away, and voice is opt-in per event.
  */
 export function alertMode(config: Config, kind: AlertEventKind): "both" | "banner" | "voice" | "none" {
   return config.alerts?.[kind]?.mode ?? "banner";

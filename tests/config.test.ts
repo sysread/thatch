@@ -181,14 +181,17 @@ describe("alertVoice", () => {
 });
 
 describe("notificationDefaults", () => {
-  test("mode is always both", () => {
-    expect(notificationDefaults().mode).toBe("both");
+  test("mode is banner on every platform", () => {
+    expect(notificationDefaults().mode).toBe("banner");
+    expect(notificationDefaults("darwin").mode).toBe("banner");
+    expect(notificationDefaults("linux").mode).toBe("banner");
+    expect(notificationDefaults("win32").mode).toBe("banner");
   });
 
-  test("darwin pins Zarvox and Submarine", () => {
-    if (process.platform !== "darwin") return;
-    expect(notificationDefaults().voice).toBe("Zarvox");
-    expect(notificationDefaults().sound).toBe("Submarine");
+  test("darwin pins Zarvox and Submarine for the opting-in user", () => {
+    const defaults = notificationDefaults("darwin");
+    expect(defaults.voice).toBe("Zarvox");
+    expect(defaults.sound).toBe("Submarine");
   });
 });
 

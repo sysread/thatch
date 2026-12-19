@@ -4,7 +4,8 @@ Thatch can notify you out-of-band when something happens worth leaving the
 terminal for: a CI run finishing, a merge or deploy completing, a watched PR
 receiving a comment, or your LLM finishing its work while you are in another
 window. The notification is a desktop banner, a spoken voice announcement, or
-both, depending on your preferences.
+both, depending on your preferences. Out of the box you get banner-only;
+voice is opt-in.
 
 Two mechanisms:
 
@@ -125,6 +126,9 @@ You have two options, and they edit the same file:
    `~/.config/thatch/config.json` (next to `thatch.db`, or under
    `$XDG_CONFIG_HOME`).
 
+Voice is opt-in. To get spoken announcements on top of the banner, set
+`mode` to `both` (or `voice` for spoken only):
+
 ```json
 {
   "notifications": {
@@ -137,7 +141,7 @@ You have two options, and they edit the same file:
 
 | Field | Values | Default | Applies to |
 |-------|--------|---------|------------|
-| `mode` | `both`, `banner`, `voice`, `none` | `both` | Which channels `notify_user` uses. `none` disables notifications entirely; the agent is told it no-opped. |
+| `mode` | `both`, `banner`, `voice`, `none` | `banner` | Which channels `notify_user` uses. `none` disables notifications entirely; the agent gets a message saying notifications are disabled. |
 | `voice` | any installed voice name | `Zarvox` (macOS) | Spoken announcements. List macOS voices with `/usr/bin/say -v '?'`. |
 | `sound` | any system sound name | `Submarine` (macOS) | Banner alert sound. Sounds live in `/System/Library/Sounds`. |
 

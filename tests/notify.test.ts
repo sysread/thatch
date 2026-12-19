@@ -514,7 +514,7 @@ describe("config and notify tool execute functions", () => {
     const def = TOOL_DEFS.find((t) => t.name === "config_get")!;
     const result = await def.execute({}, ctx);
     expect(result).toContain("notifications:");
-    expect(result).toContain("mode: <unset> (default: both)");
+    expect(result).toContain("mode: <unset> (default: banner)");
     expect(result).toContain(`file: ${join(dbDir, "config.json")}`);
   });
 
@@ -594,14 +594,13 @@ describe("config and notify tool execute functions", () => {
     expect(recorded[0]).toContain("/usr/bin/say -v Bad News done");
   });
 
-  test("notify_user defaults to both channels and prefixes the source", async () => {
+  test("notify_user defaults to banner-only and prefixes the source", async () => {
     if (process.platform !== "darwin") return; // command construction is platform-specific
     const def = TOOL_DEFS.find((t) => t.name === "notify_user")!;
     const result = await def.execute({ message: "deployed", source: "thatch-notify" }, ctx);
-    expect(recorded.length).toBe(2);
+    expect(recorded.length).toBe(1);
     expect(recorded[0]).toContain("/usr/bin/osascript");
     expect(recorded[0]).toContain('with title "thatch-notify"');
-    expect(recorded[1]).toContain("/usr/bin/say -v Zarvox thatch-notify: deployed");
     expect(result).toContain("[notified]");
   });
 
@@ -655,7 +654,7 @@ describe("config and notify tool execute functions", () => {
       const rows = db.listNotifyJournal(10);
       expect(rows.length).toBe(1);
       expect(rows[0]).toMatchObject({
-        channel: "both",
+        channel: "banner",
         source: "journal-test",
         message: "deployed",
         outcome: "delivered",

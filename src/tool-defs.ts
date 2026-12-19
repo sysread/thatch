@@ -20,6 +20,7 @@ import {
   mergeLocutusPrefs,
   mergeNotificationPrefs,
   notificationPrefsSchema,
+  notificationDefaults,
   renderAlertsSection,
   renderChatSection,
   renderEmbedDaemonSection,
@@ -2548,7 +2549,7 @@ const notifyUserDef: ToolDef = {
   async execute(args, ctx) {
     const loaded = loadConfig();
     const prefs = loaded.config.notifications ?? {};
-    const mode = prefs.mode ?? "both";
+    const mode = prefs.mode ?? notificationDefaults().mode;
     if (mode === "none") {
       return "[skipped] notifications are disabled (notifications.mode: none). " +
         "Use thatch config_set to re-enable if the user asks.";
