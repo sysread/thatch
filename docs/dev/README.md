@@ -486,9 +486,10 @@ mise run release patch|minor|major
 `bin/release` runs the full flow:
 
 1. Runs `bun test` (aborts on failure — no broken releases).
-2. `npm version <bump> --no-git-tag-version` bumps `package.json`.
+2. `npm version <bump> --no-git-tag-version` bumps `package.json`, and
+   `gui/thatch-tabs/plugin.toml` is bumped to match.
 3. Prompts to commit, tag (`v<next>`), and push; declining reverts
-   `package.json` and exits cleanly.
+   `package.json` and `plugin.toml` and exits cleanly.
 4. On confirm: commits, tags `v<next>`, pushes commits and the tag.
 
 Publishing is tag-driven and **passwordless**. Pushing a `v*` tag triggers

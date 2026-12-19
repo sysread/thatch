@@ -43,8 +43,8 @@ Steps:
 3. Print current/bump/next
 4. Pre-flight: if git tag `v$curr` exists, check npm registry for `@jeffober/thatch@$curr`. If npm returns E404 (tagged but not published = prior release failed), error with recovery instructions and exit 1. If npm check fails for non-404 reason, warn and proceed.
 5. Run `mise run check` (typecheck + tests + markdownlint)
-6. Bump `package.json` via `npm version $v --no-git-tag-version`
-7. Prompt `commit, tag, and push v$next? [y/N]`. On no: revert `package.json` and exit 0. On yes: git add, commit -m "v$next", tag `v$next`, push, push --tags.
+6. Bump `package.json` via `npm version $v --no-git-tag-version`, and bump the `version` line in `gui/thatch-tabs/plugin.toml` to match
+7. Prompt `commit, tag, and push v$next? [y/N]`. On no: revert `package.json` and `plugin.toml` and exit 0. On yes: git add both, commit -m "v$next", tag `v$next`, push, push the release tag only.
 8. Print `done - CI will publish v$next to npm`
 
 ## mise tasks

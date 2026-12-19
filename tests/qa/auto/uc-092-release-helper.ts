@@ -26,14 +26,15 @@ const useCase: UseCase = {
     "4. The script prints current/bump/next.",
     "5. The script checks CI is green via gh (mocked: completed/success).",
     "6. The script runs mise run check (mocked: exit 0).",
-    "7. The script bumps package.json via npm version.",
+    "7. The script bumps package.json via npm version and gui/thatch-tabs/plugin.toml to match.",
     "8. The script prompts: commit, tag, and push?",
-    "9. On 'no': package.json is reverted and the script exits 0.",
+    "9. On 'no': package.json and plugin.toml are reverted and the script exits 0.",
     "10. With CI status 'in_progress' (mocked gh): the script refuses with a CI error.",
   ].join("\n"),
   expected: [
     "- The version is bumped correctly in package.json.",
-    "- On 'no' at the prompt: package.json is reverted and the script exits 0.",
+    "- gui/thatch-tabs/plugin.toml is bumped to the same version.",
+    "- On 'no' at the prompt: package.json and plugin.toml are reverted and the script exits 0.",
     "- Non-completed CI status refuses the release with exit 1.",
   ].join("\n"),
 
@@ -51,6 +52,11 @@ const useCase: UseCase = {
       join(tmpRepo, "package.json"),
       JSON.stringify({ name: "@jeffober/thatch", version: "1.2.3" }, null, 2) + "\n",
     );
+
+    // bin/release also bumps the desktop bridge manifest version; the
+    // fixture mirrors that layout so the bump step has a file to edit.
+    mkdirSync(join(tmpRepo, "gui", "thatch-tabs"), { recursive: true });
+    writeFileSync(join(tmpRepo, "gui", "thatch-tabs", "plugin.toml"), 'id = "test"\nversion = "1.2.3"\n');
     await $`git add -A && git commit -m init`.cwd(tmpRepo).quiet();
 
     // Create a fake mise that exits 0 (to skip the real check)
@@ -101,12 +107,23 @@ const useCase: UseCase = {
       console.log(`  FAIL: output should show next version 1.2.4: ${output}`);
       return "FAIL";
     }
+    if (!output.includes("gui/thatch-tabs/plugin.toml: 1.2.4")) {
+      console.log(`  FAIL: output should show plugin.toml bumped to 1.2.4: ${output}`);
+      return "FAIL";
+    }
 
     // Verify package.json was reverted (because we answered "n")
     const pkgAfter = await $`cat package.json`.cwd(tmpRepo).quiet();
     const pkgJson = JSON.parse(pkgAfter.stdout.toString());
     if (pkgJson.version !== "1.2.3") {
       console.log(`  FAIL: package.json should be reverted to 1.2.3, got ${pkgJson.version}`);
+      return "FAIL";
+    }
+
+    // Verify plugin.toml was reverted alongside package.json
+    const tomlAfter = await $`cat gui/thatch-tabs/plugin.toml`.cwd(tmpRepo).quiet();
+    if (!tomlAfter.stdout.toString().includes('version = "1.2.3"')) {
+      console.log(`  FAIL: plugin.toml should be reverted to 1.2.3, got ${tomlAfter.stdout.toString()}`);
       return "FAIL";
     }
 

@@ -71,18 +71,22 @@ echo
 
 echo "▸ bumping version..."
 npm version "$v" --no-git-tag-version 2>/dev/null
+# The desktop bridge manifest carries a user-visible version; keep it in
+# lockstep with package.json in the same release commit.
+perl -pi -e "s/^version = .*/version = \"$next\"/" gui/thatch-tabs/plugin.toml
 echo "  ✓ package.json: $next"
+echo "  ✓ gui/thatch-tabs/plugin.toml: $next"
 echo
 
 read -p "▸ commit, tag, and push v$next? [y/N] " -r
 echo
 if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-  echo "aborted - reverting package.json"
-  git checkout package.json
+  echo "aborted - reverting package.json and gui/thatch-tabs/plugin.toml"
+  git checkout package.json gui/thatch-tabs/plugin.toml
   exit 0
 fi
 
-git add package.json
+git add package.json gui/thatch-tabs/plugin.toml
 git commit -m "v$next"
 git tag "v$next"
 echo "  ✓ committed and tagged v$next"

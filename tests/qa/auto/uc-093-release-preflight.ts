@@ -49,6 +49,10 @@ const useCase: UseCase = {
       join(tmpRepo, "package.json"),
       JSON.stringify({ name: "@jeffober/thatch", version: "1.0.0" }, null, 2) + "\n",
     );
+    // bin/release bumps the desktop bridge manifest alongside package.json;
+    // the fixture mirrors that layout so the bump step has a file to edit.
+    mkdirSync(join(tmpRepo, "gui", "thatch-tabs"), { recursive: true });
+    writeFileSync(join(tmpRepo, "gui", "thatch-tabs", "plugin.toml"), 'id = "test"\nversion = "1.0.0"\n');
     await $`git add -A && git commit -m init`.cwd(tmpRepo).quiet();
     // Create a tag matching the current version
     await $`git tag v1.0.0`.cwd(tmpRepo).quiet();
@@ -170,6 +174,13 @@ const useCase: UseCase = {
     const outWarn = resultWarn.stdout.toString();
     if (!outWarn.includes("WARN") && !outWarn.includes("warn")) {
       console.log(`  FAIL: non-404 error should produce a warning: ${outWarn.slice(0, 500)}`);
+      return "FAIL";
+    }
+
+    // The warn run bumps then aborts at the prompt; plugin.toml must be reverted
+    const tomlWarn = await $`cat gui/thatch-tabs/plugin.toml`.cwd(tmpRepo).quiet();
+    if (!tomlWarn.stdout.toString().includes('version = "1.0.0"')) {
+      console.log(`  FAIL: plugin.toml should be reverted to 1.0.0, got ${tomlWarn.stdout.toString()}`);
       return "FAIL";
     }
 
