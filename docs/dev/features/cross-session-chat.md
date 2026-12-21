@@ -223,6 +223,14 @@ comes back). Tombstones age out in the
 hourly prune (7-day TTL); the name claim does not, so even a
 post-expiry registration still reclaims.
 
+The desktop GUI half mirrors a leave onto the tab strip: the explicit
+`chat_unregister` emits the session-tab bridge's `chat-leave` rpc event,
+and a deletion's native `session.deleted` event reaches the desktop the
+same way, so in both cases the session's GUI tab closes in every window
+showing it ([session-tabs.md](session-tabs.md), Jeff's 2026-12-21
+order). A leave is not a death: the pump never translates `chat-leave`
+into the confirmed-death path.
+
 Restoring an exited session undoes the leave when the leave was not
 deliberate: the startup resume (`-s`/`-c`) and prompt auto-register
 paths clear `exit` and `deleted` tombstones (the host is back; a resumed

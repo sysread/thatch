@@ -58,17 +58,44 @@ function tabForSession(tabInfos, sessionId, serverId) {
   return null;
 }
 
-// The event types this half handles. exit-tab-closed and toast are
-// TUI-only by design (the shared module's header): the runtime's death
-// bookkeeping must stay single-pass, and a toast has no desktop surface
-// in this bridge.
+/**
+ * The tab a CLOSE-class event should close in this window, or null. Covers
+ * tab-closed, exit-tab-closed, chat-leave, and session.deleted alike: all
+ * four are session-scoped closes, so there is no directory guard (a moved
+ * session stamps its leave with the NEW directory while its tab lives in
+ * the original window - the 2026-10-15 lesson). The guard that matters is
+ * the sessionless one: a payload without a sessionID must never reach
+ * Tabs.Close, and a lookup miss (the session has no tab here, or its only
+ * tabs are drafts) means nothing to do. The rpc envelope's location stamp
+ * rides data.eventLocation, but closes never read it - there is no
+ * directory comparison to make.
+ */
+function closeTarget(data, tabInfos, serverId, resolveRoot) {
+  const sessionId = data && data.sessionID;
+  if (!sessionId) return null;
+  return tabForSession(tabInfos, resolveRoot(sessionId), serverId);
+}
+
+// The event types this half handles. The close class spans the rpc
+// transport (tab-closed, exit-tab-closed, chat-leave) and the daemon's
+// native stream (session.deleted): a leave or deletion closes the tab in
+// every window showing it (Jeff's 2026-12-21 order - the wrapped session's
+// tab used to linger for days). exit-tab-closed was desktop-ignored until
+// that order; the old reason (the runtime's death bookkeeping single-pass)
+// lives in the server-side pump, never in this window-local half, and the
+// desktop close is the plain Tabs.Close. chat-leave is the explicit
+// unregister's event - a deliberate leave, not a death. toast is TUI-only
+// by nature (a toast has no desktop surface in this bridge).
 const HANDLED_EVENT_TYPES = new Set([
   "rpc.thatch-tabs.tab-opened",
   "rpc.thatch-tabs.tab-closed",
+  "rpc.thatch-tabs.exit-tab-closed",
+  "rpc.thatch-tabs.chat-leave",
+  "session.deleted",
 ]);
 
 function handlesEventType(type) {
   return HANDLED_EVENT_TYPES.has(type);
 }
 
-module.exports = { openActs, passesDirectoryGuard, tabForSession, handlesEventType };
+module.exports = { openActs, passesDirectoryGuard, tabForSession, closeTarget, handlesEventType };

@@ -604,6 +604,38 @@ describe("chat delivery model in tool output", () => {
     expect(ctx.db.hasChatLeaveTombstone("ses_tomb")).toBe(false);
   });
 
+  test("chat_unregister emits chat-leave through the sessionTabHost seam; a re-announce is not sent", async () => {
+    // The desktop GUI bridge closes the session's tab on this event, so the
+    // emit must ride a SUCCESSFUL unregister only, and an "already left"
+    // reply must not re-announce it.
+    const emitted: string[] = [];
+    const seamCtx = {
+      ...ctx,
+      sessionTabHost: {
+        emitChatLeave: async (sessionID: string) => {
+          emitted.push(sessionID);
+        },
+      } as unknown as typeof ctx.sessionTabHost,
+    };
+    const ocHost = { sessionID: "ses_leave_emit", agent: "build" };
+    await findChatTool("chat_register").execute({}, seamCtx, ocHost);
+    const left = await findChatTool("chat_unregister").execute({}, seamCtx, ocHost);
+    expect(left).toContain("[unregistered]");
+    expect(emitted).toEqual(["ses_leave_emit"]);
+
+    const again = await findChatTool("chat_unregister").execute({}, seamCtx, ocHost);
+    expect(again).toContain("You are not registered.");
+    expect(emitted).toEqual(["ses_leave_emit"]);
+  });
+
+  test("chat_unregister without a sessionTabHost seam (the MCP floor) still leaves cleanly", async () => {
+    const ocHost = { sessionID: "ses_no_seam", agent: "build" };
+    await findChatTool("chat_register").execute({}, ctx, ocHost);
+    const left = await findChatTool("chat_unregister").execute({}, ctx, ocHost);
+    expect(left).toContain("[unregistered]");
+    expect(ctx.db.hasChatLeaveTombstone("ses_no_seam")).toBe(true);
+  });
+
   test("chat_register refuses a sub-agent session before touching directory state", async () => {
     // Register then explicitly leave: the child now has an "explicit"
     // tombstone, exactly the state a rejoin would clear.

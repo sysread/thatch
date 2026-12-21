@@ -75,6 +75,43 @@ describe("desktop bridge event types and close lookup (shipped routing.js)", () 
   });
 });
 
+describe("desktop bridge leave/deleted closes (shipped routing.js)", () => {
+  // The shipped init.js resolves the target's root through Sessions.Get
+  // parent links; these fabrications use the identity walk (a subordinate
+  // is a root session, so its tab key IS its own id).
+  const identityRoot = (sessionId: string) => sessionId;
+  const tabs: import("../gui/thatch-tabs/routing").TabInfoLike[] = [
+    { kind: "session", server: "local", sessionId: "ses_sub" },
+    { kind: "draft", server: "local", sessionId: null },
+  ];
+
+  test.each([
+    ["rpc.thatch-tabs.tab-closed", { sessionID: "ses_sub", chatName: "quirky-coder" }],
+    ["rpc.thatch-tabs.exit-tab-closed", { sessionID: "ses_sub" }],
+    ["rpc.thatch-tabs.chat-leave", { sessionID: "ses_sub" }],
+    ["session.deleted", { sessionID: "ses_sub" }],
+  ])("a fabricated %s event closes the session's tab", (type, data) => {
+    expect(routing.handlesEventType(type)).toBe(true);
+    expect(routing.closeTarget(data, tabs, "local", identityRoot)?.sessionId).toBe("ses_sub");
+  });
+
+  test("a sessionless payload closes nothing - never a draft tab", () => {
+    for (const data of [undefined, null, {}, { sessionID: "" }, { eventLocation: { directory: "/repo" } }]) {
+      expect(routing.closeTarget(data as Record<string, never>, tabs, "local", identityRoot)).toBeNull();
+    }
+    // A draft tab exists for the strip, but no session id means no close.
+    expect(routing.closeTarget({ sessionID: undefined }, tabs, "local", identityRoot)).toBeNull();
+  });
+
+  test("a leave for an untabbed session is a silent no-op", () => {
+    expect(routing.closeTarget({ sessionID: "ses_other" }, tabs, "local", identityRoot)).toBeNull();
+  });
+
+  test("the close is server-scoped: the same session's tab on another server does not match", () => {
+    expect(routing.closeTarget({ sessionID: "ses_sub" }, tabs, "srv-b", identityRoot)).toBeNull();
+  });
+});
+
 describe("desktop bridge packaging", () => {
   test("the exports map carries the gui-experimental entry, pointing at a plugin.toml on disk", async () => {
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));

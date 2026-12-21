@@ -11,17 +11,24 @@
 // guard lives in ./routing.js): open events anchor on the coordinator -
 // a window holding a tab for the coordinator's session acts, else the
 // window whose VIEWED session's directory matches the event's envelope
-// location stamp; close events act session-scoped in every window
-// showing the session's tab.
+// location stamp; close-class events (tab-closed, the wrap-up exit's
+// exit-tab-closed, the explicit unregister's chat-leave, and the daemon's
+// native session.deleted) act session-scoped in every window showing the
+// session's tab - a leave or deletion closes the GUI tab (Jeff's
+// 2026-12-21 order; the wrapped session's tab used to linger for days).
 //
 // Server scoping is explicit, never defaulted: the subscription passes
 // { server: "*" } so a window parked on server B still sees a spawn on
 // server A, and every lookup and action is scoped to event.serverId (a
 // desktop can hold several server connections; ids are namespaced per
 // server). Opens pass spec.server = event.serverId so a spawn never
-// roots a tab at the window's active server. The toast and
-// exit-tab-closed events stay TUI-only (toast by nature;
-// exit-tab-closed to keep the runtime's death bookkeeping single-pass).
+// roots a tab at the window's active server. The toast event stays
+// TUI-only (a toast has no desktop surface in this bridge). The close
+// class arrives on TWO subscriptions: the rpc transport carries
+// tab-closed, exit-tab-closed, and chat-leave under the "rpc.thatch-tabs."
+// prefix, while session.deleted is a native daemon event - both fan out
+// through the same per-server SSE hub, so both run the same guarded
+// handler.
 //
 // Failure posture: every action runs inside a guard that catches, logs
 // to the plugin console, and never throws across the event boundary - a
@@ -100,9 +107,10 @@ module.exports = plugin.defineWindow((ctx) => {
   function onClose(event) {
     const serverId = event.serverId;
     const data = event.data || {};
-    if (!data.sessionID) return;
-    const targetRoot = rootOf(data.sessionID, serverId);
-    const tab = routing.tabForSession(Tabs.List(), targetRoot, serverId);
+    // The close lookup carries the sessionless guard: a payload without a
+    // sessionID (or a session with no tab in this window) closes nothing,
+    // and a draft tab never matches a session id.
+    const tab = routing.closeTarget(data, Tabs.List(), serverId, (id) => rootOf(id, serverId));
     if (!tab) return;
     Tabs.Close(tab.id);
   }
@@ -113,11 +121,14 @@ module.exports = plugin.defineWindow((ctx) => {
     else onClose(event);
   }
 
-  Server.OnEvent("rpc.thatch-tabs.", { server: "*" }).Connect((event) => {
+  function guarded(event) {
     try {
       handle(event);
     } catch (error) {
       console.error(`thatch-tabs bridge: ${error && error.message ? error.message : error}`);
     }
-  });
+  }
+
+  Server.OnEvent("rpc.thatch-tabs.", { server: "*" }).Connect(guarded);
+  Server.OnEvent("session.deleted", { server: "*" }).Connect(guarded);
 });

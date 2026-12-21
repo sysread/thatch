@@ -145,9 +145,14 @@ pump into the runtime's confirmed-death path, which also records a
 `chat_tab_closed` marker the chat roster's open-tab reader uses to demote
 the row instantly ([cross-session-chat.md](cross-session-chat.md));
 `exit-tab-closed` - the
-wrap-up exit's TUI-only close, which the runtime records the exit's deaths
+wrap-up exit's close, which the runtime records the exit's deaths
 itself before emitting, so the pump deliberately never translates that
-one; and `toast` - every runtime toast's TUI-only feedback channel), the
+one (the TUI and the desktop bridge both close the tab);
+`chat-leave` - the
+`chat_unregister` tool's explicit-leave event, pump- and TUI-untranslated
+on purpose: a deliberate leave is not a death, so it must never reach the
+confirmed-death path, and the terminal strip keeps its tab - the desktop
+bridge is its only consumer; and `toast` - every runtime toast's TUI-only feedback channel), the
 subordinate prompt builder, and the validators. The TUI entrypoint may
 import only `@opencode/plugin/tui` and this module.
 
@@ -250,16 +255,14 @@ gui directory needs no install action to reach the desktop: the next
 server start resolves it, the desktop fetches the bundle, and the only
 user-facing gate is the trust prompt described below.
 
-The desktop half consumes `tab-opened` and `tab-closed` with the same
-coordinator-anchored routing as the TUI half (`gui/thatch-tabs/routing.js`
+The desktop half consumes `tab-opened` and the whole close class with
+coordinator-anchored routing for opens and session-scoped closes
+(`gui/thatch-tabs/routing.js`
 is the ported guard; `tests/gui-bridge.test.ts` runs BOTH guards against
 the shared fixtures in `tests/session-tab-fixtures.ts`, so the ports
-cannot drift silently). Two deliberate divergences, both settled by Jeff
+cannot drift silently). One deliberate divergence remains, settled by Jeff
 (the package's author; docs/plans/desktop-tab-bridge.md):
 
-- **exit-tab-closed is ignored** by the desktop half (same reason the
-  pump ignores it: the death bookkeeping stays single-pass); the TUI
-  half acts on it.
 - **The open fallback routes by the VIEWED session's directory**
   (`Sessions.Routed()?.directory`), because the desktop contract exposes
   no per-window cwd. The coordinator-anchored check contains the
@@ -268,6 +271,30 @@ cannot drift silently). Two deliberate divergences, both settled by Jeff
   window holds a coordinator tab. Kept so an untabbed-coordinator spawn
   still shows a tab ("it shouldn't happen at all, but if it does, it
   will at least work").
+
+**Leave/deleted closes** (Jeff's 2026-12-21 order): the tab strip must
+reflect who is actually in the room, so the desktop half closes a
+session's tab in every window showing it when the session leaves the
+chat directory or is deleted. The close class spans two transports:
+
+- `rpc.thatch-tabs.tab-closed` (the close tool) and
+  `rpc.thatch-tabs.chat-leave` (the explicit unregister tool's emit,
+  through the same `sessionTabHost` seam) ride the rpc bridge;
+- `rpc.thatch-tabs.exit-tab-closed` (the wrap-up exit) used to be
+  desktop-ignored - the old reason (keeping the runtime's death
+  bookkeeping single-pass) lives in the server-side pump, never in this
+  window-local half - and now closes the tab too;
+- `session.deleted` is the daemon's NATIVE event (payload
+  `{ sessionID }`), picked up by a second
+  `Server.OnEvent("session.deleted", { server: "*" })` subscription
+  feeding the same guarded handler.
+
+A sessionless payload closes nothing (a close without a session id can
+never reach `Tabs.Close`), and a draft tab never matches a session id -
+the guard lives in the pure `closeTarget` helper so the bun tests can pin
+it. A session that left via `chat_unregister` keeps living (its terminal
+strip tab stays, the death path never runs); a deleted session's close is
+a plain idempotent `Tabs.Close`.
 
 Desktop-specific mechanics, all verified against the desktop repo
 (paths relative to packages/desktop/): the plugin subscribes
@@ -327,14 +354,20 @@ dependency for the TUI entry's runtime resolution.
   domain, plus the reopen tool's guard and emit tests),
   `tests/gui-bridge.test.ts` (the DESKTOP half's parity net: the shipped
   `gui/thatch-tabs/routing.js` run against the same fixtures in
-  `tests/session-tab-fixtures.ts`, the event-type divergences, the
-  close lookup, and the packaging pins), `tests/packaging.test.ts`
-  (the slimmed shipped manifest keeps the exports map).
+  `tests/session-tab-fixtures.ts`, the event-type divergences, the close
+  lookup, the leave/deleted close path through fabricated events, and the
+  packaging pins), `tests/packaging.test.ts`
+  (the slimmed shipped manifest keeps the exports map), and
+  `tests/tool-defs-watch-chat.test.ts` (the chat_unregister tool's
+  chat-leave emit through the seam, and the seam-less MCP-floor leave).
 - QA: uc-059 (tool list + MCP leak check), uc-014/uc-060 (skill counts),
   uc-119 (the live spawn flow through the docker sandbox), uc-125
   (manualOnly: a spawn from a window viewing a different-directory tab
   still opens the strip tab), uc-141 (the reopen tool: event emission +
-  the dead-directory guard), uc-166 (the desktop bridge's packaging pins).
+  the dead-directory guard), uc-166 (the desktop bridge's packaging pins),
+  uc-167 (a chat leave or deletion closes the GUI tab: the wire contract,
+  the shipped close class and sessionless guard, and the tool's
+  chat-leave emit).
 - Live smoke (recorded 2026-10-08, ALL SCENARIOS PASSED): headless legs -
   directory variant, worktree variant (the move persisted in the session
   row + metadata), headless no-tab; TUI-visual legs (a real container

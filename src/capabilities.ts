@@ -132,8 +132,9 @@ export interface HostCapabilities {
    * End the session's presence on the host (the wrap-up exit action). The
    * runtime records the session's watcher deaths and unregisters it from
    * chat BEFORE calling here, so implementations only close out the host
-   * side: the session-tab bridge's exit-tab-closed event, a TUI-only close
-   * of the session's OWN tab (the daemon hosts every tab, so an app-wide
+   * side: the session-tab bridge's exit-tab-closed event, a strip-only
+   * close of the session's OWN tab (both the TUI plugin and the desktop
+   * GUI bridge close it; the daemon hosts every tab, so an app-wide
    * exit would take down unrelated sessions too); a host with no bridge
    * degrades to a logged no-op.
    */

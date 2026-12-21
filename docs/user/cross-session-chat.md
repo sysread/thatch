@@ -345,22 +345,33 @@ registered sessions still works; there is just no automatic joining.
 
 ## Leaving the directory
 
-`chat_unregister` is a real exit on every host: a leave tombstone
-suppresses re-joining (the auto-registration on opencode, the prompt hook
-on other hosts), so the session cannot silently re-register the next time
-it idles and undo the leave. The handle is not lost in the meantime: the
+`chat_unregister` leaves the directory on every host, and the leave
+sticks: a leave tombstone (a saved marker that every registration path
+checks before it re-registers a session) suppresses re-joining (the
+auto-registration on opencode, the prompt hook on other hosts), so the
+session cannot silently re-register the next time it idles and undo the
+leave. The handle is not lost in the meantime: the
 full handle (name + suffix) stays bound to the session across the leave,
 so rejoining brings back the exact same handle.
 
 A `/thatch/exit` leave is undone by reopening the session (or resuming it
-with `opencode -s`/`-c`): exit and deleted tombstones clear when the
+with `opencode -s`/`-c`): the exit and deleted tombstones (the deleted
+kind is recorded when a session itself is removed) clear when the
 reopened session's next prompt arrives, so it rejoins the directory
 automatically under its old handle. A `chat_unregister` leave is
-deliberate: that tombstone keeps suppressing the auto paths until the
-session explicitly calls `chat_register` - reopening or resuming does not
-rejoin it. Every tombstone, including that one, ages out after the same
-seven-day prune window; a session that wakes after expiry auto-rejoins
-under its old handle.
+deliberate - the session chose to stay out - so its tombstone keeps
+suppressing the auto paths until the session explicitly calls
+`chat_register`; reopening or resuming does not rejoin it. Every
+tombstone, including that one, ages out after the same week-long prune
+window (described under "Claude Code and Cursor" above); a session that
+wakes after expiry auto-rejoins under its old handle.
+
+On the desktop app, a leave also closes the session's GUI tab, in every
+window showing it - the tab strip reflects who is actually in the
+directory. The same applies when the session itself is deleted: opencode's
+daemon announces the deletion, and the desktop closes its tab. The
+terminal-UI strip keeps a tab after a deliberate `chat_unregister` leave;
+on a `/thatch/exit` it closes, as it always has.
 
 ## Security model
 

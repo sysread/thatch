@@ -111,7 +111,15 @@ export const OPEN_ROUTE_FIXTURES: OpenRouteFixture[] = OPEN_CASES.map(({ name, e
 export const EVENT_TYPE_FIXTURES: Array<{ type: string; tuiConsumes: boolean; desktopHandles: boolean }> = [
   { type: "rpc.thatch-tabs.tab-opened", tuiConsumes: true, desktopHandles: true },
   { type: "rpc.thatch-tabs.tab-closed", tuiConsumes: true, desktopHandles: true },
-  { type: "rpc.thatch-tabs.exit-tab-closed", tuiConsumes: true, desktopHandles: false },
+  // The desktop closes on the exit's close since Jeff's 2026-12-21 order
+  // (the wrapped session's tab used to linger in the GUI strip); the pump
+  // still never translates it (death bookkeeping stays single-pass).
+  { type: "rpc.thatch-tabs.exit-tab-closed", tuiConsumes: true, desktopHandles: true },
+  // The explicit unregister's leave: TUI-ignored (deliberate leave, not a
+  // death; the terminal strip keeps its tab), desktop-closed.
+  { type: "rpc.thatch-tabs.chat-leave", tuiConsumes: false, desktopHandles: true },
+  // The daemon's native deletion event: desktop-closed, and no TUI action.
+  { type: "session.deleted", tuiConsumes: false, desktopHandles: true },
   { type: "rpc.thatch-tabs.toast", tuiConsumes: true, desktopHandles: false },
   { type: "session.updated", tuiConsumes: false, desktopHandles: false },
   { type: "rpc.other.tab-opened", tuiConsumes: false, desktopHandles: false },

@@ -10,7 +10,7 @@ import { wrapUpCommandContent, wrapUpCommandDescription } from "../commands";
 import { deriveTitle } from "../extraction";
 import { detectRepo, detectWorktreeKind, pathExists } from "../git";
 import { chatEnabled, loadConfig } from "../config";
-import { EXIT_TAB_CLOSED_EVENT, SESSION_TAB_RPC, TAB_CLOSED_EVENT, TAB_OPENED_EVENT, TOAST_EVENT, buildSubordinatePrompt, tabClosedEventType, tabOpenedEventType } from "../session-tab-shared";
+import { CHAT_LEAVE_EVENT, EXIT_TAB_CLOSED_EVENT, SESSION_TAB_RPC, TAB_CLOSED_EVENT, TAB_OPENED_EVENT, TOAST_EVENT, buildSubordinatePrompt, tabClosedEventType, tabOpenedEventType } from "../session-tab-shared";
 import { TOOL_DEFS, trimHostContext, type HostToolContext, type SessionTabCloseInput, type SessionTabHost, type SessionTabOpenInput, type SessionTabOpenResult, type SessionTabSpawnInput, type SessionTabSpawnResult } from "../tool-defs";
 import { deepPassthrough } from "../tool-schema";
 
@@ -53,8 +53,9 @@ import { deepPassthrough } from "../tool-schema";
 // - wrap-up actions: compact rides session.compact on the promise domain
 //   (upstream #52385); exit records the session's watcher deaths
 //   synchronously in the runtime and then emits the bridge's
-//   exit-tab-closed event, which the TUI plugin turns into closing the
-//   session's OWN tab (see exitHost in buildCapabilities).
+//   exit-tab-closed event, which the TUI plugin and the desktop GUI bridge
+//   both turn into closing the session's OWN tab (see exitHost in
+//   buildCapabilities).
 // - toasts ride the bridge's toast event (TUI plugin's ui.toast.show);
 //   extraction-child cleanup rides session.remove (upstream #52387). TUI
 //   keymap commands have no plugin surface and degrade as no-op. Session
@@ -160,6 +161,10 @@ export async function setup(context: V2Context): Promise<V2Cleanup | void> {
     // tool's only route to that bookkeeping.
     const emitTabClosed = (data: { sessionID: string; chatName: string | null }) =>
       tabRegistration.events.emit(TAB_CLOSED_EVENT, data);
+    // The chat_unregister tool's explicit-leave emitter: the desktop GUI
+    // bridge closes the session's tab. The pump and the TUI deliberately
+    // ignore this event (see the session-tab-shared module header).
+    const emitChatLeave = (data: { sessionID: string }) => tabRegistration.events.emit(CHAT_LEAVE_EVENT, data);
     // The wrap-up exit's own emitter: TUI-only (the runtime records the
     // exit's deaths synchronously before the action fires, so the pump
     // deliberately never translates this one).
@@ -176,6 +181,7 @@ export async function setup(context: V2Context): Promise<V2Cleanup | void> {
       db: runtime.coreContext.db,
       emitTabOpened,
       emitTabClosed,
+      emitChatLeave,
       debug: runtime.debug,
     });
   } else {
@@ -767,6 +773,7 @@ function buildSessionTabHost(input: {
   db: ThatchDB;
   emitTabOpened: (data: { sessionID: string; directory: string; coordinatorSessionID: string | null }) => Promise<unknown>;
   emitTabClosed: (data: { sessionID: string; chatName: string | null }) => Promise<unknown>;
+  emitChatLeave: (data: { sessionID: string }) => Promise<unknown>;
   debug(tag: string, message: string): void;
 }): SessionTabHost {
   // First-delegation announcement state: the session_tab tool response tells
@@ -870,6 +877,15 @@ function buildSessionTabHost(input: {
     closeTab: async (spec: SessionTabCloseInput): Promise<void> => {
       await input.emitTabClosed({ sessionID: spec.sessionID, chatName: spec.chatName });
       input.debug("session-tab", `tab-close emitted for ${spec.sessionID} (${spec.chatName ?? "unnamed"})`);
+    },
+    // The chat_unregister tool's explicit leave: the desktop bridge closes
+    // the session's GUI tab. Fire-and-forget like closeTab - the leave is
+    // requested, not acked - and deliberately NOT the tab-closed event: the
+    // pump translates that one into the death path, and a deliberate leave
+    // is not a death.
+    emitChatLeave: async (sessionID: string): Promise<void> => {
+      await input.emitChatLeave({ sessionID });
+      input.debug("session-tab", `chat-leave emitted for ${sessionID}`);
     },
     // The session_tab_open tool's reopen flow: the dead-directory guard
     // lives here because only the adapter can reach the session domain. A

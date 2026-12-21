@@ -7,6 +7,7 @@ import {
   TAB_OPENED_EVENT,
   TAB_CLOSED_EVENT,
   EXIT_TAB_CLOSED_EVENT,
+  CHAT_LEAVE_EVENT,
   TOAST_EVENT,
   buildSubordinatePrompt,
   SUBORDINATE_GREETING,
@@ -16,6 +17,7 @@ import {
   isTabOpenedEvent,
   isTabClosedEvent,
   isExitTabClosedEvent,
+  isChatLeaveEvent,
   isToastEvent,
   actsOnTabEvent,
   passesDirectoryGuard,
@@ -106,10 +108,12 @@ describe("buildSubordinatePrompt", () => {
 });
 
 describe("SESSION_TAB_RPC definition", () => {
-  test("defines exactly four events with object JSON schemas and no methods", () => {
+  test("defines exactly five events with object JSON schemas and no methods", () => {
     expect(SESSION_TAB_RPC.id).toBe("thatch-tabs");
     expect(Object.keys(SESSION_TAB_RPC.methods)).toEqual([]);
-    expect(Object.keys(SESSION_TAB_RPC.events).sort()).toEqual([EXIT_TAB_CLOSED_EVENT, TAB_CLOSED_EVENT, TAB_OPENED_EVENT, TOAST_EVENT].sort());
+    expect(Object.keys(SESSION_TAB_RPC.events).sort()).toEqual(
+      [CHAT_LEAVE_EVENT, EXIT_TAB_CLOSED_EVENT, TAB_CLOSED_EVENT, TAB_OPENED_EVENT, TOAST_EVENT].sort(),
+    );
     for (const event of Object.values(SESSION_TAB_RPC.events)) {
       expect((event.schema as any).type).toBe("object");
       expect((event.schema as any).properties).toBeDefined();
@@ -130,6 +134,16 @@ describe("SESSION_TAB_RPC definition", () => {
     const schema = SESSION_TAB_RPC.events[EXIT_TAB_CLOSED_EVENT].schema as any;
     expect(schema.properties.chatName).toBeUndefined();
     expect(schema.required).toEqual(["sessionID"]);
+  });
+
+  test("chat-leave carries sessionID and nothing else", () => {
+    // The explicit unregister's leave: no chatName and no death payload -
+    // the pump must never mistake a deliberate leave for a death, and the
+    // desktop bridge closes by session id alone.
+    const schema = SESSION_TAB_RPC.events[CHAT_LEAVE_EVENT].schema as any;
+    expect(schema.properties.chatName).toBeUndefined();
+    expect(schema.required).toEqual(["sessionID"]);
+    expect(schema.additionalProperties).toBe(false);
   });
 
   test("toast carries the ToastInput fields, all required", () => {
@@ -168,6 +182,12 @@ describe("TUI plugin guard logic", () => {
     expect(isExitTabClosedEvent("rpc.thatch-tabs.exit-tab-closed")).toBe(true);
     expect(isExitTabClosedEvent("rpc.thatch-tabs.tab-closed")).toBe(false);
     expect(isExitTabClosedEvent("session.deleted")).toBe(false);
+  });
+
+  test("matches only the fully-qualified chat-leave event type", () => {
+    expect(isChatLeaveEvent("rpc.thatch-tabs.chat-leave")).toBe(true);
+    expect(isChatLeaveEvent("rpc.thatch-tabs.tab-closed")).toBe(false);
+    expect(isChatLeaveEvent("session.deleted")).toBe(false);
   });
 
   test("matches only the fully-qualified toast event type", () => {

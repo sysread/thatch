@@ -412,6 +412,13 @@ export interface SessionTabHost {
    *  toward the TUI: the strip close is requested, not acked (windows not
    *  showing the tab no-op it). */
   closeTab(input: SessionTabCloseInput): Promise<void>;
+  /** Emits the chat-leave rpc event for an EXPLICIT chat unregister; resolves
+   *  once emitted. Fire-and-forget like closeTab. Deliberately NOT tab-closed:
+   *  the pump translates that event into the death path, and a deliberate
+   *  leave is not a death. The desktop GUI bridge closes the session's tab on
+   *  it; the TUI ignores it. MCP hosts have no rpc surface, so the chat_unregister
+   *  tool degrades silently when the seam is unwired. */
+  emitChatLeave(sessionID: string): Promise<void>;
   /** Reopens a tab for an EXISTING session: emits the tab-opened rpc event
    *  (the spawn's event, unchanged) behind the dead-directory guard - only
    *  the adapter can reach the session domain, so the live-session lookup
@@ -3679,6 +3686,16 @@ const chatUnregisterDef: ToolDef = {
     // undo it (the "exit" tombstone reason is what resumes clear).
     const removed = ctx.db.unregisterChatSession(identity.sessionID, "explicit");
     if (!removed) return "You are not registered.";
+    // The desktop GUI bridge closes the session's tab on this event. The
+    // session keeps living - a terminal strip's tab stays (the TUI ignores
+    // the event on purpose), and an MCP host has no rpc surface at all, so
+    // both degrade to the plain leave. The emit follows the successful
+    // unregister: an "already left" reply must not re-announce the leave.
+    try {
+      await ctx.sessionTabHost?.emitChatLeave(identity.sessionID);
+    } catch (err) {
+      console.error(`[thatch] chat-leave emit failed: ${err instanceof Error ? err.message : err}`);
+    }
     return "[unregistered] this session left the chat directory.";
   },
 };

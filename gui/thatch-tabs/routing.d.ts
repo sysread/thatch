@@ -26,4 +26,13 @@ export function tabForSession(
   sessionId: string,
   serverId?: string,
 ): TabInfoLike | null;
+
+/** The event payload's sessionID, guarded: null when sessionless. */
+export function closeTarget(
+  data: { sessionID?: string } | null | undefined,
+  tabInfos: TabInfoLike[],
+  serverId: string | undefined,
+  resolveRoot: (sessionId: string) => string,
+): TabInfoLike | null;
+
 export function handlesEventType(type: string): boolean;

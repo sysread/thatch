@@ -19,16 +19,23 @@
  * object with type "object"; a literal object keeps this module
  * dependency-free. The registration is the server-to-TUI transport for
  * everything thatch pushes at the TUI (tab lifecycle plus toasts), so its
- * id says "tabs" only historically. One event has a consumer beyond the
+ * id says "tabs" only historically. Events with a consumer beyond the
  * TUI plugin's tab strip: the v2 pump (src/opencode/v2.ts) translates
  * tab-closed into the runtime's confirmed-death path (the
  * session_tab_close tool's only route to it), so that shape must change
- * jointly with all consumers (docs/dev/features/session-tabs.md).
- * exit-tab-closed is deliberately TUI-only: the wrap-up exit records the
- * session's watcher deaths synchronously before emitting
- * (src/runtime.ts), so the pump ignores it - a pump translation would run
- * the death path a second time and erase the durable death row the first
- * pass wrote. toast is TUI-only by nature (nobody else consumes it).
+ * jointly with all consumers (docs/dev/features/session-tabs.md), and the
+ * desktop GUI bridge (gui/thatch-tabs/) consumes tab-opened, tab-closed,
+ * exit-tab-closed, chat-leave, and the daemon's native session.deleted to
+ * keep its tab strip in step (a leave or deletion closes the GUI tab -
+ * Jeff's 2026-12-21 order). exit-tab-closed stays pump-untranslated: the
+ * wrap-up exit records the session's watcher deaths synchronously before
+ * emitting (src/runtime.ts), so a pump translation would run the death
+ * path a second time and erase the durable death row the first pass
+ * wrote. chat-leave is pump-untranslated too: an explicit chat unregister
+ * is a deliberate leave, not a death, so it must never reach the
+ * confirmed-death path; the TUI ignores it (the terminal strip's tab
+ * closes on the exit path's exit-tab-closed instead). toast is TUI-only
+ * by nature (nobody else consumes it).
  */
 
 import { realpathSync } from "node:fs";
@@ -39,6 +46,7 @@ export const SESSION_TAB_RPC_ID = "thatch-tabs";
 export const TAB_OPENED_EVENT = "tab-opened";
 export const TAB_CLOSED_EVENT = "tab-closed";
 export const EXIT_TAB_CLOSED_EVENT = "exit-tab-closed";
+export const CHAT_LEAVE_EVENT = "chat-leave";
 export const TOAST_EVENT = "toast";
 
 /** Full wire type of an emitted event, e.g. "rpc.thatch-tabs.tab-opened". */
@@ -48,8 +56,11 @@ export const tabOpenedEventType = `rpc.${SESSION_TAB_RPC_ID}.${TAB_OPENED_EVENT}
  *  heartbeat plan's confirmed-close consumer matches on this. */
 export const tabClosedEventType = `rpc.${SESSION_TAB_RPC_ID}.${TAB_CLOSED_EVENT}`;
 
-/** Full wire type of the wrap-up exit's TUI-only close event. */
+/** Full wire type of the wrap-up exit's close event. */
 export const exitTabClosedEventType = `rpc.${SESSION_TAB_RPC_ID}.${EXIT_TAB_CLOSED_EVENT}`;
+
+/** Full wire type of the explicit chat unregister's leave event. */
+export const chatLeaveEventType = `rpc.${SESSION_TAB_RPC_ID}.${CHAT_LEAVE_EVENT}`;
 
 /** Full wire type of the toast request event. */
 export const toastEventType = `rpc.${SESSION_TAB_RPC_ID}.${TOAST_EVENT}`;
@@ -95,7 +106,23 @@ export const SESSION_TAB_RPC = {
       },
     },
     [EXIT_TAB_CLOSED_EVENT]: {
-      // TUI-only (see the module header): carries just the tab to close.
+      // Carries just the tab to close. The pump never translates it (the
+      // exit's death bookkeeping stays single-pass); the TUI and the
+      // desktop bridge both close the tab.
+      schema: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" },
+        },
+        required: ["sessionID"],
+        additionalProperties: false,
+      },
+    },
+    [CHAT_LEAVE_EVENT]: {
+      // The chat_unregister tool's explicit leave. The pump and the TUI
+      // both ignore it (see the module header): the death bookkeeping must
+      // not run for a deliberate leave, and the terminal strip keeps its
+      // tab. The desktop bridge closes the session's GUI tab.
       schema: {
         type: "object",
         properties: {
@@ -245,6 +272,11 @@ export function isTabClosedEvent(type: string): boolean {
 /** The wrap-up exit's close filter: same TUI action, no pump translation. */
 export function isExitTabClosedEvent(type: string): boolean {
   return type === exitTabClosedEventType;
+}
+
+/** The explicit chat unregister's leave filter: TUI-ignored, desktop-closed. */
+export function isChatLeaveEvent(type: string): boolean {
+  return type === chatLeaveEventType;
 }
 
 /** The toast-request filter: TUI-only by nature. */
