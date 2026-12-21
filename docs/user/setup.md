@@ -417,6 +417,17 @@ instructions are deployed without requiring you to manually re-run
   `$XDG_CACHE_HOME/thatch/models` when `XDG_CACHE_HOME` is set),
   `$XDG_CACHE_HOME/thatch/models` elsewhere). Override with
   `THATCH_MODEL_CACHE`.
+- On Intel Macs (darwin/x64), semantic memory works automatically: the
+  embedding library's native (machine-code) add-on has no Intel Mac
+  build (an upstream packaging gap), so thatch substitutes an empty
+  stand-in for it at startup and the model runs on the WebAssembly
+  (wasm) runtime instead - the same behavior as on other Macs.
+- When the `thatch` CLI runs under node, embedding is unavailable on
+  every platform (the wasm runtime cannot load under node), and search
+  degrades to substring matching. The CLI picks node when node >= 22.13
+  is on PATH (and the installed package includes its bundled script),
+  and bun otherwise; the opencode plugin always runs thatch under bun,
+  where semantic memory works.
 - There is no web UI or dashboard. All interaction is through the
   agent's tool calls and the `thatch` CLI.
 - The MCP server is a long-lived process that keeps the embedding model

@@ -112,7 +112,148 @@ export function resetBackendForTests(): void {
   delete (globalThis as Record<symbol, unknown>)[ORT_SYMBOL];
 }
 
+/**
+ * True for the one platform whose onnxruntime-node package ships no native
+ * binding. onnxruntime-node installs on darwin/x64 (its package declares the
+ * darwin os with no cpu restriction) but publishes bin/napi-v6/ binaries only
+ * for darwin/arm64, linux/x64, linux/arm64, win32/x64, and win32/arm64, so the
+ * first import of the package throws "Cannot find module
+ * '../bin/napi-v6/darwin/x64/onnxruntime_binding.node'" there. Pure function
+ * of its arguments so tests can exercise any platform from any host.
+ */
+export function needsOnnxNodeStub(platform: string, arch: string): boolean {
+  return platform === "darwin" && arch === "x64";
+}
+
+/** Shape of the Bun plugin object the bun registrar hands to Bun.plugin. */
+export interface OnnxNodeStubPlugin {
+  name: string;
+  setup: (build: {
+    module: (
+      specifier: string,
+      factory: () => { exports: Record<string, never>; loader: string },
+    ) => void;
+  }) => void;
+}
+
+/**
+ * The Bun runtime plugin: intercepts the "onnxruntime-node" specifier with an
+ * empty module, so transformers' node build loads without the missing native
+ * binding. The stub is behaviorally inert - configureBackend's symbol pin
+ * makes transformers' native-addon fallback unreachable - it only prevents
+ * the static import itself from throwing. The empty default export is enough:
+ * transformers binds the namespace once and only reads it in the unpinned
+ * fallback branch it can never reach under the pin.
+ */
+export function onnxNodeStubPlugin(): OnnxNodeStubPlugin {
+  return {
+    name: "onnxruntime-node-stub",
+    setup: (build) => {
+      build.module("onnxruntime-node", () => ({ exports: {}, loader: "object" }));
+    },
+  };
+}
+
+/**
+ * Registers the stub with Bun's runtime module dispatcher. Caller injects
+ * `register` in tests; the default is the real Bun.plugin. Only called after
+ * the dispatcher picked the bun runtime, so no Bun-presence guard here.
+ */
+function bunPluginRegister(plugin: OnnxNodeStubPlugin): void {
+  Bun.plugin(plugin as Parameters<typeof Bun.plugin>[0]);
+}
+
+async function nodeModuleRegister(specifier: string, parentURL: string): Promise<void> {
+  const nodeModule = await import("node:module");
+  nodeModule.register(specifier, parentURL);
+}
+
+export function registerOnnxNodeStubBun(
+  register: (plugin: OnnxNodeStubPlugin) => void = bunPluginRegister,
+): void {
+  register(onnxNodeStubPlugin());
+}
+
+/**
+ * The node-side resolve hook, as source for a data: URL. A short-circuit
+ * resolve returning an empty ESM module keeps the missing .node file out of
+ * resolution entirely. Registered from an inlined data: URL rather than a
+ * file: the dist bundle inlines all first-party source into a single file, so
+ * no separate hooks file exists at runtime.
+ */
+const NODE_HOOKS_MODULE_SOURCE = `
+export async function resolve(specifier, context, nextResolve) {
+  if (specifier === "onnxruntime-node") {
+    return { shortCircuit: true, url: "data:text/javascript,export default {}" };
+  }
+  return nextResolve(specifier, context);
+}
+`;
+
+const NODE_HOOKS_MODULE_URL = `data:text/javascript,${encodeURIComponent(NODE_HOOKS_MODULE_SOURCE)}`;
+
+/**
+ * Registers the resolve hook with node's module customization hooks
+ * (module.register). Caller injects `registerModule` in tests; the default
+ * awaits the real node:module register. Hooks apply to imports made after
+ * registration, which holds because the transformers import is dynamic and
+ * happens later in the same factory. module.register() returns undefined at
+ * runtime, so ordering rests on empirical verification (probed on node
+ * 22.24.0 and 24.22.2), not a documented guarantee.
+ */
+export async function registerOnnxNodeStubNode(
+  registerModule: (specifier: string, parentURL: string) => Promise<void> | void = nodeModuleRegister,
+  parentURL: string = import.meta.url,
+): Promise<void> {
+  await registerModule(NODE_HOOKS_MODULE_URL, parentURL);
+}
+
+/**
+ * Dispatches the platform-gated stub registration before transformers' first
+ * import. On every platform except darwin/x64 this does nothing, which is the
+ * impact contract: healthy platforms keep today's path exactly. Memoized once
+ * per process like configureBackend (registration is process-global and
+ * permanent, so a second call could only re-register the same stub); use
+ * resetOnnxNodeStubForTests between test cases.
+ *
+ * `runtime` defaults from the global Bun object. It is a parameter because
+ * Bun is non-configurable on globalThis - tests cannot unset it, so they pass
+ * the runtime explicitly with fake registrars instead.
+ */
+let onnxNodeStubEnsured = false;
+
+export async function ensureOnnxNodeStub(
+  platform: string = process.platform,
+  arch: string = process.arch,
+  runtime: "bun" | "node" = typeof Bun !== "undefined" ? "bun" : "node",
+  registerBun: (plugin: OnnxNodeStubPlugin) => void = bunPluginRegister,
+  registerNode: (specifier: string, parentURL: string) => Promise<void> | void = nodeModuleRegister,
+): Promise<void> {
+  if (onnxNodeStubEnsured) return;
+  onnxNodeStubEnsured = true;
+  if (!needsOnnxNodeStub(platform, arch)) return;
+  if (runtime === "bun") {
+    registerBun(onnxNodeStubPlugin());
+  } else {
+    await registerNode(NODE_HOOKS_MODULE_URL, import.meta.url);
+  }
+}
+
+/**
+ * Test hook: clears the ensureOnnxNodeStub memo, mirroring
+ * resetBackendForTests. Registration is process-global and permanent; the
+ * shared test process must be able to reset the memo between cases.
+ */
+export function resetOnnxNodeStubForTests(): void {
+  onnxNodeStubEnsured = false;
+}
+
 const defaultPipelineFactory: PipelineFactory = async (modelName) => {
+  // On darwin/x64 transformers' static onnxruntime-node import would throw
+  // before anything below runs; register the stub specifier first (no-op on
+  // every other platform). Then pin the wasm runtime while transformers'
+  // module init can still see it.
+  await ensureOnnxNodeStub();
   await configureBackend();
   const { pipeline, env } = await import("@huggingface/transformers");
   // Redirect the model cache out of the (possibly read-only) package tree.
@@ -403,9 +544,10 @@ export const FAILING_MODEL_NAME = "fail";
  * throws, deterministically, with no network and no ONNX runtime. Test
  * tier, like MockEmbeddingModel: it lets the degraded paths (the CLI's
  * lexical-search fallback, clean-error exits) be exercised end to end
- * without simulating a real runtime failure. Under node >= 24 the real
- * failure this stands in for is onnxruntime-web's ESM wasm session, whose
- * blob: URL node's ESM loader rejects (ERR_UNSUPPORTED_ESM_URL_SCHEME) -
+ * without simulating a real runtime failure. Under node the real
+ * failure this stands in for is onnxruntime-web's ESM wasm session,
+ * whose blob: URL node's ESM loader rejects (ERR_UNSUPPORTED_ESM_URL_SCHEME;
+ * probed on node 22.22.2 and 24.22.2 - not a node >= 24 boundary) -
  * which is why the CLI callers must degrade instead of stack-dumping.
  */
 export class FailingEmbeddingModel implements EmbeddingModel {

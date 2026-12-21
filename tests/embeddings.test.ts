@@ -7,9 +7,15 @@ import {
   QUERY_PREFIX,
   configureBackend,
   createEmbeddingModel,
+  ensureOnnxNodeStub,
   mockEmbeddingVector,
   modelCacheDir,
+  needsOnnxNodeStub,
+  registerOnnxNodeStubBun,
+  registerOnnxNodeStubNode,
   resetBackendForTests,
+  resetOnnxNodeStubForTests,
+  type OnnxNodeStubPlugin,
   type PipelineFactory,
 } from "../src/embeddings";
 
@@ -545,5 +551,117 @@ describe("createEmbeddingModel", () => {
     const model = createEmbeddingModel("Xenova/bge-small-en-v1.5");
     expect(model.name).toBe("Xenova/bge-small-en-v1.5");
     expect(model.constructor).toBe(BgeEmbeddingModel);
+  });
+});
+
+describe("onnx-node stub (darwin/x64 fallback)", () => {
+  // The fake registrars fail loudly: any unexpected registration call in a
+  // test is a bug, not an assertion gap.
+  const failBun = () => {
+    throw new Error("bun registrar called where none was expected");
+  };
+  const failNode = () => {
+    throw new Error("node registrar called where none was expected");
+  };
+
+  test("needsOnnxNodeStub is true only for darwin/x64", () => {
+    const cases: Array<[string, string, boolean]> = [
+      ["darwin", "x64", true],
+      ["darwin", "arm64", false],
+      ["linux", "x64", false],
+      ["linux", "arm64", false],
+      ["win32", "x64", false],
+      ["win32", "arm64", false],
+    ];
+    for (const [platform, arch, expected] of cases) {
+      expect(needsOnnxNodeStub(platform, arch)).toBe(expected);
+    }
+  });
+
+  test("bun registrar hands the stub plugin to the injected registrar", () => {
+    let registered: OnnxNodeStubPlugin | undefined;
+    registerOnnxNodeStubBun((plugin) => {
+      registered = plugin;
+    });
+    expect(registered?.name).toBe("onnxruntime-node-stub");
+
+    // The plugin's setup must intercept exactly the onnxruntime-node
+    // specifier with an empty object module.
+    let intercepted: string | undefined;
+    registered!.setup({
+      module: (specifier, factory) => {
+        intercepted = specifier;
+        const mod = factory();
+        expect(mod.exports).toEqual({});
+        expect(mod.loader).toBe("object");
+      },
+    });
+    expect(intercepted).toBe("onnxruntime-node");
+  });
+
+  test("node registrar passes the data: URL hooks module and parent URL", async () => {
+    const calls: Array<[string, string]> = [];
+    await registerOnnxNodeStubNode(
+      async (specifier, parentURL) => {
+        calls.push([specifier, parentURL]);
+      },
+      "file:///parent/embeddings.ts",
+    );
+    expect(calls).toHaveLength(1);
+    const [specifier, parentURL] = calls[0];
+    expect(specifier).toMatch(/^data:text\/javascript,/);
+    expect(parentURL).toBe("file:///parent/embeddings.ts");
+
+    // The hooks source must short-circuit exactly the onnxruntime-node
+    // specifier and delegate everything else.
+    const source = decodeURIComponent(specifier.slice("data:text/javascript,".length));
+    expect(source).toContain('"onnxruntime-node"');
+    expect(source).toContain("shortCircuit");
+    expect(source).toContain("nextResolve");
+  });
+
+  test("ensureOnnxNodeStub dispatches to the bun registrar on the broken platform", async () => {
+    resetOnnxNodeStubForTests();
+    const registered: OnnxNodeStubPlugin[] = [];
+    await ensureOnnxNodeStub("darwin", "x64", "bun", (p) => registered.push(p), failNode);
+    expect(registered).toHaveLength(1);
+    expect(registered[0].name).toBe("onnxruntime-node-stub");
+  });
+
+  test("ensureOnnxNodeStub dispatches to the node registrar on the broken platform", async () => {
+    resetOnnxNodeStubForTests();
+    const calls: Array<[string, string]> = [];
+    await ensureOnnxNodeStub("darwin", "x64", "node", failBun, async (specifier, parentURL) => {
+      calls.push([specifier, parentURL]);
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toMatch(/^data:text\/javascript,/);
+  });
+
+  test("ensureOnnxNodeStub registers nothing on healthy platforms", async () => {
+    for (const [platform, arch] of [
+      ["darwin", "arm64"],
+      ["linux", "x64"],
+      ["linux", "arm64"],
+      ["win32", "x64"],
+      ["win32", "arm64"],
+    ]) {
+      resetOnnxNodeStubForTests();
+      await ensureOnnxNodeStub(platform, arch, "bun", failBun, failNode);
+    }
+  });
+
+  test("ensureOnnxNodeStub is memoized once per process until reset", async () => {
+    resetOnnxNodeStubForTests();
+    let count = 0;
+    const countBun = () => {
+      count += 1;
+    };
+    await ensureOnnxNodeStub("darwin", "x64", "bun", countBun, failNode);
+    await ensureOnnxNodeStub("darwin", "x64", "bun", countBun, failNode);
+    expect(count).toBe(1);
+    resetOnnxNodeStubForTests();
+    await ensureOnnxNodeStub("darwin", "x64", "bun", countBun, failNode);
+    expect(count).toBe(2);
   });
 });

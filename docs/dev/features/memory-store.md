@@ -82,6 +82,23 @@ The "global" store always exists — it is inserted at schema init (`INSERT OR I
   that removed backend). Wasm runs single-threaded and uses
   `device: "auto"` with an explicit `wasm` execution provider (the pin
   leaves transformers' device allowlist empty, so named devices throw).
+- darwin/x64 fallback: onnxruntime-node ships no native binding for Intel
+  Macs (an upstream packaging gap - it declares the darwin os with no cpu
+  restriction, so the package installs and then throws at first import),
+  and transformers' node build imports it unconditionally. Before the
+  transformers import, `ensureOnnxNodeStub()` gates on
+  `needsOnnxNodeStub(process.platform, process.arch)` and, only on
+  darwin/x64, intercepts the `onnxruntime-node` specifier with an empty
+  module: `Bun.plugin` (runtime `Bun.plugin` build.module) under bun,
+  a `module.register` resolve hook registered from an inlined data: URL
+  under node (a separate hooks file would not exist in the dist bundle).
+  The stub is inert under the pin - transformers reads the native addon
+  only in its unpinned fallback branch - it just keeps the static import
+  from throwing. Ordering matters: the stub must register before the
+  first transformers import, and `src/embeddings.ts:117` (inside
+  `defaultPipelineFactory`) is the package's only runtime import site.
+  Registration is process-global and permanent; the memo resets via
+  `resetOnnxNodeStubForTests()`.
 - Native-memory hygiene: each embed copies the vector out of the output
   tensor, then disposes the tensor; after 10 idle minutes the pipeline's
   ONNX sessions are released (an embed lazily re-loads). The plugin's
@@ -90,9 +107,10 @@ The "global" store always exists — it is inserted at schema init (`INSERT OR I
 
 ### The degraded-runtime boundary (model-load failure)
 
-Under node >= 24, onnxruntime-web's ESM build cannot load (its wasm
-session goes through a `blob:` URL the node ESM loader rejects), so the
-first embed on a tool path throws. The boundary treats ANY throw from an
+Under node (any version the launcher admits; probed on 22.22.2 and
+24.22.2), onnxruntime-web's ESM build cannot load its wasm session (it
+goes through a `blob:` URL the node ESM loader rejects), so the first
+embed on a tool path throws. The boundary treats ANY throw from an
 embedding call as the model being unavailable - no runtime sniffing.
 
 - WRITE tools (memory_remember, prediction_update, prediction_delete,
