@@ -1782,7 +1782,7 @@ export function chatEchoText(tool: string, args: Record<string, unknown>, output
   }
   if (tool === "thatch_chat_broadcast") {
     if (!output.startsWith("[broadcast]")) return null;
-    const parsed = output.match(/\[broadcast\] to (\d+) session/);
+    const parsed = output.match(/\[broadcast\] to (\d+) wakeable session/);
     const n = parsed?.[1] ?? "0";
     const body = typeof args.body === "string" ? args.body : "";
     return `${CHAT_ECHO_PREFIX}broadcast to ${n} session${n === "1" ? "" : "s"}: ${clip(body, 200)}`;

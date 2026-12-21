@@ -348,13 +348,16 @@ rows are skipped and reported unless they are OPEN (fresh heartbeat AND a
 tab open now, per the open-tab reader below): a fresh-but-tab-less
 session's wake can be swallowed without running a turn, so messaging it
 would spend a model turn on a delivery that likely never fires. STALE
-opencode rows split on the fan-out's resumability check (below): a
-session the host session db still knows is resumable and gets a queued
-row - no wake, the mail is there when its harness returns - while a
-session opencode has forgotten is dead and never reads the mail (the
-pre-check behavior skipped both, which permanently lost mail during
-crash and outage windows, diagnosed 2026-11-12). MCP sessions always
-receive (they read mail at their next prompt). Every skip is listed by
+opencode rows never receive on the agent path, and nothing is queued for
+them - not even a resumable one. A broadcast IS a wake event (Jeff's
+ruling, December 2026), so the audience is the wakeable set, and queued
+mail for a session that may never run again is exactly the days-later
+noise the filter removes. The resumability consult still runs on the CLI
+path only (the `--stale` flag; see "The CLI broadcast"). MCP sessions
+always receive (they read mail at their next prompt) and are stamped
+kind "mcp" on the result's recipients, so the tool report counts the
+wakeable (open-tab) rows and the mcp rows as two separate honest
+numbers - mcp mail is never counted as woken. Every skip is listed by
 name in the result's `skipped` field. The sender is excluded. It is a
 separate tool rather than a
 magic `chat_send` recipient because "send to all" changes the behavior
@@ -398,9 +401,17 @@ to override) - open TUI tabs reconnect but emit no events until typed
 into, so without the grace they would read stale while alive-idle and
 mail to them would not wake the tab. Sessions that emit activity
 graduate to permanent hosting; still-silent ones (closed tabs) age out
-at the grace and go stale. `isStale`
-(src/chat.ts) is the single staleness rule; `chatLiveness`, the `chat_send`
-note, and the broadcast skip all call it, so they cannot disagree.
+at the grace and go stale. The canonical "can this session be talked
+to" model is `chatLiveness` (src/chat.ts): an opencode row is WAKEABLE
+only at `open` (fresh heartbeat AND a tab open now), `recent` is alive
+but not reliably wakeable, `stale` is presumed gone - and MCP rows read
+mail at their next prompt BY DESIGN (`active`/`idle`; idle is their
+healthy state, not death). `isStale`
+(src/chat.ts) is the single staleness rule underneath it, and every
+surface - the roster render, the `chat_send` note, the broadcast
+fan-out's skip classes (which decompose the same two inputs for
+per-bucket reasons), and the report buckets - goes through these
+verdicts or their exact inputs, so they cannot disagree.
 
 ### The open-tab reader: OPEN vs RECENT
 
@@ -507,8 +518,10 @@ turn, and the CLI rows ride along in the same prompt, re-nudges
 included. No provider means no tab signal, which reads as "not open"
 (the roster's honesty rule): first deliveries still go out once, and
 re-nudges stay held. Agent-sent mail is otherwise untouched: direct
-`chat_send` and the agent `chat_broadcast` (whose fan-out requires an
-open tab for fresh rows) keep their wake semantics.
+`chat_send` keeps its wake semantics, and the agent `chat_broadcast`
+fan-out delivers only open-tab rows (the wakeable set), so its wake
+semantics and its count agree: dead rows are neither
+woken nor counted.
 
 The hard rate cap (default 6 per recipient per rolling hour) counts every
 wake prompt in the shared `chat_wakes` table, written at send time so a
@@ -703,9 +716,11 @@ report's out-of-scope bucket so the omission is visible.
 machinery owns delivery stamping. The wake nudge, when a delivery gets
 one, is user-voiced (`chatNotificationNudge`'s `fromUser` framing -
 the agent-mail "not user input" rule would be a lie here). The tool's
-`chat_broadcast` surface is unchanged - it always required an open tab
-and still consults and queues resumable stale rows - and cannot name
-its sender.
+`chat_broadcast` surface cannot name its sender, and its audience is
+stricter than the CLI's default: it delivers only open-tab opencode
+rows (the wakeable set - see the broadcast section above) plus mcp
+rows, and never queues stale rows; its report counts only the open-tab
+rows as woken and states the mcp deliveries separately.
 
 The CLI report is summarized, not per-recipient
 (`renderBroadcastReport()` in `src/chat.ts`): the open-tab recipients -

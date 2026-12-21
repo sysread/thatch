@@ -461,10 +461,34 @@ describe("chat delivery model in tool output", () => {
         { ...ctx, db: tabDb },
         { sessionID: "ses_bc_a", agent: "build" },
       );
-      expect(result).toContain("[broadcast] to 1 session");
-      expect(result).toContain("recipients: bill-a0001");
+      expect(result).toContain("[broadcast] to 1 wakeable session");
+      expect(result).toContain("wakeable recipients: bill-a0001");
       expect(result).toContain("skipped (stale or no open tab): ghost-a0001");
-      expect(result).toContain("Each recipient's session is nudged when idle");
+      expect(result).toContain("Each wakeable recipient's session is nudged when idle");
+    } finally {
+      tabDb.close();
+    }
+  });
+
+  test("chat_broadcast reports zero wakeable recipients honestly and counts mcp rows separately", async () => {
+    ctx.db.registerChatSession("ses_bc_s", ctx.defaultStore, null, "opencode", "sender");
+    ctx.db.registerChatSession("ses_bc_m", ctx.defaultStore, null, "opencode", "mickey");
+    ctx.db.registerChatSession("ses_bc_n", ctx.defaultStore, null, "opencode", "nobody");
+    new Database(dbPath).run("UPDATE chat_sessions SET host_kind = 'mcp' WHERE session_id = 'ses_bc_m'");
+    // No opencode tab is open anywhere: the wakeable set is empty, and
+    // the report must say so instead of counting the mcp delivery as a
+    // wake.
+    const tabDb = new ThatchDB(dbPath, { chatOpenTabs: () => new Set() });
+    try {
+      const result = await findChatTool("chat_broadcast").execute(
+        { body: "anyone awake?" },
+        { ...ctx, db: tabDb },
+        { sessionID: "ses_bc_s", agent: "build" },
+      );
+      expect(result).toContain("[broadcast] to 0 wakeable sessions");
+      expect(result).toContain("(none - no open-tab opencode sessions, so nothing was woken)");
+      expect(result).toContain("delivered to 1 mcp session (read at next prompt, not woken): mickey-a0001");
+      expect(result).toContain("skipped (stale or no open tab): nobody-a0001");
     } finally {
       tabDb.close();
     }

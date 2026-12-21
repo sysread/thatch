@@ -398,7 +398,9 @@ describe("ChatStore via ThatchDB", () => {
     if (!result.ok) return;
     expect(result.recipients.map((r) => r.name).sort()).toEqual(["bob-a0001", "carol-a0001"]);
     expect(result.skipped.map((s) => s.name)).toEqual(["ghost-a0001"]);
-    expect(result.skipped[0].reason).toBe("stale");
+    // The agent path never queues stale rows (a broadcast IS a wake
+    // event), so the stale row carries the default-audience reason.
+    expect(result.skipped[0].reason).toBe("stale (default)");
     expect(result.skipped[0].project).toBe("p");
     // Every recipient got its own inbox row.
     expect(db.unreadChatCount("ses_b")).toBe(1);
@@ -460,6 +462,44 @@ describe("ChatStore via ThatchDB", () => {
     } finally {
       noSignal.close();
     }
+  });
+
+  test("broadcast stamps recipients with their delivery class: open vs mcp", () => {
+    reg("ses_a", "alice");
+    reg("ses_b", "bob");
+    reg("ses_m", "mickey");
+    raw.run("UPDATE chat_sessions SET host_kind = 'mcp' WHERE session_id = 'ses_m'");
+    openTabsFixture = new Set(["ses_b"]);
+    const result = db.broadcastChatMessage("ses_a", "kind check");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // The kind is stamped at write time from the same liveness inputs
+    // the write used, so the report's two numbers cannot disagree with
+    // the deliveries.
+    expect(result.recipients.sort((x, y) => x.name.localeCompare(y.name))).toEqual([
+      { name: "bob-a0001", project: "p", kind: "open" },
+      { name: "mickey-a0001", project: "p", kind: "mcp" },
+    ]);
+  });
+
+  test("the project filter composes with the wakeable-set filter: only open in-project rows deliver", () => {
+    reg("ses_a", "alice", "acme/one");
+    reg("ses_b", "bob", "acme/one");
+    reg("ses_c", "carol", "acme/one");
+    reg("ses_d", "dave", "acme/two");
+    reg("ses_m", "mickey", "acme/one");
+    raw.run("UPDATE chat_sessions SET host_kind = 'mcp' WHERE session_id = 'ses_m'");
+    // bob is open (in scope, delivered); carol is fresh without a tab
+    // (in scope, skipped); dave is open but out of scope (filtered, not
+    // skipped); mickey is mcp in scope (delivered, kind mcp).
+    openTabsFixture = new Set(["ses_b", "ses_d"]);
+    const result = db.broadcastChatMessage("ses_a", "scoped wake", ["acme/one"]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.recipients.map((r) => r.name).sort()).toEqual(["bob-a0001", "mickey-a0001"]);
+    expect(result.skipped.map((s) => s.name)).toEqual(["carol-a0001"]);
+    expect(result.outOfScope.map((o) => o.name)).toEqual(["dave-a0001"]);
+    expect(db.unreadChatCount("ses_d")).toBe(0);
   });
 
   test("broadcastFromUser delivers from the sentinel sender without registration", () => {
@@ -608,15 +648,20 @@ describe("ChatStore via ThatchDB", () => {
       expect(queued.length).toBe(1);
       expect(queued[0].delivered_at).toBeNull();
       expect(queued[0].read_at).toBeNull();
-      // The agent tool path queues resumable stale rows too, and runs
-      // the consult without any flag: its shipped audience is unchanged.
+      // The agent tool path NEVER queues stale rows: a broadcast IS a
+      // wake event (Jeff's ruling, December 2026), so its audience is
+      // open-tab rows only and the resumability consult does not even
+      // run - both stale rows skip with the default-audience reason.
       consulted = [];
       const tool = withCheck.broadcastChatMessage("ses_a", "agent words");
       expect(tool.ok).toBe(true);
       if (!tool.ok) return;
-      expect(consulted.slice().sort()).toEqual(["ses_d", "ses_r"]);
-      expect(tool.recipients.map((r) => r.name)).toEqual(["returns-a0001"]);
-      expect(tool.skipped.map((s) => s.name)).toEqual(["dead-a0001"]);
+      expect(consulted).toEqual([]);
+      expect(tool.recipients).toEqual([]);
+      expect(tool.skipped.map((s) => s.name).sort()).toEqual(["dead-a0001", "returns-a0001"]);
+      expect(tool.skipped.every((s) => s.reason === "stale (default)")).toBe(true);
+      expect(withCheck.unreadChatCount("ses_r")).toBe(1); // the CLI queued row stands
+      expect(raw.query("SELECT COUNT(*) AS n FROM chat_messages WHERE to_session IN ('ses_r', 'ses_d')").get() as any).toEqual({ n: 1 });
     } finally {
       withCheck.close();
     }

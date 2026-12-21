@@ -423,12 +423,12 @@ describe("chat transcript echo text", () => {
   });
 
   test("broadcast echoes the fan-out count with a clipped body", () => {
-    const out = "[broadcast] to 3 sessions\nrecipients: bob, carol, dave\n\nEach recipient's session is nudged when idle.";
+    const out = "[broadcast] to 3 wakeable sessions\nwakeable recipients: bob, carol, dave\n\nEach wakeable recipient's session is nudged when idle.";
     expect(chatEchoText("thatch_chat_broadcast", { body: "rise up" }, out))
       .toBe("[chat] broadcast to 3 sessions: rise up");
     // Singular count parses too; a [broadcast]-prefixed output with an
     // unparseable count degrades to zero rather than echoing a wrong count.
-    expect(chatEchoText("thatch_chat_broadcast", { body: "hi" }, "[broadcast] to 1 session\nrecipients: bob"))
+    expect(chatEchoText("thatch_chat_broadcast", { body: "hi" }, "[broadcast] to 1 wakeable session\nwakeable recipients: bob"))
       .toBe("[chat] broadcast to 1 session: hi");
     expect(chatEchoText("thatch_chat_broadcast", { body: "hi" }, "[broadcast] to many sessions"))
       .toBe("[chat] broadcast to 0 sessions: hi");

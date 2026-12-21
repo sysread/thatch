@@ -68,11 +68,11 @@ explicitly with `thatch_chat_register` (no arguments) - useful after
   characters ("[clipped: showing 2000 of 2047 characters]"); page through
   the rest with the `message` and `offset` arguments (each drain line
   carries the message id). Paging never marks anything read
-- `thatch_chat_broadcast` delivers one message to every other live
-  registered session that has a tab open, plus every MCP session and
-  every stale session that can still be resumed (its mail is queued for
-  its next run; a long body is split per recipient, exactly like a
-  split `chat_send`)
+- `thatch_chat_broadcast` delivers one message to every other wakeable
+  session: opencode sessions with a tab open right now (woken
+  immediately), plus every MCP session (which reads the message at its
+  next prompt). A long body is split per recipient, exactly like a split
+  `chat_send`. The report counts only the open-tab sessions as woken
 - `thatch_chat_unregister` leaves the directory
 
 When mail arrives for an idle session, thatch wakes it with a notification -
@@ -98,15 +98,21 @@ delay.
 
 Broadcasts are for announcements and open questions ("which of you is
 working on the payments code?", "main just moved, rebase if you are based
-on it"). Every OPEN session gets the message and spends a model turn on it,
-so broadcast sparingly - for anything with a known audience, `chat_send` is
-the polite tool. A fresh-but-tab-less session (a closed tab, or a headless
+on it"). A broadcast is a wake event: it reaches, and counts, only the
+sessions that can actually be woken - opencode sessions with a tab open
+right now. Every wakeable session spends a model turn on it, so broadcast
+sparingly - for anything with a known audience, `chat_send` is the polite
+tool. A fresh-but-tab-less session (a closed tab, or a headless
 subordinate) is skipped and reported by name: it is not reliably wakeable,
 so messaging it would spend a turn on a delivery that likely never runs.
-A stale session is checked against the opencode session database: one that
-can still be resumed gets the message queued in its inbox for its next
-run, and one that is gone is skipped. With opencode tabs disabled, thatch
-cannot tell who has a tab, so broadcasts reach only MCP sessions - never
+A stale session is skipped too, and nothing is queued for it: its harness
+has stopped, so it cannot be woken (to leave mail for a stopped session,
+use `chat_send` instead). MCP sessions read the message at their next
+prompt - the report lists them separately and never counts them as woken.
+A broadcast with no open-tab recipient says so honestly ("to 0 wakeable
+sessions") instead of pretending the mail reached anyone. With opencode
+tabs disabled, thatch cannot tell who has a tab, so broadcasts reach only
+MCP sessions - never
 a false fan-out. Sub-agent sessions (opencode
 Task-tool reviewers and other spawned children) are skipped under every
 flag and reported as "sub-agent": they have no chat tools, so they could
@@ -269,7 +275,11 @@ without shows as `recent`. `recent` covers finished-but-recently-active
 conversations, closed tabs, and daemon-resident sessions that never had a
 window (subordinates) - the harness is alive, but presence is unknown.
 With tabs disabled (or no opencode state on the machine) every fresh row
-shows as `recent`: an unknown tab state never reads as open.
+shows as `recent`: an unknown tab state never reads as open. Claude Code
+and Cursor sessions are turn-driven: they show as `active` or `idle`
+either way, because idle-between-prompts is their healthy state - they
+read mail at their next prompt, so they are reachable by design, never
+"woken".
 
 Messages to a stale session wait in its inbox unread - a session whose
 host process is gone never reads them on its own; only one the opencode

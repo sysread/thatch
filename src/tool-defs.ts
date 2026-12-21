@@ -3199,7 +3199,7 @@ const watchCancelDef: ToolDef = {
  * The success-output strings these tools emit are parse targets for
  * chatEchoText in src/prompts.ts, which builds the transcript echo: the
  * "[registered] NAME" and "[sent] to NAME (session-id prefix)" shapes, the
- * "[broadcast] to N session[s]" fan-out header, and the exact
+ * "[broadcast] to N wakeable session[s]" fan-out header, and the exact
  * "Inbox empty." sentinel that suppresses the read echo. Reformat them in
  * the same change as chatEchoText and the tests that pin these shapes
  * (the echo describe in tests/chat-echo.test.ts and the echo-delivery
@@ -3712,14 +3712,14 @@ const chatBroadcastDef: ToolDef = {
     "Broadcast one message to every other registered session on this " +
     "machine at once - for announcements and open questions (\"which of " +
     "you is working on X?\", \"main just moved, rebase if you are based on " +
-    "it\"). A fresh opencode session without an open tab is skipped and " +
-    "reported: its wake is not reliably deliverable without a tab. A " +
-    "stale opencode session is checked against the opencode session " +
-    "database: one that can still be resumed gets the message queued in " +
-    "its inbox for its next run, and one that no longer exists is " +
-    "skipped. MCP sessions receive it at their next prompt. Each " +
-    "recipient is woken like any chat message, so broadcast sparingly: " +
-    "every open session spends a model turn on it.",
+    "it\"). A broadcast is a wake event: it delivers to, and counts, only " +
+    "open-tab opencode sessions (woken immediately). A fresh opencode " +
+    "session without an open tab is skipped: its wake is not reliably " +
+    "deliverable without a tab. A stale opencode session is skipped in " +
+    "every case - nothing is queued for a harness that has stopped. MCP " +
+    "sessions receive it at their next prompt (reported separately, not " +
+    "counted as woken). Broadcast sparingly: every wakeable session " +
+    "spends a model turn on it.",
   args: {
     body: z.string().describe(
       `Message body, delivered to every other registered session. Bodies over ${CHAT_SPLIT_PART_LEN} characters ` +
@@ -3737,10 +3737,17 @@ const chatBroadcastDef: ToolDef = {
     if (!identity.ok) return identity.error;
     const result = ctx.db.broadcastChatMessage(identity.sessionID, args.body as string, args.projects as string[] | undefined);
     if (!result.ok) return `Not sent: ${result.error}`;
+    // Two audiences, two honest numbers: the wakeable count covers only
+    // open-tab opencode rows (the sessions actually woken), and MCP rows
+    // are reported separately - they read at their next prompt and are
+    // never counted as woken.
+    const wakeable = result.recipients.filter((r) => r.kind === "open");
+    const mcp = result.recipients.filter((r) => r.kind === "mcp");
     const lines = [
-      `[broadcast] to ${result.recipients.length} session${result.recipients.length === 1 ? "" : "s"}`,
-      `recipients: ${result.recipients.length > 0 ? result.recipients.map((r) => r.name).join(", ") : "(none)"}`,
+      `[broadcast] to ${wakeable.length} wakeable session${wakeable.length === 1 ? "" : "s"}`,
+      `wakeable recipients: ${wakeable.length > 0 ? wakeable.map((r) => r.name).join(", ") : "(none - no open-tab opencode sessions, so nothing was woken)"}`,
     ];
+    if (mcp.length > 0) lines.push(`delivered to ${mcp.length} mcp session${mcp.length === 1 ? "" : "s"} (read at next prompt, not woken): ${mcp.map((r) => r.name).join(", ")}`);
     if (result.parts > 1) lines.push(`sent as ${result.parts} parts per recipient (the body exceeded ${CHAT_SPLIT_PART_LEN} characters and was auto-split)`);
     if (result.skipped.length > 0) {
       // "sub-agent" skips are not stale/tab artifacts - name the class so
@@ -3754,8 +3761,8 @@ const chatBroadcastDef: ToolDef = {
     if (result.deduped > 0) lines.push(`duplicate suppressed: an identical broadcast sent moments ago is still UNREAD at ${result.deduped} recipient${result.deduped === 1 ? "" : "s"} - the original delivery stands; the same body delivers again to a recipient once they have read it`);
     return (
       lines.join("\n") +
-      `\n\nEach recipient's session is nudged when idle, exactly like a ` +
-      `direct chat_send. Broadcast sparingly - every live session pays a ` +
+      `\n\nEach wakeable recipient's session is nudged when idle, exactly like a ` +
+      `direct chat_send. Broadcast sparingly - every wakeable session pays a ` +
       `model turn for it.`
     );
   },

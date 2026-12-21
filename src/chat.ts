@@ -759,6 +759,14 @@ export interface BroadcastRecipient {
   project: string | null;
 }
 
+/** A row the fan-out DELIVERED to, with the delivery class stamped at
+ *  write time from the same liveness inputs the write used: "open" (a
+ *  wakeable opencode row - the only rows the wakeable count covers) or
+ *  "mcp" (reads its mail at the next prompt). */
+export interface BroadcastDelivery extends BroadcastRecipient {
+  kind: "open" | "mcp";
+}
+
 /** A row the fan-out did NOT deliver to, with the reason it was left
  *  out: "stale" (host process gone and opencode has forgotten the
  *  session), "no open tab" (wake not reliably deliverable; only
@@ -766,10 +774,11 @@ export interface BroadcastRecipient {
  *  (parented Task-tool child - no chat tool surface, can never drain
  *  an inbox), "closed tab" (fresh row with no open tab, excluded by
  *  the CLI's default audience), or "stale (default)" (stale row
- *  excluded by the CLI's default audience - the resumability consult
- *  did not even run). The two default-audience reasons are gating,
- *  not delivery failures, so the report renders them as aggregate
- *  flag-hint lines instead of per-project counts. */
+ *  excluded by the default audience - always on the agent path, and on
+ *  the CLI path the resumability consult did not even run). The two
+ *  default-audience reasons are gating, not delivery failures, so the
+ *  report renders them as aggregate flag-hint lines instead of
+ *  per-project counts. */
 export interface BroadcastSkip extends BroadcastRecipient {
   reason: "stale" | "no open tab" | "sub-agent" | "closed tab" | "stale (default)";
 }
@@ -780,7 +789,7 @@ export interface BroadcastResult {
    *  sanitized user label) - so the CLI can echo it without re-running
    *  the sanitizer. */
   senderName: string;
-  recipients: BroadcastRecipient[];
+  recipients: BroadcastDelivery[];
   skipped: BroadcastSkip[];
   /** Registered rows outside the caller's project filter, including rows
    *  with no project. Populated only when a filter was given; the tool
@@ -1377,26 +1386,27 @@ export class ChatStore {
   }
 
   /**
-   * Posts a message to every other registered session at once. Opencode
-   * rows are skipped unless they are OPEN - a fresh heartbeat AND a tab
-   * open right now - with one exception: a STALE row whose session the
-   * host session database still knows (the resumability check) is
-   * resumable, so it receives a queued inbox row it reads when its
-   * harness returns (diagnosed 2026-11-12: skipping stale rows outright
-   * permanently lost mail during crash and outage windows). The skip
-   * classes stay honest: a STALE row opencode has forgotten is dead -
-   * its host process stopped heartbeat-ing and will never read the mail
-   * - and a RECENT row (fresh heartbeat, no open tab) is not reliably
-   * wakeable - the wake can be swallowed without a tab to receive it, so
-   * the fan-out would spend a model turn on a delivery that likely never
-   * runs. MCP rows always receive (they read mail at their next prompt).
-   * Every skip is listed by name in `skipped` so the caller can see who
-   * was left out and why. Each recipient gets its own inbox row per
-   * part, so the existing wake machinery (grouping, gating, rate cap)
-   * treats the broadcast as ordinary per-recipient mail. An oversized
-   * body is auto-split (splitChatBody) and every recipient gets every
-   * part inside the same single transaction; `parts` reports how many
-   * rows each recipient received.
+   * Posts a message to every other registered session at once. A
+   * broadcast IS a wake event (Jeff's ruling, December 2026), so the
+   * audience is the wakeable set: opencode rows deliver only when OPEN -
+   * a fresh heartbeat AND a tab open right now - and the recipient count
+   * covers only those rows. A RECENT row (fresh heartbeat, no open tab)
+   * is not reliably wakeable - the wake can be swallowed without a tab
+   * to receive it, so the fan-out would spend a model turn on a delivery
+   * that likely never runs - and a STALE row's harness has stopped, so
+   * nothing is queued for it either (not even a resumable one: queued
+   * mail for a session that may never run again is exactly the
+   * days-later noise this filter exists to prevent). MCP rows keep
+   * their delivery - they read mail at their next prompt, so no wake is
+   * swallowed - and are stamped kind "mcp" so the report can count them
+   * separately from the wakeable set. Every skip is listed by name in
+   * `skipped` so the caller can see who was left out and why. Each
+   * recipient gets its own inbox row per part, so the existing wake
+   * machinery (grouping, gating, rate cap) treats the broadcast as
+   * ordinary per-recipient mail. An oversized body is auto-split
+   * (splitChatBody) and every recipient gets every part inside the same
+   * single transaction; `parts` reports how many rows each recipient
+   * received.
    */
   broadcast(
     fromSession: string,
@@ -1409,7 +1419,7 @@ export class ChatStore {
     return this.#fanOut(
       { sessionID: fromSession, name: sender.name },
       body,
-      { openTabs, requireOpen: true, includeStale: true, ...(projects && projects.length > 0 ? { projects } : {}) },
+      { openTabs, requireOpen: true, ...(projects && projects.length > 0 ? { projects } : {}) },
     );
   }
 
@@ -1478,17 +1488,23 @@ export class ChatStore {
 
   /**
    * The shared fan-out core behind broadcast() (registered senders,
-   * open-tab requirement on) and broadcastFromUser() (sentinel sender,
-   * open-tab requirement off): one acceptance ceiling, one split, ONE
-   * transaction, per-recipient dedupe, and the skip classes. Stale
-   * opencode rows split on the constructor's resumability check: a
-   * session the host session database still knows is resumable and
-   * receives a queued row (no wake - the mail is there when its harness
-   * returns), while a session opencode has forgotten is dead and is
-   * skipped. The project filter runs FIRST so out-of-scope rows never
-   * appear in `skipped` - the caller asked to narrow the audience, not
-   * to hear about everyone it excluded. Recipients/skips carry the
-   * row's project so a caller can render per-project delivery lines.
+   * wakeable-set audience) and broadcastFromUser() (sentinel sender,
+   * flag-gated audience): one acceptance ceiling, one split, ONE
+   * transaction, per-recipient dedupe, and the skip classes. The agent
+   * path (requireOpen) delivers only OPEN opencode rows - a broadcast
+   * IS a wake event (Jeff's ruling, December 2026), so RECENT rows
+   * (wake not reliably deliverable) and STALE rows (harness stopped;
+   * nothing queued, not even resumable ones) never receive, and the
+   * wakeable count covers open rows only. Stale opencode rows split on
+   * the constructor's resumability check ONLY on the CLI path
+   * (includeStale, the --stale flag): a session the host session
+   * database still knows is resumable and receives a queued row (no
+   * wake - the mail is there when its harness returns), while a
+   * session opencode has forgotten is dead and is skipped. The project
+   * filter runs FIRST so out-of-scope rows never appear in `skipped` -
+   * the caller asked to narrow the audience, not to hear about everyone
+   * it excluded. Recipients/skips carry the row's project so a caller
+   * can render per-project delivery lines.
    */
   #fanOut(
     sender: { sessionID: string; name: string },
@@ -1517,7 +1533,7 @@ export class ChatStore {
     const includeClosed = opts.includeClosed ?? false;
     const includeStale = opts.includeStale ?? false;
     const projects = opts.projects;
-    const recipients: BroadcastRecipient[] = [];
+    const recipients: BroadcastDelivery[] = [];
     const skipped: BroadcastSkip[] = [];
     const outOfScope: BroadcastRecipient[] = [];
     let deduped = 0;
@@ -1576,24 +1592,21 @@ export class ChatStore {
           continue;
         }
         // Skip classes for opencode rows. PARENTED rows (Task-tool
-        // sub-agents) skip first - see the check below. The CLI's default
-        // audience is
-        // ACTIVE only (Jeff's 2026-11-16 ruling: a Monday broadcast hit
-        // 264 of 398 sessions, most of them dead or tab-closed), so the
-        // two non-active classes are gated: STALE rows are excluded
-        // wholesale unless the caller included them, and a fresh row
-        // with no open tab is excluded unless --closed did. The gated
-        // exclusions carry their own skip reasons so the report can
-        // name the flag that includes each bucket. When the stale class
-        // IS included it splits on the resumability scan - a session
-        // the host db still knows receives a queued row (no wake; it
-        // reads the mail when its harness returns), a session opencode
-        // has forgotten is dead and never reads the mail. When the
-        // caller requires an open tab (the agent tool path), a fresh
-        // row without one is skipped - the wake is not guaranteed to
-        // run a turn. An mcp row between turns reads its mail at the
-        // next prompt, so it always receives - even a stale one, whose
-        // mail-check still fires at its next prompt.
+        // sub-agents) skip first - see the check below. The agent path
+        // (requireOpen) delivers OPEN rows only: a broadcast IS a wake
+        // event (Jeff's ruling, December 2026), so a fresh row without a
+        // tab is skipped - the wake is not guaranteed to run a turn -
+        // and a STALE row is skipped in every case (the CLI's default
+        // audience and the agent path agree here; --stale is the one
+        // door back in, and it is the CLI's). The gated exclusions carry
+        // their own skip reasons so the report can name the flag that
+        // includes each bucket. When the stale class IS included it
+        // splits on the resumability scan - a session the host db still
+        // knows receives a queued row (no wake; it reads the mail when
+        // its harness returns), a session opencode has forgotten is dead
+        // and never reads the mail. An mcp row between turns reads its
+        // mail at the next prompt, so it always receives - even a stale
+        // one, whose mail-check still fires at its next prompt.
         if (row.host_kind === "opencode") {
           // Parented sub-agent check BEFORE the stale/fresh split: a
           // Task-tool child has no chat tool surface, so it can never
@@ -1632,7 +1645,7 @@ export class ChatStore {
         // delivers again.
         if (this.#isRecentDuplicate(sender.sessionID, row.session_id, parts, 1)) {
           deduped++;
-          recipients.push({ name: row.name, project: row.project });
+          recipients.push({ name: row.name, project: row.project, kind: row.host_kind === "mcp" ? "mcp" : "open" });
           continue;
         }
         for (const part of parts) {
@@ -1646,7 +1659,7 @@ export class ChatStore {
             [sender.sessionID, row.session_id, part, nowIso(), sender.name, row.name],
           );
         }
-        recipients.push({ name: row.name, project: row.project });
+        recipients.push({ name: row.name, project: row.project, kind: row.host_kind === "mcp" ? "mcp" : "open" });
       }
     })();
     return { ok: true, senderName: sender.name, recipients, skipped, outOfScope, deduped, parts: parts.length };
