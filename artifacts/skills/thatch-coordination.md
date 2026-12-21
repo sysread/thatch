@@ -130,14 +130,38 @@ wishes and record the decision in the task list.
 
 ## Cleanup
 
-A finished subordinate's tab closes with `thatch_session_tab_close` (pass
-the subordinate's chat name) once its work is verified — tab-level only:
-the session survives and the user can reopen it. If a still-active
-subordinate's tab disappears (opencode reaps tabs by age), restore it with
-`thatch_session_tab_open` (chat name or session id) instead of spawning a
-replacement. If a subordinate strands
-an empty or stuck session, tell the user which session id to delete — you
-cannot delete sessions yourself.
+The tab strip is the user's picture of work in flight. When a session's
+task is done, its tab goes with it, and a tab's title reflects the
+session's current state — retitle it when the task changes, when the work
+wraps up, and when you put the session on hold or pick it back up. When
+stray tabs show up — tabs left over from prior sessions, or a tab that
+should have been closed but wasn't — close them all in one pass
+immediately, rather than leaving the user to wonder which forgotten task
+a tab represents.
+
+A finished subordinate closes out in a fixed order — its own cleanup
+first, the tab close last:
+
+1. The subordinate consolidates its branch-scoped memories into one
+   archived record, then unregisters from chat.
+2. Verify: `chat_list` no longer lists the subordinate, and the record is
+   archived.
+3. Close the tab with `thatch_session_tab_close`, passing the session id
+   from your task-list entry — the chat name stops resolving once the
+   session unregisters.
+4. Finally, remove its worktree, after checking it for in-flight
+   uncommitted work.
+
+The order exists because a closed tab silently swallows chat wakes —
+messages sent to the session stop reaching it — so every step that needs
+the subordinate's cooperation happens before the close.
+
+The close is tab-level only: the session survives and the user can reopen
+it. If a still-active subordinate's tab disappears (opencode auto-closes
+tabs after a while), restore it with `thatch_session_tab_open` (chat name
+or session id) instead of spawning a replacement subordinate. If a
+subordinate leaves behind an empty or stuck session, tell the user which
+session id to delete — you cannot delete sessions yourself.
 
 Before you declare the supervision period over, delete the wake
 automation with `automation.delete` (see "The wake automation" above). A
