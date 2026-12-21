@@ -5,16 +5,19 @@ import { join } from "node:path";
 
 /**
  * The runtime launchers (bin/mcp -> bin/thatch) pick the runtime by
- * PROBED capability, not by PATH name (docs/plans/node-sqlite-driver.md,
- * D12). The stub set pins the whole decision matrix:
+ * HARNESS PREFERENCE with a capability gate (the daemon-rethink plan,
+ * D9). The stub set pins the whole decision matrix:
  *
- * - a capable node (its `node -e 'require("node:sqlite")'` probe exits 0)
- *   plus the prepack-bundled dist -> node runs dist/thatch.js;
+ * - opencode markers (OPENCODE / OPENCODE_SESSION_ID) -> bun first (the
+ *   native runtime), falling back to a probed node + dist;
+ * - claude/cursor markers (CLAUDECODE / CLAUDE_PROJECT_DIR /
+ *   CURSOR_PROJECT_DIR) or no marker -> node first (a capable node via
+ *   the `node -e 'require("node:sqlite")'` probe plus the prepack-bundled
+ *   dist), falling back to bun;
  * - a flagged-band node (22.5-22.12: the probe exits 1) -> treated as
  *   absent, the next row runs;
  * - a capable node WITHOUT dist (the Nix fileset ships none) -> the bun
  *   row, so the dist-existence test keeps the nix install alive;
- * - a bun on PATH -> runs the TypeScript source (bin/thatch.ts);
  * - nothing -> a loud failure naming the missing prerequisites.
  *
  * Claude Code spawns the launcher directly with a sanitized env, so the
@@ -70,8 +73,8 @@ function run(root: string, path: string, env: Record<string, string> = {}) {
   });
 }
 
-describe("bin/mcp picks the runtime by capability", () => {
-  test("a capable node with dist runs the bundled dist", () => {
+describe("bin/mcp picks the runtime by harness preference (D9)", () => {
+  test("a capable node with dist runs the bundled dist (claude/cursor/unknown: node is native)", () => {
     const tree = makeTree({ withDist: true });
     trees.push(tree);
     const stubDir = join(tree, "path-node");
@@ -80,6 +83,56 @@ describe("bin/mcp picks the runtime by capability", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout.toString()).toMatch(/node \S+dist\/thatch\.js/);
     expect(result.stdout.toString()).toContain("mcp --bundled");
+  });
+
+  test("opencode flips the order: bun first (its native runtime), even with a capable node + dist", () => {
+    const tree = makeTree({ withDist: true });
+    trees.push(tree);
+    const stubDir = join(tree, "path-node");
+    makeNodeStub(stubDir, 0);
+    const bunDir = join(tree, "path-bun");
+    makeBunStub(bunDir);
+    const result = run(tree, `${stubDir}:${bunDir}:/bin:/usr/bin`, { OPENCODE: "1" });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain("path-bun");
+    expect(result.stdout.toString()).toContain("bin/thatch.ts");
+  });
+
+  test("a claude marker keeps the node-first order (claude is node-native)", () => {
+    const tree = makeTree({ withDist: true });
+    trees.push(tree);
+    const stubDir = join(tree, "path-node");
+    makeNodeStub(stubDir, 0);
+    const bunDir = join(tree, "path-bun");
+    makeBunStub(bunDir);
+    const result = run(tree, `${stubDir}:${bunDir}:/bin:/usr/bin`, { CLAUDECODE: "1", CLAUDE_PROJECT_DIR: "/tmp/x" });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toMatch(/node \S+dist\/thatch\.js/);
+  });
+
+  test("an opencode harness with a BROKEN bun (fails --version) falls back to node + dist", () => {
+    const tree = makeTree({ withDist: true });
+    trees.push(tree);
+    const stubDir = join(tree, "path-node");
+    makeNodeStub(stubDir, 0);
+    const bunDir = join(tree, "path-bun");
+    mkdirSync(bunDir, { recursive: true });
+    // A bun that exists but cannot run: the probe must fall through.
+    writeFileSync(join(bunDir, "bun"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(bunDir, "bun"), 0o755);
+    const result = run(tree, `${stubDir}:${bunDir}:/bin:/usr/bin`, { OPENCODE: "1" });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toMatch(/node \S+dist\/thatch\.js/);
+  });
+
+  test("an opencode harness with NO bun falls back to a capable node + dist", () => {
+    const tree = makeTree({ withDist: true });
+    trees.push(tree);
+    const stubDir = join(tree, "path-node");
+    makeNodeStub(stubDir, 0);
+    const result = run(tree, `${stubDir}:/bin:/usr/bin`, { OPENCODE_SESSION_ID: "ses_x" });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toMatch(/node \S+dist\/thatch\.js/);
   });
 
   test("a flagged-band node (the probe fails) is treated as absent", () => {

@@ -4,7 +4,8 @@
  * bodies are the same dispatch logic, with the shared DB and store
  * resolution arriving in CliContext instead of module scope.
  */
-import { createEmbeddingModel, DEFAULT_EMBEDDING_MODEL, EmbeddingUnavailableError } from "../../embeddings";
+import { DEFAULT_EMBEDDING_MODEL, EmbeddingUnavailableError } from "../../embeddings";
+import { resolveEmbeddingModel } from "../../embed-daemon/client";
 import { MEMORY_DISPLAY_STAMP } from "../../extraction";
 import { printCommandHelp } from "../help";
 import { flagShaped, type Subcommand } from "../types";
@@ -162,19 +163,19 @@ export const search: Subcommand = {
     const storesToSearch = store === "all" ? [await ctx.defaultStore(), "global"] : [store];
 
     console.error("Loading embedding model...");
-    // Through the factory, not a direct BgeEmbeddingModel: THATCH_MODEL=mock
-    // (the hermetic test tier) must reach the CLI's embeds too. The CLI
-    // one-shots still never resolve the DAEMON resolver (a recorded
-    // non-goal in docs/plans/embedding-daemon.md) - they embed in-process.
-    const model = createEmbeddingModel(process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL);
+    // Through the resolver (the daemon-rethink's one-policy rule): an
+    // already-running daemon serves the embed remotely; a daemon-less
+    // machine spawns one. THATCH_MODEL=mock (the hermetic test tier)
+    // reaches the resolver too.
+    const model = resolveEmbeddingModel(ctx.dbPath, process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL, "standalone");
     let queryEmb: Float32Array;
     try {
       queryEmb = await model.queryEmbed(query);
     } catch (err) {
-      // Degraded mode, not a crash: under node the wasm embedding backend
-      // can be unavailable (onnxruntime-web's blob: URL vs node's ESM
-      // loader), and the query is still answerable lexically. One stderr
-      // line names the degraded mode; results keep a parseable shape.
+      // Degraded mode, not a crash: the daemon is unreachable (or the knob
+      // is off and the engine failed). The query is still answerable
+      // lexically. One stderr line names the degraded mode; results keep a
+      // parseable shape.
       console.error("embedding model unavailable under this runtime; lexical search only");
       const rows = ctx.db.lexicalSearch(storesToSearch, query, { limit: 10 });
       if (rows.length === 0) {
@@ -243,10 +244,11 @@ export const remember: Subcommand = {
     const { TOOL_DEFS, MEMORY_SAVED_MARKER } = await import("../../tool-defs");
     const def = TOOL_DEFS.find((t) => t.name === "memory_remember")!;
     console.error("Loading embedding model...");
-    // Through the factory (see the search subcommand): THATCH_MODEL=mock
-    // reaches the CLI write path, so a mock-seeded db round-trips mock
-    // vectors end to end. No daemon resolver here (deliberate).
-    const model = createEmbeddingModel(process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL);
+    // Through the resolver (the one-policy rule, same as search): an
+    // already-running daemon serves the embed remotely; THATCH_MODEL=mock
+    // reaches the resolver too, so a mock-seeded db round-trips mock
+    // vectors end to end.
+    const model = resolveEmbeddingModel(ctx.dbPath, process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL, "standalone");
     let result: string;
     try {
       result = await def.execute(

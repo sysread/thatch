@@ -3,8 +3,7 @@
 Thatch ships with a command-line tool for inspecting and writing
 memories and running maintenance tasks outside the agent. It requires
 Node.js >= 22.13 or Bun >= 1.4.2 on PATH - the `thatch` launcher picks
-a runtime at startup: it tries the node on PATH first (checking for
-`node:sqlite` support), falls back to bun, and fails with the
+a runtime at startup: the launcher picks the runtime its HARNESS prefers - bun for opencode (its native runtime), node for Claude Code and Cursor (their native runtime) - and falls back to the other when the preferred one is missing, and fails with the
 prerequisite list when neither exists.
 
 `thatch --help` (or `-h`, or `thatch help`) prints the command list
@@ -40,15 +39,15 @@ with `search` to search the project store and `global` together.
 `thatch_memory_recall`. Results include a similarity score for each
 match. Limited to 10 results.
 
-When the embedding model cannot load (for example a Node install where
-the component that runs the model is unavailable), `search` prints one
-warning line per run - "embedding model unavailable under this runtime;
-lexical search only" - and falls back to case-insensitive substring
-matches over memory labels and content, marked `[lexical]` instead of a
-score. `remember` cannot degrade this way: a memory saved without its
-embedding (the numbers semantic search matches against) would be
-invisible to semantic search, so it exits with a clear error and saves
-nothing.
+When the embedding daemon cannot serve an embed (it is unreachable, or
+disabled and the engine fails to load), `search` prints one warning line
+per run - "embedding model unavailable under this runtime; lexical search
+only" - and falls back to case-insensitive substring matches over memory
+labels and content, marked `[lexical]` instead of a score. `remember`
+cannot degrade this way: a memory saved without its embedding (the numbers
+semantic search matches against) would be invisible to semantic search, so
+it exits with a clear error and saves nothing; it recovers on the next
+attempt once the daemon is reachable again.
 
 ## Writing a memory
 
@@ -382,13 +381,16 @@ thatch flush-predictions [--json]  # prediction-only nudge (hook)
 ```
 
 `thatch embed-daemon` runs the shared embedding daemon: one daemon per
-database path holds the model and serves every MCP session's embed requests,
-so N sessions share one model instead of loading N copies. MCP servers spawn
-it on demand (the first session to embed), and it exits by itself after 30
-idle minutes (config file `embedDaemon.idleExitMinutes`, overridden by
+database path AND model holds the model and serves every embedding
+caller's requests (MCP sessions, the opencode plugin, CLI one-shots), so N
+callers share one model instead of loading N copies. It spawns on demand
+(the first caller to embed) and exits by itself after 30 idle minutes
+(config file `embedDaemon.idleExitMinutes`, overridden by
 `THATCH_EMBED_DAEMON_IDLE_MS`). A second daemon started while one is live
 loses the single-owner sqlite lock and exits 0 quietly.
-`THATCH_EMBED_DAEMON=off` makes every session embed in-process instead.
+`THATCH_EMBED_DAEMON=off` makes every session embed in-process instead -
+and if the daemon misbehaves, that switch is the escape hatch: embeds ride
+out daemon blips silently instead of failing fast.
 
 ## Environment variables
 
@@ -403,8 +405,9 @@ directory.
 |----------|---------|-----------------|
 | `THATCH_DB_PATH` | `~/.config/thatch/thatch.db` | SQLite database path |
 | `THATCH_MODEL` | `Xenova/bge-small-en-v1.5` | Embedding model name |
-| `THATCH_EMBED_DAEMON` | on | Set to `off` to make every MCP session embed in-process and never spawn or contact the shared daemon (also forced by the test and QA harnesses) |
+| `THATCH_EMBED_DAEMON` | on | Set to `off` to make every embedding caller (MCP sessions, the opencode plugin, the CLI one-shots) embed in-process and never spawn or contact the shared daemon (also forced by the test and QA harnesses) |
 | `THATCH_EMBED_DAEMON_IDLE_MS` | `1800000` (30 minutes) | Idle milliseconds before the shared embedding daemon exits; overrides the config file's `embedDaemon.idleExitMinutes` |
+| `THATCH_EMBED_DAEMON_COOLDOWN_MS` | `60000` (1 minute) | Milliseconds a session fail-fasts after a failed embed before re-probing the daemon (test-facing override; three consecutive failures escalate the window to 30 minutes) |
 | `THATCH_RECALL_THRESHOLD` | `0.55` | How similar your prompt must be to a stored memory before thatch reminds the agent to recall it |
 | `THATCH_PREDICTION_THRESHOLD` | `0.60` | Similarity threshold for prediction auto-fire and the prediction_query tool floor |
 | `THATCH_BEHAVIOR_THRESHOLD` | `0.60` | Similarity threshold for behavior auto-fire |
@@ -419,9 +422,9 @@ directory.
 ## Limitations
 
 - For non-Nix installs, Node.js >= 22.13 or bun >= 1.4.2 must be on
-  PATH (the `thatch` launcher tries node first, then bun; with neither,
-  it fails
-  with the prerequisite list). Thatch does not bundle a runtime (the
+  PATH (the `thatch` launcher picks the harness's preferred runtime -
+  bun for opencode, node for Claude Code and Cursor - and falls back to
+  the other; with neither, it fails with the prerequisite list). Thatch does not bundle a runtime (the
   Nix package bundles bun; see the README's Nix section).
 - `search` is limited to 10 results. There is no pagination.
 - `prime` requires an external CLI (`opencode`, `agent`, or `claude`)

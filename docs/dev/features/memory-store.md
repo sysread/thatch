@@ -138,22 +138,36 @@ a model whose load always throws - the hermetic stand-in that drives the
 degraded-path tests (tests/mcp-embedding-degrade.test.ts,
 tests/cli-search-lexical-fallback.test.ts) and QA UC-163 end to end.
 
-### The shared embedding daemon (MCP paths)
+### The shared embedding daemon
 
 On Claude Code, every session runs its own `thatch mcp` process, and each
 would otherwise load its own copy of the model (~1.6 GB warm RSS at 0.4.3;
 issue #26 measured ~935 MB per session across 72 concurrent sessions on
-0.3.5). The MCP paths
-therefore share ONE model through a daemon: `src/embed-daemon/` moves the
-model into one long-lived process per DB path, and every MCP session keeps
-its session-scoped state (store detection, branch scope, chat identity) and
-sends raw embed requests to it.
+0.3.5). Every embedding caller (the MCP paths, the opencode plugin, the
+CLI one-shots) therefore shares ONE engine through a daemon:
+`src/embed-daemon/` moves the model into one long-lived process per DB
+path and model, and every caller keeps its session-scoped state (store
+detection, branch scope, chat identity) and sends raw embed requests to
+it.
 
-- The MCP server's model is built by `resolveEmbeddingModel` (`src/embed-daemon/client.ts`), which returns a `RemoteEmbeddingModel` implementing the same `EmbeddingModel` interface; the opencode plugin path is untouched (`SharedModelPool` already shares one model there).
-- Resolution is lazy and memoized: at the first embed the wrapper probes the daemon socket (`cacheDir/embed.sock`); with no listener it spawns the daemon once (`ensureDaemonRunning`, `src/embed-daemon/supervisor.ts`); with a failed spawn or a model-name mismatch at hello it enters the `local-locked` state (the in-process model, locked in for the process lifetime). A healthy daemon means a session never imports the ONNX runtime at all.
-- The cache dir is `/tmp/thatch-<uid>/thatch-<sha256(dbPath)[:16]>` on unix (created 0700 by the daemon; `tmpdir()` where /tmp is missing or unwritable, and on Windows). The base deliberately does NOT use `tmpdir()`: a direnv'd nix develop shell gives every shell its own TMPDIR, and that once produced 18 daemons for one DB path, each holding its own lock - the single-owner lock is only single-owner within one TMPDIR base, so the daemon anchors on `/tmp`, which no shell can vary (`<uid>` scopes the dir per user on shared machines). The sideband socket and version file keep `tmpdir()` because they are same-env by construction (hooks inherit their server's env); the daemon is the only cross-session actor.
-- The wire contract (`src/embed-daemon/protocol.ts`) is newline-delimited JSON: connect, hello (answered with model, version, pid - before any model load, so cold starts never convert sessions to local-locked), at most one embed, close. Vector length is opaque; the DB discriminates spaces by dimension.
-- Fallback has two forms: at resolve time (only a FAILED spawn attempt locks local), and at request time (a dead daemon delegates that embed to the lazy local model and the next embed re-probes, so recovery is automatic; three consecutive timeouts prefer local for a 60 s cool-down so a wedged daemon costs at most three slow embeds per minute).
+- EVERY embedding caller - the MCP server, the opencode plugin, and the CLI one-shots - obtains its model from `resolveEmbeddingModel` (`src/embed-daemon/client.ts`), a `RemoteEmbeddingModel` implementing the same `EmbeddingModel` interface. The resolver memo is process-wide and keyed by (db path, model) - the scope the deleted `SharedModelPool` map had, plus the model component. The daemon is the sharing boundary: with the knob on, no caller process ever constructs a real ONNX model.
+- THE ENGINE'S HOME IS RUNTIME-AWARE: the daemon spawns under a VALIDATED bun when one is on PATH (or `~/.bun/bin/bun` - the fixed-path fallback for GUI-launched processes), else under the caller's own runtime. The node path works because `defaultPipelineFactory` sets `ort.env.wasm.wasmPaths` to the installed onnxruntime-web's `dist/` (node-gated): node's ESM loader rejects onnxruntime-web's blob:-loaded glue, and file: URLs fix it at the root. The package root derives from the supervisor MODULE (walk up at most three dirs to a package.json) - never `process.argv[1]`, which in the opencode plugin regime is opencode's entry.
+- The resolver is REMOTE-ONLY: when the daemon cannot serve an embed, the resolver raises `EmbeddingUnavailableError` and the existing degrade paths do their job (write boundary -> clean "not saved"; read paths -> lexical fallback). There is no in-process fallback to silently ride a blip. Failure posture is the D4 decision table:
+
+| # | State at embed | What happens |
+|---|---|---|
+| 1 | knob off | in-process model with the 10-min idle release; no socket contact |
+| 2 | cooldown active | fail fast - no socket contact (a starved daemon gets no embeds) |
+| 3 | probe ok, model match | embed round trip; a served embed resets the failure counter |
+| 4 | probe ok, model mismatch | fail with a one-time note; standard cooldown, no counter |
+| 5 | probe fail | one spawn attempt; the spawning embed runs an EXTENDED 30s timeout while the fresh daemon loads |
+| 6 | embed-stage failure (timeout, error response, transport) | counter += 1; fail with the degrade error |
+| 7 | after any failure | cooldown armed: 60s, or 30 MINUTES once three consecutive embed-stage failures - the starvation rule (hello probes never re-arm the daemon's idle timer, so a starved alive-but-broken daemon dies and the next re-probe spawns a fresh one) |
+
+- The daemon itself self-exits after three consecutive embed-stage failures (D8) - protocol refusals never count, so a buggy client cannot kill the daemon.
+- The cache dir is `/tmp/thatch-<uid>/thatch-<sha256(dbPath + "\0" + model)[:16]>` on unix (created 0700 by the daemon; `tmpdir()` where /tmp is missing or unwritable, and on Windows). The base deliberately does NOT use `tmpdir()`: a direnv'd nix develop shell gives every shell its own TMPDIR, and that once produced 18 daemons for one DB path, each holding its own lock - the single-owner lock is only single-owner within one TMPDIR base, so the daemon anchors on `/tmp`, which no shell can vary (`<uid>` scopes the dir per user on shared machines). The MODEL joins the hash because different THATCH_MODEL values are different vector spaces that cannot share a daemon. The sideband socket and version file keep `tmpdir()` because they are same-env by construction (hooks inherit their server's env); the daemon is the only cross-session actor.
+- The wire contract (`src/embed-daemon/protocol.ts`) is newline-delimited JSON: connect, hello (answered with model, version, pid - before any model load, so cold starts never fail), at most one embed, close. Vector length is opaque; the DB discriminates spaces by dimension.
+- Idle release: the daemon runs its model WITHOUT the internal idle timer (its idle exit is the one release mechanism - the shipped daemon-era design value of 30 minutes); the model's 10-minute idle TTL is now opt-in, and only the knob-off branch opts in (an in-process model has no idle exit to rely on). The knob-off branch exists so the escape hatch keeps its meaning - and after the wasmPaths fix it works under node too.
 - Lifecycle: the daemon's single-owner lock is SQLite's own - a `BEGIN EXCLUSIVE` transaction held for its lifetime on a dedicated `embed.lock.db` beside the socket (never on `thatch.db`, which would starve every writer). The kernel releases the lock when the holder dies, so there is no stale-lock path. A losing daemon exits 0 before touching the socket; the daemon idles out after `embedDaemon.idleExitMinutes` (default 30; `THATCH_EMBED_DAEMON_IDLE_MS` overrides) with no embed requests (hello never re-arms the timer), and disposes the model before every exit path (the dispose-before-exit contract; the Bun #34664 NAPI-finalizer panic that motivated it applied to the removed native backend). Clients never unlink socket files; the next daemon unlinks a stale one under the lock.
 - Bundled (plugin-regime) sessions participate fully - they probe, connect, and spawn like standalone sessions. The bundled mode's founding rule (skip machine-shared state) applies to state with COLLIDING multi-writer semantics (sideband socket, version file); the daemon has single-owner semantics (the sqlite lock), so the exclusion does not apply.
 

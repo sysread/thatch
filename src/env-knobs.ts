@@ -53,7 +53,7 @@ export const ENV_KNOBS: EnvKnob[] = [
   {
     name: "THATCH_EMBED_DAEMON",
     description:
-      "Embed-daemon policy for the MCP paths: off forces every embedding model in-process (tests); otherwise each MCP server shares one daemon per database path.",
+      "Embed-daemon policy: off forces every embedding model in-process (tests); otherwise every embedding caller (MCP servers, the opencode plugin, the CLI one-shots) shares one daemon per database path and model.",
     default: "on (the daemon is used)",
   },
   {
@@ -61,6 +61,12 @@ export const ENV_KNOBS: EnvKnob[] = [
     description:
       "Idle milliseconds before the shared embedding daemon exits; overrides the config file's embedDaemon.idleExitMinutes.",
     default: "1800000 (30 minutes)",
+  },
+  {
+    name: "THATCH_EMBED_DAEMON_COOLDOWN_MS",
+    description:
+      "Milliseconds a session fail-fasts after a failed embed before re-probing the embed daemon (test-facing override; the internal default is 60000, escalating to a 30-minute fail-fast window after three consecutive failures so a broken daemon can idle out and be replaced).",
+    default: "60000 (1 minute)",
   },
   {
     name: "THATCH_QUEUE_DIR",

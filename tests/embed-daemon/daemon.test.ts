@@ -196,9 +196,11 @@ function tempDir(): string {
 
 let daemons: EmbedDaemon[] = [];
 
-function makeDaemon(over: { idleMs?: number; modelDelayMs?: number; socketPath?: string; lockPath?: string } = {}) {
+function makeDaemon(over: { idleMs?: number; modelDelayMs?: number; socketPath?: string; lockPath?: string; failingModel?: boolean } = {}) {
   const dir = tempDir();
-  const model = new SpyModel(over.modelDelayMs ?? 0);
+  const model = over.failingModel
+    ? new FailingModel()
+    : new SpyModel(over.modelDelayMs ?? 0);
   let factoryCalls = 0;
   const daemon = new EmbedDaemon({
     dbPath: join(dir, "thatch.db"),
@@ -215,6 +217,27 @@ function makeDaemon(over: { idleMs?: number; modelDelayMs?: number; socketPath?:
   });
   daemons.push(daemon);
   return { daemon, model, dir, exit: daemon.serve(), factoryCalls: () => factoryCalls };
+}
+
+/** A model whose every embed throws - the D8 self-exit's driver. Shape-
+ *  compatible with SpyModel's test-facing counters. */
+class FailingModel implements EmbeddingModel {
+  loads = 0;
+  disposes = 0;
+  loaded = false;
+  name = "mock";
+  async load(): Promise<void> {
+    throw new Error("no available backend found (simulated model failure)");
+  }
+  async queryEmbed(_text: string): Promise<Float32Array> {
+    await this.load();
+    return new Float32Array(0);
+  }
+  async passageEmbed(_text: string): Promise<Float32Array> {
+    await this.load();
+    return new Float32Array(0);
+  }
+  async dispose(): Promise<void> {}
 }
 
 /** Waits until the daemon's socket answers hello. */
@@ -438,6 +461,93 @@ describe("EmbedDaemon", () => {
     await shutdown;
     expect(model.disposes).toBe(1);
     expect(await exit).toEqual({ code: 0, reason: "idle" });
+  });
+
+  test("a failed embed answers ok:false with the error (the D8 precondition)", async () => {
+    const { daemon } = makeDaemon({ failingModel: true });
+    await waitReady(daemon);
+    const res = await exchange(daemon.socketPath, { method: "embed", kind: "passage", text: "x" });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain("simulated model failure");
+  });
+
+  test("three consecutive failed embeds self-exit the daemon (D8)", async () => {
+    const { daemon, exit } = makeDaemon({ failingModel: true });
+    await waitReady(daemon);
+    for (let i = 0; i < 3; i++) {
+      const res = await exchange(daemon.socketPath, { method: "embed", kind: "passage", text: `x${i}` });
+      expect(res.ok).toBe(false);
+    }
+    const outcome = await withDeadline(exit, 2000);
+    expect(outcome).toEqual({ code: 1, reason: "selfexit" });
+  });
+
+  test("a success resets the failure counter (D8 does not fire across isolated failures)", async () => {
+    // Fails twice, succeeds (counter resets), then fails twice more: still
+    // under three consecutive - the daemon must be alive.
+    const flaky = new (class implements EmbeddingModel {
+      loads = 0;
+      loaded = true;
+      name = "mock";
+      attempts = 0;
+      async load(): Promise<void> {
+        this.loads += 1;
+      }
+      async passageEmbed(_text: string): Promise<Float32Array> {
+        await this.load();
+        this.attempts += 1;
+        // Fails at 1, 2, 4, 5 - without a counter reset the daemon would
+        // self-exit at attempt 4 (a phantom third consecutive failure);
+        // with the reset it survives to attempt 6's success.
+        if (this.attempts <= 2 || (this.attempts >= 4 && this.attempts <= 5)) throw new Error("flaky failure");
+        return Float32Array.from([1]);
+      }
+      async queryEmbed(text: string): Promise<Float32Array> {
+        return this.passageEmbed(text);
+      }
+      async dispose(): Promise<void> {}
+    })();
+    const dir = tempDir();
+    const daemon = new EmbedDaemon({
+      dbPath: join(dir, "thatch.db"),
+      modelName: "mock",
+      modelFactory: () => flaky,
+      version: VERSION,
+      socketPath: join(dir, "embed.sock"),
+      lockPath: join(dir, "embed.lock.db"),
+      idleMs: 0,
+      log: () => {},
+    });
+    daemons.push(daemon);
+    void daemon.serve();
+    await waitReady(daemon);
+    for (const expected of [false, false, true, false, false, true]) {
+      const res = await exchange(daemon.socketPath, { method: "embed", kind: "passage", text: "x" });
+      expect(res.ok).toBe(expected);
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    const probed = await exchange(daemon.socketPath, { method: "hello" });
+    expect(probed.ok).toBe(true);
+  });
+
+  test("protocol refusals do not count toward the failure counter", async () => {
+    const { daemon, exit } = makeDaemon({ failingModel: true });
+    await waitReady(daemon);
+    // An embed without the hello preamble: refused at the protocol layer
+    // (ok:false) but not an embed-stage failure - the counter must not
+    // advance.
+    const refused = await rawMessage(daemon.socketPath, { method: "embed", kind: "passage", text: "x" });
+    expect(refused.ok).toBe(false);
+    // Two REAL failures follow: under three consecutive embed-stage
+    // failures the daemon must still be alive.
+    for (let i = 0; i < 2; i++) {
+      const res = await exchange(daemon.socketPath, { method: "embed", kind: "passage", text: `y${i}` });
+      expect(res.ok).toBe(false);
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    const probed = await exchange(daemon.socketPath, { method: "hello" });
+    expect(probed.ok).toBe(true);
+    void exit;
   });
 });
 

@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { createDebugLog, type DebugLog } from "./debug";
 import { ThatchDB, repoPathCache, MEMORY_HELD_MARKER } from "./db";
 import { chatOpenTabs as chatOpenTabsProvider } from "./tab-state";
-import { SharedModelPool, DEFAULT_EMBEDDING_MODEL } from "./embeddings";
+import { DEFAULT_EMBEDDING_MODEL } from "./embeddings";
+import { resolveEmbeddingModel } from "./embed-daemon/client";
 import { detectRepo, detectWorktreeKind, resolveSpawnCwd } from "./git";
 import { buildCoreContext, MEMORY_SAVED_MARKER, MEMORY_FORGOTTEN_MARKER } from "./tool-defs";
 import {
@@ -84,8 +85,25 @@ function dormantWatchersStale(defs: Watcher[]): boolean {
   return Date.now() > lastExpiry + DORMANT_WATCHER_GRACE_MS;
 }
 
-/** Process-wide pool for the shared embedding models (see SharedModelPool). */
-const sharedModels = new SharedModelPool();
+/**
+ * Process-wide resolver memo, keyed by (db path, model) - the same scope
+ * the deleted SharedModelPool's map had: one v2 serve process can host plugin
+ * instances for multiple locations, each with its own socket and daemon,
+ * and per-instance resolvers would probe independently and multiply the
+ * stderr notes. The resolvers themselves hold no ONNX model (the daemon
+ * does); "resolving" means constructing the lightweight wrapper.
+ */
+const resolverMemo = new Map<string, ReturnType<typeof resolveEmbeddingModel>>();
+
+function resolverFor(dbPath: string, modelName: string, mode: "standalone" | "bundled") {
+  const key = `${dbPath}\0${modelName}`;
+  let model = resolverMemo.get(key);
+  if (!model) {
+    model = resolveEmbeddingModel(dbPath, modelName, mode);
+    resolverMemo.set(key, model);
+  }
+  return model;
+}
 
 // Prompts shorter than this skip the recall nudge - trivially short prompts
 // like "yes" or "ok" match too broadly to be useful.
@@ -368,9 +386,10 @@ export async function createRuntime(input: {
     promptSession: guardDelivery(capabilities.promptSession, directory ?? worktree, debug),
   };
 
-  // Shared embedding model: refcounted per db path (see SharedModelPool).
-  const model = sharedModels.acquire(dbPath, modelName);
-  const releaseModel = () => sharedModels.release(dbPath);
+  // Shared embedding engine: the daemon is the sharing boundary (the
+  // original #26 asymmetry, closed on the opencode side). The serve
+  // process holds no ONNX model; the resolver routes embeds to the daemon.
+  const model = resolverFor(dbPath, modelName, "bundled");
 
   // Extraction buffer, journaled to runtime_state so a v2 plugin reload
   // (same process, graph rebuilt) can rehydrate it. The journal callback
@@ -3196,16 +3215,16 @@ export async function createRuntime(input: {
       if (strandSweepTimer) clearInterval(strandSweepTimer);
       watchers.dispose();
       chatPoller.dispose();
-      try {
-        await releaseModel();
-      } finally {
-        // In finally so a releaseModel rejection cannot leak the connection.
-        // Note: the runtime_state journal is deliberately NOT cleared here.
-        // Disposal happens before every v2 plugin reload, and the reloaded
-        // setup() rehydrates from it; stale rows from dead processes are
-        // pruned by the setup-time partition instead.
-        db.close();
-      }
+      // With the knob on the resolvers hold no ONNX model - the daemon
+      // owns release. With the knob off the wrapper's in-process model
+      // holds sessions; the resolver's dispose releases them (safe across
+      // reloads: an embed after dispose lazily re-loads).
+      await model.dispose();
+      // Note: the runtime_state journal is deliberately NOT cleared here.
+      // Disposal happens before every v2 plugin reload, and the reloaded
+      // setup() rehydrates from it; stale rows from dead processes are
+      // pruned by the setup-time partition instead.
+      db.close();
     },
   };
 }

@@ -693,8 +693,9 @@ guarded-run helper that the guarded migrations route through
   `src/mcp.ts:184`) -- the spike exercises the shape.
 - The nudge hot path: sqlite keeps the local brute-force scan; supabase
   pays one round trip per search (server-side pgvector).
-- The SharedModelPool stays keyed on the `thatch.db` path
-  (`src/embeddings.ts:170-203`).
+- The embedding resolver memo stays keyed on the `thatch.db` path plus
+  the model (the daemon-rethink's D7; the SharedModelPool it replaced was
+  keyed on the db path alone, `src/embeddings.ts:294`).
 - QA surfaces that open `thatch.db` raw with `bun:sqlite` (among them
   `tests/qa/auto/uc-008`, `uc-058`, `uc-081`, `uc-088`, `uc-089`, `uc-097`,
   `uc-099`, `uc-100`, `uc-102`, `uc-104`, `uc-117`, `uc-122`, `uc-128`,

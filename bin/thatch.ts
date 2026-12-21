@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 
 // The thatch CLI: a thin dispatcher. Run under a runtime picked by the
-// bin/thatch sh shim (probed node over the prepack bundle, then bun).
+// bin/thatch sh shim (D9: the harness's preferred runtime - bun for
+// opencode, probed node over the prepack bundle for claude/cursor).
 // Every subcommand is a Subcommand object in src/cli/; the registry (src/cli/registry.ts) owns the
 // command list and the help pages render from it (src/cli/help.ts).
 // This file only resolves argv, handles the help and version forms,

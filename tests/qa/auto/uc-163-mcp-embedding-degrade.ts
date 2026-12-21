@@ -6,16 +6,17 @@ import { ThatchDB } from "../../../src/db";
 import { registerUseCase, type UseCase, type QaContext } from "../runner";
 
 /**
- * UC-163: Degraded MCP embedding tools under a node runtime.
+ * UC-163: Degraded MCP embedding tools when the engine cannot embed.
  *
- * The standalone MCP server (the hooks regime and Cursor installs) can
- * run under node >= 24, where onnxruntime-web's ESM build fails to load
- * (its wasm session goes through a blob: URL the node ESM loader
- * rejects). The CLI already degrades cleanly (UC-162); the MCP tool
- * surface must split along the same boundary: memory_recall answers
- * lexically with the one-line warning in the result text, and write
- * tools fail with a clean one-line error instead of a raw stack.
- * THATCH_MODEL=fail is the hermetic stand-in for the real load failure.
+ * The standalone MCP server (the hooks regime and Cursor installs) runs
+ * under whatever runtime the launcher picked. THATCH_MODEL=fail is the
+ * hermetic stand-in for any engine failure (an unreachable daemon, a
+ * failed model load - the node blob:-URL limitation that once caused this
+ * is fixed by the wasmPaths engine fix). The CLI already degrades cleanly
+ * (UC-162); the MCP tool surface must split along the same boundary:
+ * memory_recall answers lexically with the one-line warning in the result
+ * text, and write tools fail with a clean one-line error instead of a raw
+ * stack.
  */
 
 const useCase: UseCase = {

@@ -124,8 +124,8 @@ directly. Hook output is JSON-wrapped (`--json`) so Cursor injects it as
 
 The `thatch` binary requires Node.js >= 22.13 or `bun` >= 1.4.2 on
 PATH; the plugin ships no runtime of its own. The `thatch` launcher
-picks a runtime at startup: it tries the node on PATH first (checking
-for `node:sqlite` support), then falls back to bun.
+picks a runtime at startup: the launcher picks the runtime its HARNESS prefers - bun for opencode (its native runtime), node for Claude Code and Cursor (their native runtime) - and falls back to the other when the preferred one is missing.  The node rows check for
+`node:sqlite` support.
 
 Install from npm or run from a checkout:
 
@@ -537,7 +537,7 @@ plugin initializes (this is how skill improvements ship with new versions).
 
 Thatch ships with a command-line tool for reviewing and writing memories
 outside opencode. It requires Node.js >= 22.13 or Bun >= 1.4.2 on PATH
-(the `thatch` launcher tries node first, then bun):
+(the launcher picks the runtime its HARNESS prefers - bun for opencode (its native runtime), node for Claude Code and Cursor (their native runtime) - and falls back to the other when the preferred one is missing):
 
 ```bash
 # After npm publish: available globally

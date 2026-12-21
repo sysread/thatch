@@ -154,8 +154,9 @@ the config just falls back to defaults for every section.
 
 This section has nothing to do with notifications; it appears here only
 because it lives in the same config file. One daemon per database path
-holds the embedding model and serves every MCP
-session's embed requests (see [cli.md](cli.md#infrastructure-commands) for
+and model holds the embedding model and serves every embedding caller's
+requests - MCP sessions, the opencode plugin, and the CLI one-shots (see
+[cli.md](cli.md#infrastructure-commands) for
 `thatch embed-daemon`). The section has one field:
 
 | Field | Values | Default | Applies to |

@@ -141,3 +141,4 @@ import "./uc-164-repeat-command-watcher";
 import "./uc-165-subagent-register-rejection";
 import "./uc-166-desktop-bridge-packaging";
 import "./uc-167-desktop-bridge-leave-closes-tab";
+import "./uc-168-cli-remember-rides-daemon";

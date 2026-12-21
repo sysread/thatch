@@ -109,8 +109,9 @@ thatch setup --cursor            # or --global
 ```
 
 Requires Node.js >= 22.13 or Bun >= 1.4.2 on PATH (the same runtime
-pick as Claude Code: the `thatch` launcher tries node first if it has
-`node:sqlite`, then bun).
+pick as Claude Code: the `thatch` launcher prefers the harness's native
+runtime - node for Claude Code and Cursor, bun for opencode - checking
+`node:sqlite` on the node rows).
 
 A `thatch setup` run for Claude Code or Cursor also readies the CLI
 for terminal use. Setup creates the stable copy itself, so you do not
@@ -168,7 +169,7 @@ The embedding model downloads once at first use and is cached per user
 
 - **Memory** -- save, search, and recall knowledge across sessions with local embeddings and SQLite; one store per project plus a shared global store.
   - Deleting is guarded: after a deletion, a tombstone blocks saving that same content again until you clear the guard (`thatch tombstones`). Updating a memory that still exists is never affected.
-  - On the MCP hosts (Claude Code, Cursor, and any other harness speaking the Model Context Protocol) the sessions share one embedding model per database through a background daemon (`thatch embed-daemon`). The daemon starts on its own and exits after 30 quiet minutes.
+  - On the MCP hosts (Claude Code, Cursor, and any other harness speaking the Model Context Protocol) - and for the CLI one-shots and the opencode plugin - the sessions share one embedding model per database and model through a background daemon (`thatch embed-daemon`). The daemon starts on its own and exits after 30 quiet minutes.
 - **Prediction engine** -- a statistical model of your decision-making preferences; the agent follows strong predictions silently and asks you about ambiguous ones.
 - **Behavior engine** -- the agent codifies its own operational rules ("when X, I do Y") that auto-fire in similar situations.
 - **Locutus engine** -- a model of your drafting voice; rules learned from your corrections auto-surface when the agent drafts on your behalf, so the prose sounds like you.

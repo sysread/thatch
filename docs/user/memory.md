@@ -42,17 +42,17 @@ store when recalling.
 | `thatch_find_duplicates` | Surface pairs of memories with suspiciously similar content. |
 | `thatch_dedup_mark_checked` | Record a verdict for a reviewed pair so it stops being re-reported. |
 
-## When the embedding model cannot load
+## When the embedding daemon is unreachable
 
 Thatch runs on two kinds of hosts. The opencode plugin runs inside
-opencode, which is built on Bun, and the embedding model always loads
-there. The MCP hosts (Claude Code and Cursor) start a separate server
-process; on some installs that process runs under Node, where the
-component that runs the embedding model may be unavailable. When the
-model cannot load, the tools degrade instead of crashing, and the agent
-sees a warning line in the tool result - it is not hidden from you: the
-result text appears in your session the same way every tool result
-does.
+every embedding goes through the shared embedding daemon (one per
+database and model). When the daemon is unreachable - it died, or
+`THATCH_EMBED_DAEMON=off` is set and the engine fails to load - the tools
+degrade instead of crashing, and the agent sees a warning line in the
+tool result - it is not hidden from you: the result text appears in your
+session the same way every tool result does. Recovery is automatic: after
+a short cooldown the session re-probes the daemon (and spawns a fresh one
+if it is gone), with no restart on your side.
 
 - `thatch_memory_recall` answers with lexical matching (case-insensitive
   substring matches over memory labels and content) instead of semantic

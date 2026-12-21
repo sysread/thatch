@@ -39,7 +39,7 @@ export const embedDaemon: Subcommand = {
     synopsis: "thatch embed-daemon",
     flags: [],
     notes: [
-      "One daemon per database path holds the embedding model and serves embed requests to every MCP session over a Unix socket, so N sessions share one ~1.6 GB model instead of loading N copies. MCP servers spawn it on demand; you only need this subcommand to run one by hand.",
+      "One daemon per database path and model holds the embedding model and serves embed requests to every embedding caller (MCP sessions, the opencode plugin, the CLI one-shots) over a Unix socket, so N callers share one model instead of loading N copies. The resolver spawns it on demand; you only need this subcommand to run one by hand.",
       "Only one daemon runs at a time: a lock file beside the socket decides which daemon keeps running, and a second daemon that starts while one is live exits 0 quietly. The daemon exits after 30 idle minutes (config key embedDaemon.idleExitMinutes in ~/.config/thatch/config.json, overridden by THATCH_EMBED_DAEMON_IDLE_MS).",
       "Set THATCH_EMBED_DAEMON=off to make every MCP server embed in-process and never spawn or contact the daemon.",
     ],

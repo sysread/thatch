@@ -1,15 +1,17 @@
 /**
- * The embed daemon's process body: one long-lived process per DB path that
- * holds the embedding model and serves raw embed requests over a Unix
- * socket (the wire contract lives in protocol.ts). Spawned detached by the
+ * The embed daemon's process body: one long-lived process per DB path and
+ * model that holds the embedding model and serves raw embed requests over
+ * a Unix socket (the wire contract lives in protocol.ts). Spawned detached
+ * by the
  * supervisor; also runnable by hand via `thatch embed-daemon`.
  *
  * Lifecycle invariants, each pinned by a unit test:
  *
  * - BIND BEFORE LOAD: the socket binds and hello is answered before the
  *   model loads (the model is lazy, on the first embed). A slow model load
- *   can never convert cold starts into local-locked sessions - the
- *   supervisor's ~2s wait must run at process-start speed.
+ *   can never convert cold starts into failed sessions - the client's
+ *   cold-start window (30s) and the supervisor's ~2s wait both run at
+ *   process-start speed.
  * - THE LOCK IS SQLITE'S OWN: a dedicated embed.lock.db beside the socket,
  *   `busy_timeout = 0`, and a `BEGIN EXCLUSIVE` transaction held for the
  *   daemon's whole lifetime. The kernel owns the lock, releases it the
@@ -95,7 +97,12 @@ export interface EmbedDaemonDeps {
 /** The stale-socket probe's connect timeout. */
 const STALE_PROBE_TIMEOUT_MS = 250;
 
-export type DaemonExitReason = "busy" | "socket-live" | "eaddrinuse" | "idle" | "signal" | "error";
+/** Consecutive embed-stage failures before the daemon self-exits (D8):
+ *  a daemon that cannot embed is worthless, and retrying clients would
+ *  otherwise keep it alive forever (the idle timer re-arms at receipt). */
+const SELF_EXIT_FAILURES = 3;
+
+export type DaemonExitReason = "busy" | "socket-live" | "eaddrinuse" | "idle" | "signal" | "error" | "selfexit";
 
 export interface DaemonExit {
   code: number;
@@ -117,6 +124,9 @@ export class EmbedDaemon {
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
   #inFlight = 0;
   #shuttingDown = false;
+  /** Consecutive embed-stage failures (D8): reset on any served embed,
+   *  protocol refusals never count. Three in a row self-exit the daemon. */
+  #failedEmbeds = 0;
   #shutdownPromise: Promise<DaemonExit> | null = null;
   #resolveExit: ((exit: DaemonExit) => void) | null = null;
   #signalHandler: (() => void) | null = null;
@@ -124,8 +134,10 @@ export class EmbedDaemon {
   constructor(deps: EmbedDaemonDeps) {
     this.#modelName = deps.modelName ?? process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL;
     this.#version = deps.version ?? pkg.version;
-    this.#socketPath = deps.socketPath ?? embedSocketPath(deps.dbPath);
-    this.#lockPath = deps.lockPath ?? embedLockPath(deps.dbPath);
+    // Socket and lock are keyed per (db path, model): different models are
+    // different vector spaces and get different daemons.
+    this.#socketPath = deps.socketPath ?? embedSocketPath(deps.dbPath, this.#modelName);
+    this.#lockPath = deps.lockPath ?? embedLockPath(deps.dbPath, this.#modelName);
     this.#idleMs = deps.idleMs ?? embedIdleExitMs(deps.dbPath);
     this.#log = deps.log ?? createDebugLog(deps.dbPath);
     this.#modelFactory = deps.modelFactory ?? (() => createEmbeddingModel(this.#modelName));
@@ -249,7 +261,14 @@ export class EmbedDaemon {
       // connection can start an embed past the close. Established
       // connections keep serving until their request finishes.
       if (this.#server) {
-        await new Promise<void>((resolve) => this.#server!.close(() => resolve()));
+        // close()'s callback fires only when every connection ends; a
+        // foreign client holding an idle open socket must not stall the
+        // lock release forever. Bound the wait, then destroy the stragglers.
+        const server = this.#server;
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, 2000);
+          server.close(() => { clearTimeout(t); resolve(); });
+        });
         this.#server = null;
       }
       // An in-flight embed finishes before the model releases; re-checked
@@ -270,7 +289,7 @@ export class EmbedDaemon {
         this.#signalHandler = null;
       }
       this.#log("embed-daemon:exit", reason);
-      const exit: DaemonExit = { code: reason === "error" ? 1 : 0, reason };
+      const exit: DaemonExit = { code: reason === "error" || reason === "selfexit" ? 1 : 0, reason };
       this.#resolveExit?.(exit);
       return exit;
     })();
@@ -377,6 +396,8 @@ export class EmbedDaemon {
         this.#inFlight += 1;
         void this.#embedRequest(req).then(
           (vector) => {
+            // A served embed proves the engine works: the D8 counter resets.
+            this.#failedEmbeds = 0;
             this.#respond(socket, {
               ok: true,
               vector: Array.from(vector),
@@ -386,7 +407,17 @@ export class EmbedDaemon {
             });
           },
           (err) => {
+            // D8: a daemon that cannot embed is worthless, and its idle
+            // timer re-arms at embed RECEIPT (above), so retrying clients
+            // would keep it alive indefinitely while it serves nothing but
+            // errors. Three consecutive embed-stage failures shut it down;
+            // the sqlite lock dies with the process, so the next spawn
+            // attempt takes over. Protocol refusals (hello required, one
+            // embed per connection) never reach this branch and must not
+            // count - a buggy client cannot kill the daemon.
+            this.#failedEmbeds += 1;
             this.#respond(socket, { ok: false, error: err instanceof Error ? err.message : String(err) });
+            if (this.#failedEmbeds >= SELF_EXIT_FAILURES) void this.shutdown("selfexit");
           },
         ).finally(() => {
           this.#inFlight -= 1;

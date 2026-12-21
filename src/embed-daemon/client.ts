@@ -1,22 +1,27 @@
 /**
  * The embed daemon's client side: the resolver policy and the
- * RemoteEmbeddingModel it returns. One MCP server process owns one resolver
- * instance (built by resolveEmbeddingModel at src/mcp.ts's construction
- * site); the wrapper implements EmbeddingModel, so every tool and the
- * sideband see an ordinary model.
+ * RemoteEmbeddingModel it returns. Every embedding caller (the MCP server,
+ * the opencode plugin, the CLI one-shots) obtains its model through
+ * resolveEmbeddingModel; the wrapper implements EmbeddingModel, so every
+ * tool and the sideband see an ordinary model.
  *
- * The policy states and transitions live in docs/plans/embedding-daemon.md
- * ("State and transition matrix"): unresolved -> remote (probe or
- * spawn+handshake succeeded, model names match) or local-locked (spawn
- * failed, handshake failed, model mismatch, or the knob off - terminal for
- * the process lifetime). A failed embed while remote delegates that one
- * request to the lazy local model and does NOT change state; the next embed
- * re-probes, so recovery when a daemon returns is automatic.
+ * REMOTE-ONLY policy (the daemon-rethink's core): with the knob on, no
+ * caller ever constructs a real ONNX model - only the daemon does. When
+ * the daemon cannot serve an embed, the resolver raises
+ * EmbeddingUnavailableError and the EXISTING degrade paths do their job
+ * (write boundary -> clean "not saved"; read paths -> lexical fallback /
+ * unavailable line). The knob-off branch is the one exception: it
+ * constructs in-process exactly as today, with the 10-minute idle release.
  *
- * The local fallback is LAZY on purpose: a session served by a healthy
- * daemon never imports the ONNX runtime at all (the whole point of the
- * daemon - issue #26), and a dead daemon never wedges a session (each
- * request carries a timeout; a timed-out request delegates to local).
+ * The per-embed decision table and stored state live in
+ * docs/plans/embedding-daemon-rethink.md (D4). Stored POLICY state is
+ * three things: the knob read, one cooldown timestamp, one consecutive
+ * failure counter (the one-time-note set is presentation state - it dedups
+ * stderr notes and never selects a row). Two cooldown durations: 60s after
+ * any failure, 30 minutes once three consecutive embeds failed against a
+ * daemon whose probe stays healthy - the starvation rule that lets an
+ * alive-but-broken daemon die (hello probes never re-arm its idle timer).
+ * The daemon's own D8 self-exit covers the fast-death class.
  *
  * The client NEVER unlinks socket files. The sideband client's
  * unlink-on-ECONNREFUSED convention is deliberately not copied here: the
@@ -29,9 +34,9 @@ import { createHash } from "node:crypto";
 import { accessSync, constants } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import pkg from "../../package.json";
 import type { EmbeddingModel } from "../embeddings";
-import { createEmbeddingModel } from "../embeddings";
+import { createEmbeddingModel, DEFAULT_IDLE_TTL_MS, EmbeddingUnavailableError } from "../embeddings";
+import pkg from "../../package.json";
 import {
   DaemonProtocolError,
   decodeResponse,
@@ -72,26 +77,38 @@ function embedCacheBase(): string {
 }
 
 /**
- * The daemon socket path, from the DB path. The cache-dir derivation
- * (embedCacheBase()/thatch-<sha256(dbPath)[:16]>) is re-derived inline
+ * The daemon socket path, from the DB path AND the model name. The
+ * cache-dir derivation
+ * (embedCacheBase()/thatch-<sha256(dbPath + model)[:16]>) is re-derived inline
  * rather than exported from src/version-check.ts, matching the sideband's
  * existing precedent (src/sideband.ts duplicates the same hash
  * derivation), so version-check.ts stays untouched. The socket sits in a
  * dir named thatch-<hash> like the sideband socket and the version file,
  * but under a TMPDIR-independent base (see embedCacheBase); distinct
  * filename, no collision.
+ *
+ * The model joins the hash because different THATCH_MODEL values are
+ * different vector spaces that cannot share a daemon: without model
+ * keying, a session whose model diverged from the daemon's would be
+ * permanently locked out of embedding (there is no in-process escape under
+ * the remote-only resolver). One daemon per (db path, model).
  */
-export function embedCacheDir(dbPath: string): string {
-  const hash = createHash("sha256").update(dbPath).digest("hex").slice(0, 16);
+export function embedCacheDir(dbPath: string, modelName: string): string {
+  const hash = createHash("sha256")
+    .update(dbPath)
+    .update("\0")
+    .update(modelName)
+    .digest("hex")
+    .slice(0, 16);
   return join(embedCacheBase(), `thatch-${hash}`);
 }
 
-export function embedSocketPath(dbPath: string): string {
-  return join(embedCacheDir(dbPath), "embed.sock");
+export function embedSocketPath(dbPath: string, modelName: string): string {
+  return join(embedCacheDir(dbPath, modelName), "embed.sock");
 }
 
-export function embedLockPath(dbPath: string): string {
-  return join(embedCacheDir(dbPath), "embed.lock.db");
+export function embedLockPath(dbPath: string, modelName: string): string {
+  return join(embedCacheDir(dbPath, modelName), "embed.lock.db");
 }
 
 /** The daemon knob: `off` forces every embedding model in-process. */
@@ -126,7 +143,14 @@ export class EmbedTimeoutError extends Error {
   }
 }
 
-export class EmbedHandshakeError extends Error {}
+/** The mid-life model-mismatch signal from inside a round trip: the catch
+ *  converts it to the mismatch contract (no counter increment, standard
+ *  cooldown) via #mismatch. Carries the daemon's model for the note. */
+export class EmbedHandshakeError extends Error {
+  constructor(readonly daemonModel: string) {
+    super(`model mismatch: ${daemonModel}`);
+  }
+}
 
 /** The daemon answered with an error response (ok: false): the daemon is
  *  alive and spoke. Distinct from transport failures only so the fallback
@@ -201,25 +225,56 @@ export interface RemoteEmbeddingModelOptions {
   modelName: string;
   mode: "standalone" | "bundled";
   transport?: Transport;
-  /** The supervisor's spawn-once promise (default: the real one). */
+  /** The supervisor's spawn attempt for this socket (default: the real
+   *  one - a per-socket memoized attempt; see resetSpawnMemo). */
   ensureDaemonRunning?: () => Promise<"running" | "failed">;
-  /** Builds the local fallback model, lazily, when first needed. */
-  localFactory?: () => EmbeddingModel;
+  /** The per-request timeout for a daemon-served embed. */
   requestTimeoutMs?: number;
-  timeoutThreshold?: number;
+  /** The extended timeout for the embed that triggered a successful spawn -
+   *  bind-before-load means the fresh daemon answers hello instantly while
+   *  its ONNX load is still running, so this embed waits for the load
+   *  instead of failing at the normal timeout. */
+  coldStartTimeoutMs?: number;
+  /** Consecutive embed-stage failures before the cooldown escalates to the
+   *  starvation window. */
+  failureThreshold?: number;
+  /** The short cooldown (60s default; THATCH_EMBED_DAEMON_COOLDOWN_MS
+   *  overrides - the test-facing knob, mirroring
+   *  THATCH_EMBED_DAEMON_IDLE_MS). */
   cooldownMs?: number;
   /** The daemon knob's read (default: the THATCH_EMBED_DAEMON env read).
    *  The one knob input with a seam, so tests never mutate process.env. */
   daemonEnabled?: () => boolean;
-  /** One-time stderr notes (fallbacks, locks, skew). */
+  /** Builds the knob-off branch's in-process model. Default:
+   *  createEmbeddingModel with the 10-minute idle TTL (DEFAULT_IDLE_TTL_MS)
+   *  - the escape hatch keeps today's release semantics, since an
+   *  in-process model has no idle exit to rely on. Injectable so tests can
+   *  pin the TTL contract and keep the hermetic tier hermetic. */
+  offModelFactory?: (modelName: string, opts: { idleTtlMs: number }) => EmbeddingModel;
+  /** One-time stderr notes (degrades, cooldowns, skew). */
   note?: (msg: string) => void;
   now?: () => number;
 }
 
+/** The starvation window: the daemon's default idle exit (30 min). A daemon
+ *  that answers hello but fails every embed must be starved of embed
+ *  traffic for its whole idle window to die (hellos never re-arm its idle
+ *  timer); after it exits, the next re-probe takes the spawn path. */
+const STARVATION_COOLDOWN_MS = 30 * 60 * 1000;
+
+function defaultCooldownMs(): number {
+  const raw = process.env.THATCH_EMBED_DAEMON_COOLDOWN_MS;
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 60_000;
+}
+
 /**
  * RemoteEmbeddingModel: the resolver wrapper. Synchronously constructed
- * without probing; the policy runs once, lazily, at the first embed
- * (memoized for the process lifetime).
+ * without probing; the policy runs per embed from three pieces of stored
+ * state (the knob read, the cooldown timestamp, the failure counter).
  */
 export class RemoteEmbeddingModel implements EmbeddingModel {
   readonly name: string;
@@ -227,50 +282,58 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
   #socketPath: string;
   #transport: Transport;
   #ensureDaemonRunning: () => Promise<"running" | "failed">;
-  #localFactory: () => EmbeddingModel;
   #requestTimeoutMs: number;
-  #timeoutThreshold: number;
+  #coldStartTimeoutMs: number;
+  #failureThreshold: number;
   #cooldownMs: number;
   #daemonEnabled: () => boolean;
+  #offModelFactory: (modelName: string, opts: { idleTtlMs: number }) => EmbeddingModel;
   #note: (msg: string) => void;
   #now: () => number;
 
-  #state: "unresolved" | "remote" | "local-locked" = "unresolved";
-  #resolving: Promise<void> | null = null;
-  #local: EmbeddingModel | null = null;
-  #consecutiveTimeouts = 0;
+  // Stored POLICY state: the cooldown timestamp and the consecutive
+  // failure counter. The one-time-note set below is presentation state.
   #cooldownUntil = 0;
+  #failures = 0;
   #notedReasons = new Set<string>();
+  // The knob-off branch's in-process model, constructed once.
+  #offModel: EmbeddingModel | null = null;
 
   constructor(opts: RemoteEmbeddingModelOptions) {
     this.name = opts.modelName;
     this.#mode = opts.mode;
-    this.#socketPath = embedSocketPath(opts.dbPath);
+    // The socket is keyed per (db path, model): different models are
+    // different vector spaces and get different daemons.
+    this.#socketPath = embedSocketPath(opts.dbPath, opts.modelName);
     this.#transport = opts.transport ?? defaultTransport;
     this.#ensureDaemonRunning = opts.ensureDaemonRunning ?? (() => import("./supervisor").then((m) => m.ensureDaemonRunning({ socketPath: this.#socketPath })));
-    this.#localFactory = opts.localFactory ?? (() => createEmbeddingModel(opts.modelName));
-    this.#requestTimeoutMs = opts.requestTimeoutMs ?? 2000;
-    this.#timeoutThreshold = opts.timeoutThreshold ?? 3;
-    this.#cooldownMs = opts.cooldownMs ?? 60_000;
+    this.#requestTimeoutMs = opts.requestTimeoutMs ?? 2_000;
+    this.#coldStartTimeoutMs = opts.coldStartTimeoutMs ?? 30_000;
+    this.#failureThreshold = opts.failureThreshold ?? 3;
+    this.#cooldownMs = opts.cooldownMs ?? defaultCooldownMs();
     this.#daemonEnabled = opts.daemonEnabled ?? daemonEnabled;
+    this.#offModelFactory = opts.offModelFactory ?? ((modelName, offOpts) => createEmbeddingModel(modelName, offOpts));
     this.#note = opts.note ?? ((msg) => console.error(`[thatch] ${msg}`));
     this.#now = opts.now ?? Date.now;
   }
 
   get loaded(): boolean {
-    return this.#local?.loaded ?? false;
+    return this.#offModel?.loaded ?? false;
   }
 
-  /** The resolver's current state, for tests and diagnostics. */
-  get state(): "unresolved" | "remote" | "local-locked" {
-    return this.#state;
+  /** The resolver's current state, for tests and diagnostics: "off" (the
+   *  knob disabled - in-process model), "cooldown" (fail-fast window), or
+   *  "ready" (knob on, daemon contact allowed). */
+  get state(): "off" | "cooldown" | "ready" {
+    if (!this.#daemonEnabled()) return "off";
+    return this.#now() < this.#cooldownUntil ? "cooldown" : "ready";
   }
 
   async load(): Promise<void> {
     // The daemon path needs no load (each embed is a full remote round
-    // trip); the local fallback loads itself on first use. A direct load()
-    // only warms an already-constructed local model.
-    await this.#local?.load();
+    // trip); the knob-off model loads itself on first embed. A direct
+    // load() only warms an already-constructed knob-off model.
+    await this.#offModel?.load();
   }
 
   async queryEmbed(text: string): Promise<Float32Array> {
@@ -282,136 +345,197 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
   }
 
   async dispose(): Promise<void> {
-    // Only the local model holds ONNX sessions; the daemon releases its
+    // Only the knob-off model holds ONNX sessions; the daemon releases its
     // own. Awaiting keeps the dispose-before-exit contract.
-    await this.#local?.dispose();
+    await this.#offModel?.dispose();
+  }
+
+  /** Row 1: the knob-off in-process model, constructed once, with today's
+   *  10-minute idle release (it has no idle exit to rely on). */
+  #offBranch(): EmbeddingModel {
+    this.#offModel ??= this.#offModelFactory(this.name, { idleTtlMs: DEFAULT_IDLE_TTL_MS });
+    return this.#offModel;
+  }
+
+  /** Arms a cooldown for `ms` and resets the supervisor's spawn memo for
+   *  this socket - the post-cooldown re-probe must be able to spawn again,
+   *  and nothing contacts the supervisor inside the window. Each row picks
+   *  its own duration: rows 4 and 5 always the short window; row 6
+   *  escalates to the starvation window once the failure threshold is
+   *  reached. */
+  async #armCooldown(ms: number): Promise<void> {
+    this.#cooldownUntil = this.#now() + ms;
+    try {
+      const supervisor = await import("./supervisor");
+      supervisor.resetSpawnMemo(this.#socketPath);
+    } catch {
+      // The supervisor module failed to load - the cooldown still holds;
+      // the next successful expiry re-imports and re-probes.
+    }
+  }
+
+  /** Row 4's handler (fresh or mid-life model mismatch): the daemon serves
+   *  a different vector space, so the embed fails through the standard
+   *  cooldown - no counter increment (the counter counts embed-stage
+   *  failures, D8's domain). */
+  async #mismatch(daemonModel: string): Promise<EmbeddingUnavailableError> {
+    this.#noteOnce(
+      `mismatch-${daemonModel}`,
+      `the embed daemon serves "${daemonModel}", not "${this.name}" (model mismatch); failing fast until it changes back`,
+    );
+    await this.#armCooldown(this.#cooldownMs);
+    return new EmbeddingUnavailableError(`the embed daemon serves "${daemonModel}", not "${this.name}" (model mismatch)`);
   }
 
   async #embed(kind: "query" | "passage", text: string): Promise<Float32Array> {
-    await this.#ensureResolved();
-    if (this.#state === "local-locked") return this.#localEmbed(kind, text);
-    if (this.#now() < this.#cooldownUntil) return this.#localEmbed(kind, text);
+    // Row 1: the knob off beats everything - no socket is ever contacted.
+    if (!this.#daemonEnabled()) {
+      const model = this.#offBranch();
+      return kind === "query" ? model.queryEmbed(text) : model.passageEmbed(text);
+    }
+    // Row 2: inside a cooldown, fail fast - no socket contact, so a
+    // starved daemon receives no embed requests and can idle out.
+    if (this.#now() < this.#cooldownUntil) {
+      throw new EmbeddingUnavailableError("the embed daemon is in cooldown after a failed embed");
+    }
+
+    // Row 5 probe: connect + hello.
+    const probed = await this.#probe();
+    if (probed.ok && probed.hello.model !== this.name) {
+      // Row 4: model mismatch - a different vector space, unusable. Standard
+      // cooldown (no counter: the counter counts embed-stage failures, D8's
+      // domain); at most one connect+hello per cooldown expiry, and
+      // recovery after the daemon's model changes back waits out the
+      // armed window.
+      throw await this.#mismatch(probed.hello.model);
+    }
+    if (!probed.ok) {
+      // Row 5: no listener - the designed first-session case. One spawn
+      // attempt (the supervisor memo dedups concurrent callers); the spawn
+      // wait runs at process-start speed (bind-before-load).
+      let spawned: "running" | "failed";
+      let reProbeReason: string | undefined;
+      try {
+        spawned = await this.#ensureDaemonRunning();
+      } catch (err) {
+        // A spawn-stage failure: standard cooldown, no counter increment
+        // (the counter counts embed-stage failures - D8's domain - and the
+        // escalation targets a probe-healthy daemon, which a spawn failure
+        // never reached).
+        const message = err instanceof Error ? err.message : String(err);
+        this.#noteOnce(
+          "spawn-failed",
+          `the embed daemon could not be started (${message}); failing fast before the next re-probe`,
+        );
+        await this.#armCooldown(this.#cooldownMs);
+        throw new EmbeddingUnavailableError(`the embed daemon could not be started (${message})`);
+      }
+      if (spawned === "running") {
+        const reProbe = await this.#probe();
+        if (reProbe.ok && reProbe.hello.model !== this.name) {
+          throw await this.#mismatch(reProbe.hello.model);
+        }
+        if (reProbe.ok) {
+          // The embed that triggered the spawn runs with the extended
+          // timeout: the fresh daemon is loading its model right now. It
+          // rides the SAME row-6 machinery as any embed (counter, cooldown,
+          // error contract) - a failed cold-start embed is a row-6 event.
+          this.#noteSkew(reProbe.hello);
+          return this.#embedRoundTrip(kind, text, this.#coldStartTimeoutMs);
+        }
+        // The spawn "succeeded" but the socket never answered: the note
+        // names the RE-probe's reason, not the original probe's.
+        reProbeReason = reProbe.reason;
+      }
+      // The spawn failed or never came up within the wait window.
+      this.#noteOnce(
+        "spawn-failed",
+        `the embed daemon could not be started (${reProbeReason ?? probed.reason}); failing fast before the next re-probe`,
+      );
+      await this.#armCooldown(this.#cooldownMs);
+      throw new EmbeddingUnavailableError(`the embed daemon could not be started (${reProbeReason ?? probed.reason})`);
+    }
+
+    // Row 3: probe ok, model match - the embed round trip at the normal
+    // timeout.
+    this.#noteSkew(probed.hello);
+    return this.#embedRoundTrip(kind, text, this.#requestTimeoutMs);
+  }
+
+  /** Rows 3 and 6 share one round trip: a served embed resets the failure
+   *  counter; any failure (timeout, error response, transport drop, the
+   *  mid-life mismatch signal) is a row-6 event - counter, cooldown arm,
+   *  and the clean degrade. The timeout argument is the cold-start
+   *  extension for the spawning embed, the normal window otherwise. */
+  async #embedRoundTrip(
+    kind: "query" | "passage",
+    text: string,
+    timeoutMs: number,
+  ): Promise<Float32Array> {
     try {
-      const vector = await this.#remoteEmbed(kind, text);
-      // A healthy round trip resets the timeout count.
-      this.#consecutiveTimeouts = 0;
+      const vector = await this.#remoteEmbed(kind, text, timeoutMs);
+      this.#failures = 0;
       return vector;
     } catch (err) {
+      // A mid-life mismatch is handshake-integrity defense: the mismatch
+      // contract (no counter increment, standard cooldown), then the same
+      // clean degrade.
       if (err instanceof EmbedHandshakeError) {
-        // Mid-life model mismatch: the mismatch path locked local and
-        // noted it. A local-locked state can never re-probe, so the
-        // generic fallback note (which promises a re-probe) would
-        // contradict it - delegate quietly.
-        return this.#localEmbed(kind, text);
+        throw await this.#mismatch(err.daemonModel);
       }
-      if (err instanceof EmbedTimeoutError) {
-        this.#consecutiveTimeouts += 1;
-        if (this.#consecutiveTimeouts >= this.#timeoutThreshold) {
-          this.#consecutiveTimeouts = 0;
-          this.#cooldownUntil = this.#now() + this.#cooldownMs;
-          this.#noteOnce(
-            "cool-down",
-            `the embed daemon stayed unresponsive (${this.#timeoutThreshold} consecutive timeouts); embedding in-process for ${Math.round(this.#cooldownMs / 1000)}s before re-probing`,
-          );
-        }
-      }
-      // One request's failure never changes state: the next embed re-probes
-      // the socket, so a daemon that returns mid-life is used again. The
-      // note names the failure class: a daemon that ANSWERED (an error
-      // response, a malformed line) is a different animal from one that
-      // could not be reached at all.
+      // Row 6: an embed-stage failure (a timeout while embedding, an error
+      // response, a transport drop). The daemon may answer hello fine while
+      // failing embeds - that is D8's counting domain server-side; here the
+      // failure counter drives the starvation escalation.
+      this.#failures += 1;
       const message = err instanceof Error ? err.message : String(err);
       const isDaemonError = err instanceof DaemonErrorResponse || err instanceof DaemonProtocolError;
       const cause = isDaemonError ? "the embed daemon answered with an error" : "the embed daemon is unreachable";
       this.#noteOnce(
-        "fallback",
-        `embedding in-process (${cause}: ${message}); will re-probe on the next embed`,
+        "embed-failed",
+        `the embed failed (${cause}: ${message}); failing fast before the next re-probe`,
       );
-      return this.#localEmbed(kind, text);
-    }
-  }
-
-  /** The memoized resolve-time policy. See the module doc for the branches. */
-  async #ensureResolved(): Promise<void> {
-    this.#resolving ??= this.#resolve();
-    try {
-      await this.#resolving;
-    } catch (err) {
-      // A rejected resolve must not poison every later embed: clear the
-      // memo so the next embed re-runs the policy (the same memo-clearing
-      // BgeEmbeddingModel.load does for a failed model load).
-      this.#resolving = null;
-      throw err;
-    }
-  }
-
-  async #resolve(): Promise<void> {
-    if (!this.#daemonEnabled()) {
-      this.#lockLocal("the embed daemon is disabled (THATCH_EMBED_DAEMON=off)");
-      return;
-    }
-    let probed = await this.#probe();
-    if (probed.ok) {
-      this.#accept(probed.hello);
-      return;
-    }
-    // No listener: the designed first-session case. One spawn attempt. A
-    // THROWING spawn (EAGAIN/ENOMEM under resource pressure) locks local
-    // exactly like a spawned daemon that never comes up - the rejection
-    // must never escape into the resolver memo (see #ensureResolved).
-    let spawned: "running" | "failed";
-    try {
-      spawned = await this.#ensureDaemonRunning();
-    } catch (err) {
-      this.#lockLocal(`the embed daemon could not be started (${err instanceof Error ? err.message : err})`);
-      return;
-    }
-    if (spawned === "running") {
-      probed = await this.#probe();
-      if (probed.ok) {
-        this.#accept(probed.hello);
-        return;
+      // Row 6 is the only escalation site: the starvation window arms when
+      // the failure threshold is reached against a probe-healthy daemon.
+      const escalated = this.#failures >= this.#failureThreshold;
+      if (escalated) {
+        this.#noteOnce(
+          "starvation",
+          `the embed daemon kept failing (${this.#failureThreshold} consecutive failures); failing fast for ${Math.round(STARVATION_COOLDOWN_MS / 60_000)} minutes so it can idle out and be replaced`,
+        );
       }
+      await this.#armCooldown(escalated ? STARVATION_COOLDOWN_MS : this.#cooldownMs);
+      throw new EmbeddingUnavailableError(`the embed failed (${cause}: ${message})`);
     }
-    this.#lockLocal(`the embed daemon could not be started (${probed.reason})`);
-  }
-
-  #accept(hello: HelloResponse): void {
-    if (hello.model !== this.name) {
-      // Different model, different vector space: the daemon is UNUSABLE for
-      // this session, and spawning another cannot help (the lock guarantees
-      // one daemon per DB path). Locked without a spawn attempt.
-      this.#lockLocal(`the embed daemon serves "${hello.model}", not "${this.name}" (model mismatch)`);
-      return;
-    }
-    if (hello.version !== pkg.version) {
-      // Version-skew warning in detectSkew's tone. Not a lock: raw embeds
-      // are version-agnostic, and the stale daemon idles out once traffic
-      // pauses (hellos never keep it alive).
-      this.#noteOnce(
-        `skew-${hello.version}`,
-        `thatch was upgraded to v${pkg.version} but the embed daemon is running v${hello.version} (pid ${hello.pid}); it will be replaced once its traffic pauses`,
-      );
-    }
-    this.#state = "remote";
-  }
-
-  #lockLocal(reason: string): void {
-    this.#state = "local-locked";
-    this.#noteOnce(`locked-${reason}`, `embedding in-process for this session's lifetime: ${reason}`);
   }
 
   #noteOnce(key: string, msg: string): void {
     if (this.#notedReasons.has(key)) return;
     this.#notedReasons.add(key);
-    this.#note(`${msg} [${this.#mode}]`);
+    try {
+      this.#note(`${msg} [${this.#mode}]`);
+    } catch {
+      // The note sink is diagnostics, never control flow: a throwing sink
+      // must not convert a clean degrade into a wedged resolver.
+    }
+  }
+
+  /** The upgrade note: a daemon serving an older thatch version is still a
+   *  working daemon (raw embeds are version-agnostic), so the skew is a
+   *  once-per-version note, never a state change. */
+  #noteSkew(hello: HelloResponse): void {
+    if (hello.version === pkg.version) return;
+    this.#noteOnce(
+      `skew-${hello.version}`,
+      `thatch was upgraded to v${pkg.version} but the embed daemon is running v${hello.version} (pid ${hello.pid}); it will be replaced once its traffic pauses`,
+    );
   }
 
   async #probe(): Promise<{ ok: true; hello: HelloResponse } | { ok: false; reason: string }> {
     let conn: DaemonConnection | null = null;
     try {
       conn = await this.#dial();
-      const res = await this.#withTimeout(conn.hello(), "hello");
+      const res = await this.#withTimeout(conn.hello(), "hello", this.#requestTimeoutMs);
       if (!res.ok) return { ok: false, reason: res.error };
       return { ok: true, hello: res };
     } catch (err) {
@@ -421,18 +545,17 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
     }
   }
 
-  async #remoteEmbed(kind: "query" | "passage", text: string): Promise<Float32Array> {
+  async #remoteEmbed(kind: "query" | "passage", text: string, timeoutMs: number): Promise<Float32Array> {
     const conn = await this.#dial();
     try {
-      const hello = await this.#withTimeout(conn.hello(), "hello");
+      const hello = await this.#withTimeout(conn.hello(), "hello", timeoutMs);
       if (!hello.ok) throw new DaemonErrorResponse(hello.error);
       if (hello.model !== this.name) {
         // Mid-life model change on the daemon: same unusable-space logic as
-        // resolve time. Locked for the process lifetime.
-        this.#lockLocal(`the embed daemon now serves "${hello.model}", not "${this.name}" (model mismatch)`);
-        throw new EmbedHandshakeError(`model mismatch: ${hello.model}`);
+        // resolve time.
+        throw new EmbedHandshakeError(hello.model);
       }
-      const res = await this.#withTimeout(conn.embed(kind, text), "embed");
+      const res = await this.#withTimeout(conn.embed(kind, text), "embed", timeoutMs);
       if (!res.ok) throw new DaemonErrorResponse(res.error);
       if (!("vector" in res)) throw new Error("the embed response carried no vector");
       return Float32Array.from(res.vector);
@@ -458,19 +581,19 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
       );
     };
     try {
-      return await this.#withTimeout(dialing, "connect", closeOnArrival);
+      return await this.#withTimeout(dialing, "connect", this.#requestTimeoutMs, closeOnArrival);
     } catch (err) {
       closeOnArrival();
       throw err;
     }
   }
 
-  #withTimeout<T>(p: Promise<T>, op: string, onTimeout?: () => void): Promise<T> {
+  #withTimeout<T>(p: Promise<T>, op: string, timeoutMs: number, onTimeout?: () => void): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         onTimeout?.();
         reject(new EmbedTimeoutError(op));
-      }, this.#requestTimeoutMs);
+      }, timeoutMs);
       p.then(
         (v) => {
           clearTimeout(timer);
@@ -483,20 +606,16 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
       );
     });
   }
-
-  async #localEmbed(kind: "query" | "passage", text: string): Promise<Float32Array> {
-    this.#local ??= this.#localFactory();
-    return kind === "query" ? this.#local.queryEmbed(text) : this.#local.passageEmbed(text);
-  }
 }
 
 /**
- * The one new symbol src/mcp.ts learns. Returns the resolver wrapper
- * synchronously - no probe, no spawn; the policy runs lazily on the first
- * embed and is memoized for the process lifetime. Bundled (plugin-regime)
- * sessions participate fully: the daemon has single-owner semantics (the
- * sqlite lock), so unlike the sideband and the version file there is no
- * collision to skip - see docs/plans/embedding-daemon.md, ruling 2.
+ * The one resolver constructor every embedding caller learns. Returns the
+ * wrapper synchronously - no probe, no spawn; the policy runs PER EMBED
+ * from stored state (the D4 decision table), so the wrapper holds no ONNX
+ * model with the knob on. Instances are lightweight: the plugin regime
+ * memoizes them per (db path, model) in src/runtime.ts's resolverMemo.
+ * The daemon has single-owner semantics (the sqlite lock), so unlike the
+ * sideband and the version file there is no collision to skip.
  */
 export function resolveEmbeddingModel(dbPath: string, modelName: string, mode: "standalone" | "bundled"): EmbeddingModel {
   return new RemoteEmbeddingModel({ dbPath, modelName, mode });

@@ -1,11 +1,17 @@
 #!/bin/sh
-# The thatch launcher: picks the runtime by PROBED capability, not by
-# PATH name alone (docs/plans/node-sqlite-driver.md, D12). Every row
-# must resolve without a login shell - hook hosts spawn this file
-# directly, shebang honored. The dist-existence test is load-bearing:
-# the Nix package ships no dist/ (no bundle step in the derivation), so
-# a capable system node must fall through to the bun row instead of
-# exec'ing a nonexistent file.
+# The thatch launcher: picks the runtime by the HARNESS's preference, with
+# a capability probe as the gate (docs/plans/embedding-daemon-rethink.md,
+# D9). The old node-first ordering was orphaned (no recorded rationale) and
+# is dropped: the harness whose child this is prefers its native runtime -
+# opencode runs on bun and prefers it; Claude Code and Cursor are
+# node-native and their MCP children inherit that world. With the
+# wasmPaths engine fix plus the onnxruntime-node stub, either runtime runs
+# the embedding engine everywhere, so the pick is about harness affinity,
+# not capability. Every row must resolve without a login shell - hook
+# hosts spawn this file directly, shebang honored. The dist-existence test
+# is load-bearing: the Nix package ships no dist/ (no bundle step in the
+# derivation), so a harness preferring node must fall through to the bun
+# row instead of exec'ing a nonexistent file.
 #
 # The shim's own symlinks resolve BEFORE root is computed: npm's global
 # bin-link (and a hand-made ~/.local/bin symlink) exec a LINK whose
@@ -22,19 +28,50 @@ while [ -L "$target" ]; do
 done
 root=$(CDPATH= cd "$(dirname "$target")/.." && pwd)
 
-# Row 1: a node on PATH whose node:sqlite actually resolves - the probe,
-# not the name: node 22.5-22.12 ships the module behind a flag and would
-# die at import - plus the bundled dist (bin/thatch.ts bundled by
-# prepack). A node that fails the probe is treated as absent.
-if command -v node >/dev/null 2>&1; then
-    if node -e 'require("node:sqlite")' >/dev/null 2>&1 && [ -f "$root/dist/thatch.js" ]; then
-        exec node "$root/dist/thatch.js" "$@"
-    fi
+# Harness detection from the env the host leaves in its children: opencode
+# sets OPENCODE (and OPENCODE_SESSION_ID); Claude Code sets CLAUDECODE and
+# CLAUDE_PROJECT_DIR; Cursor sets CURSOR_PROJECT_DIR. An unrecognized host
+# keeps the node-first order (the shipped incumbent).
+harness=node
+if [ -n "$OPENCODE" ] || [ -n "$OPENCODE_SESSION_ID" ]; then
+    harness=opencode
+elif [ -n "$CLAUDECODE" ] || [ -n "$CLAUDE_PROJECT_DIR" ] || [ -n "$CURSOR_PROJECT_DIR" ]; then
+    harness=claude
 fi
 
-# Row 2: a bun on PATH runs the TypeScript source.
-if command -v bun >/dev/null 2>&1; then
-    exec bun "$root/bin/thatch.ts" "$@"
+if [ "$harness" = "opencode" ]; then
+    # Row 1 (opencode): a VALIDATED bun on PATH runs the TypeScript source -
+    # the native runtime, and the embedding engine's proven home. A bun
+    # that exists but cannot run must fall through to the capable runtime,
+    # not starve it (the broken-bun-on-PATH field case).
+    if command -v bun >/dev/null 2>&1; then
+        if bun --version >/dev/null 2>&1; then
+            exec bun "$root/bin/thatch.ts" "$@"
+        fi
+    fi
+
+    # Row 2 (opencode fallback): a node whose node:sqlite actually
+    # resolves - the probe, not the name: node 22.5-22.12 ships the module
+    # behind a flag and would die at import - plus the bundled dist.
+    if command -v node >/dev/null 2>&1; then
+        if node -e 'require("node:sqlite")' >/dev/null 2>&1 && [ -f "$root/dist/thatch.js" ]; then
+            exec node "$root/dist/thatch.js" "$@"
+        fi
+    fi
+else
+    # Row 1 (claude/cursor/unknown): a capable node with the bundled dist -
+    # the harness-native runtime. A node that fails the probe is treated
+    # as absent.
+    if command -v node >/dev/null 2>&1; then
+        if node -e 'require("node:sqlite")' >/dev/null 2>&1 && [ -f "$root/dist/thatch.js" ]; then
+            exec node "$root/dist/thatch.js" "$@"
+        fi
+    fi
+
+    # Row 2: a bun on PATH runs the TypeScript source.
+    if command -v bun >/dev/null 2>&1; then
+        exec bun "$root/bin/thatch.ts" "$@"
+    fi
 fi
 
 # Row 3: nothing usable - fail loudly with the missing prerequisites.

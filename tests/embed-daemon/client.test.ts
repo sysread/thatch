@@ -1,14 +1,16 @@
 import { describe, test, expect } from "bun:test";
 import { join } from "node:path";
 import { RemoteEmbeddingModel, embedLockPath, embedSocketPath, type DaemonConnection, type Transport } from "../../src/embed-daemon/client";
+import { EmbeddingUnavailableError } from "../../src/embeddings";
 import type { DaemonResponse, HelloResponse } from "../../src/embed-daemon/protocol";
 import type { EmbeddingModel } from "../../src/embeddings";
 import pkg from "../../package.json";
 
+
 // The client unit tier: an in-memory transport, every dependency injected
 // - including the daemon knob's read (no process.env mutation anywhere in
-// this file). The policy branches tested here mirror
-// docs/plans/embedding-daemon.md's client state matrix.
+// this file). The policy branches tested here are exactly the rows of
+// docs/plans/embedding-daemon-rethink.md's D4 decision table.
 
 let notes: string[];
 
@@ -44,12 +46,15 @@ class FakeDaemon {
   embedError: string | null = null;
   wedgeHello = false;
   wedgeEmbed = false;
+  // Holds each embed open for this long before answering (real sleep):
+  // the cold-start timeout's probe.
+  embedDelayMs = 0;
   // Mid-life death: the socket is GONE (connect fails, nothing answers).
   dead = false;
   vector: number[] = [1, 2, 3];
   #seq = 0;
 
-  handle(op: string): Promise<DaemonResponse> {
+  async handle(op: string): Promise<DaemonResponse> {
     this.connections += 1;
     if (op === "hello") {
       if (this.wedgeHello) return new Promise(() => {});
@@ -57,6 +62,7 @@ class FakeDaemon {
       const res: HelloResponse = { ok: true, model: this.helloModel, version: this.helloVersion, pid: 4242 };
       return Promise.resolve(res);
     }
+    if (this.embedDelayMs) await new Promise((r) => setTimeout(r, this.embedDelayMs));
     if (this.wedgeEmbed) return new Promise(() => {});
     if (this.embedError) return Promise.resolve({ ok: false, error: this.embedError });
     return Promise.resolve({ ok: true, vector: this.vector, model: this.helloModel, version: this.helloVersion, pid: 4242 });
@@ -70,20 +76,24 @@ class FakeDaemon {
   }
 }
 
-/** The local fallback's spy: distinct vectors, load/dispose counters. */
-class LocalModel implements EmbeddingModel {
+/** The knob-off model's spy: distinct vectors, construction/load/dispose
+ *  counters, and the options the resolver handed the factory. */
+class OffModel implements EmbeddingModel {
   loads = 0;
   disposed = 0;
   loaded = false;
   name = "mock";
+  offOptions: { idleTtlMs: number } | null = null;
   async load(): Promise<void> {
     this.loads += 1;
     this.loaded = true;
   }
   async queryEmbed(_text: string): Promise<Float32Array> {
+    await this.load();
     return Float32Array.from([7, 7, 7]);
   }
   async passageEmbed(_text: string): Promise<Float32Array> {
+    await this.load();
     return Float32Array.from([8, 8, 8]);
   }
   async dispose(): Promise<void> {
@@ -93,19 +103,22 @@ class LocalModel implements EmbeddingModel {
 
 interface BuildOpts {
   daemon?: FakeDaemon;
-  local?: LocalModel;
   transport?: Transport;
   ensureDaemonRunning?: () => Promise<"running" | "failed">;
   requestTimeoutMs?: number;
+  coldStartTimeoutMs?: number;
+  failureThreshold?: number;
   cooldownMs?: number;
   daemonEnabled?: () => boolean;
+  offModel?: OffModel;
+  note?: (msg: string) => void;
 }
 
 function build(opts: BuildOpts = {}) {
   notes = [];
   const daemon = opts.daemon ?? new FakeDaemon();
-  const local = opts.local ?? new LocalModel();
-  let factoryCalls = 0;
+  const offModel = opts.offModel ?? new OffModel();
+  const offFactoryCalls: Array<[string, { idleTtlMs: number }]> = [];
   const now = { value: 1_000_000 };
   const model = new RemoteEmbeddingModel({
     dbPath: "/tmp/fake-thatch.db",
@@ -113,17 +126,20 @@ function build(opts: BuildOpts = {}) {
     mode: "standalone",
     transport: opts.transport ?? daemon.transport(),
     ensureDaemonRunning: opts.ensureDaemonRunning ?? (async () => "failed" as const),
-    localFactory: () => {
-      factoryCalls += 1;
-      return local;
-    },
     requestTimeoutMs: opts.requestTimeoutMs,
+    coldStartTimeoutMs: opts.coldStartTimeoutMs,
+    failureThreshold: opts.failureThreshold,
     cooldownMs: opts.cooldownMs,
     daemonEnabled: opts.daemonEnabled ?? (() => true),
-    note: (msg) => notes.push(msg),
+    note: opts.note ?? ((msg) => notes.push(msg)),
+    offModelFactory: (name, offOpts) => {
+      offFactoryCalls.push([name, offOpts]);
+      offModel.offOptions = offOpts;
+      return offModel;
+    },
     now: () => now.value,
   });
-  return { model, daemon, local, now, notes, factoryCalls: () => factoryCalls };
+  return { model, daemon, offModel, now, notes, offFactoryCalls: () => offFactoryCalls };
 }
 
 // No env mutation in this file: the daemon knob is read through the
@@ -132,132 +148,214 @@ function build(opts: BuildOpts = {}) {
 // THATCH_EMBED_DAEMON.
 
 describe("RemoteEmbeddingModel", () => {
-  test("happy path: resolve, hello, embed, and the vector comes back", async () => {
+  test("row 3 happy path: probe, embed, and the vector comes back", async () => {
     const daemon = new FakeDaemon();
-    const { model, local, factoryCalls } = build({ daemon });
+    const { model } = build({ daemon });
     const vec = await model.queryEmbed("hello");
     expect([...vec]).toEqual([1, 2, 3]);
-    expect(model.state).toBe("remote");
-    // Lazy local: while the daemon serves, the local model is never built
-    // or loaded - a daemon-served session imports no ONNX runtime.
-    expect(factoryCalls()).toBe(0);
-    expect(local.loads).toBe(0);
+    expect(model.state).toBe("ready");
+    // The daemon served the embed; nothing was constructed in-process.
+    expect(daemon.connections).toBeGreaterThan(0);
   });
 
-  test("knob off locks local without touching the socket", async () => {
+  test("row 1: knob off constructs in-process WITHOUT touching the socket", async () => {
     const daemon = new FakeDaemon();
-    const { model, factoryCalls } = build({ daemon, daemonEnabled: () => false });
+    const { model, offModel, offFactoryCalls } = build({ daemon, daemonEnabled: () => false });
     const vec = await model.passageEmbed("hello");
     expect([...vec]).toEqual([8, 8, 8]);
-    expect(model.state).toBe("local-locked");
+    expect(model.state).toBe("off");
     expect(daemon.connections).toBe(0);
-    expect(factoryCalls()).toBe(1);
-    expect(notes.join("\n")).toContain("THATCH_EMBED_DAEMON=off");
+    // Constructed once (later embeds reuse it) WITH the 10-minute idle
+    // TTL: the escape hatch keeps today's release semantics - the
+    // resolver-level contract the model-level option tests do not pin.
+    expect(offFactoryCalls()).toHaveLength(1);
+    expect(offFactoryCalls()[0]![0]).toBe("mock");
+    expect(offFactoryCalls()[0]![1].idleTtlMs).toBe(10 * 60 * 1000);
+    await model.passageEmbed("again");
+    expect(offFactoryCalls()).toHaveLength(1);
+    expect(offModel.loads).toBe(2);
   });
 
-  test("model mismatch at hello locks local WITHOUT spawning", async () => {
+  test("row 4: model mismatch at hello arms the cooldown WITHOUT spawning", async () => {
     const daemon = new FakeDaemon();
     daemon.helloModel = "other-model";
     let spawns = 0;
-    const { model, local } = build({
+    const { model } = build({
       daemon,
       ensureDaemonRunning: async () => {
         spawns += 1;
         return "running" as const;
       },
     });
-    const vec = await model.queryEmbed("hello");
-    expect([...vec]).toEqual([7, 7, 7]);
-    expect(model.state).toBe("local-locked");
+    await expect(model.queryEmbed("hello")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(model.state).toBe("cooldown");
     expect(spawns).toBe(0);
-    expect(notes.join("\n")).toContain("model mismatch");
-    void local;
+    expect(notes.join("\n")).toContain('serves "other-model", not "mock"');
+    // Row 2: inside the cooldown, fail fast with NO socket contact.
+    const connsAtArm = daemon.connections;
+    await expect(model.queryEmbed("during")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(daemon.connections).toBe(connsAtArm);
   });
 
-  test("spawn failure locks local with a one-time note", async () => {
-    const daemon = new FakeDaemon();
-    daemon.helloError = null;
+  test("row 5: spawn failure arms the cooldown; row 2 holds until it expires; row 5 re-spawns after", async () => {
     // No listener ever: the transport itself fails to connect.
     const failing: Transport = async () => {
       throw new Error("connect failed (ENOENT)");
     };
-    notes = [];
-    const local = new LocalModel();
-    const model = new RemoteEmbeddingModel({
-      dbPath: "/tmp/fake-thatch.db",
-      modelName: "mock",
-      mode: "standalone",
+    let spawns = 0;
+    const { model, now } = build({
       transport: failing,
-      ensureDaemonRunning: async () => "failed",
-      localFactory: () => local,
-      note: (msg) => notes.push(msg),
-      now: () => 1_000_000,
+      ensureDaemonRunning: async () => {
+        spawns += 1;
+        return "failed" as const;
+      },
     });
-    const vec = await model.queryEmbed("hello");
-    expect([...vec]).toEqual([7, 7, 7]);
-    expect(model.state).toBe("local-locked");
-    expect(notes).toHaveLength(1);
+    await expect(model.queryEmbed("a")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(model.state).toBe("cooldown");
+    expect(notes.join("\n")).toContain("could not be started");
+    expect(spawns).toBe(1);
+    // Row 2 inside the window: fail fast, no spawn attempt.
+    await expect(model.queryEmbed("b")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(spawns).toBe(1);
+    // Expiry: row 5 re-probes and re-spawns (the memo was reset at arm time).
+    now.value += 61_000;
+    await expect(model.queryEmbed("c")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(spawns).toBe(2);
   });
 
-  test("per-embed fallback on daemon death, then self-healing when it returns", async () => {
+  test("row 5 cold start: the spawning embed runs the extended timeout", async () => {
     const daemon = new FakeDaemon();
-    const { model, daemon: d, factoryCalls } = build({ daemon });
+    // The fresh daemon's model load holds each embed for 100ms - longer
+    // than the normal 20ms timeout, well under the 5s cold-start window.
+    // The daemon is ABSENT at probe time (the spawn brings it up): that is
+    // the row-5 path the extension exists for.
+    daemon.embedDelayMs = 100;
+    daemon.dead = true;
+    const { model } = build({
+      daemon,
+      requestTimeoutMs: 20,
+      coldStartTimeoutMs: 5_000,
+      ensureDaemonRunning: async () => {
+        // The spawn "brought the daemon up": it answers after this call.
+        daemon.dead = false;
+        return "running" as const;
+      },
+    });
+    // The FIRST embed survives the load (the extended window).
     expect([...await model.queryEmbed("a")]).toEqual([1, 2, 3]);
-
-    // The daemon "dies" for embeds: the embed reports an error response
-    // (the request-time failure shape). State must NOT change.
-    d.embedError = "model exploded";
-    expect([...await model.queryEmbed("b")]).toEqual([7, 7, 7]);
-    expect(model.state).toBe("remote");
-    expect(factoryCalls()).toBe(1);
-
-    // The daemon returns: the next embed re-probes and uses it again.
-    d.embedError = null;
-    expect([...await model.queryEmbed("c")]).toEqual([1, 2, 3]);
-    // The first-delegation note was emitted exactly once across the outage.
-    const fallbackNotes = notes.filter((n) => n.includes("embedding in-process (the embed daemon answered with an error"));
-    expect(fallbackNotes).toHaveLength(1);
+    // A later embed at the normal timeout times out: the extension applied
+    // to the spawning embed only.
+    daemon.embedDelayMs = 100;
+    await expect(model.queryEmbed("b")).rejects.toThrow(EmbeddingUnavailableError);
   });
 
-  test("mid-life connect failure delegates to local and keeps the remote state", async () => {
-    // The stale-socket death shape: the daemon is GONE, the connect
-    // itself fails. One request delegates; the state must NOT change -
-    // the next embed re-probes, so a returning daemon is used again.
+  test("row 6: an embed-stage failure arms the cooldown and raises the degrade", async () => {
     const daemon = new FakeDaemon();
-    const { model } = build({ daemon });
+    const { model, now } = build({ daemon });
+    expect([...await model.queryEmbed("a")]).toEqual([1, 2, 3]);
+    daemon.embedError = "model exploded";
+    await expect(model.queryEmbed("b")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(model.state).toBe("cooldown");
+    expect(notes.join("\n")).toContain("the embed daemon answered with an error");
+    // Row 2 inside the window; row 3 after it (the daemon "healed").
+    await expect(model.queryEmbed("c")).rejects.toThrow(EmbeddingUnavailableError);
+    daemon.embedError = null;
+    now.value += 61_000;
+    expect([...await model.queryEmbed("d")]).toEqual([1, 2, 3]);
+  });
+
+  test("row 6 escalation: three failures across cooldown cycles arm the 30-minute starvation window", async () => {
+    const daemon = new FakeDaemon();
+    daemon.embedError = "model exploded";
+    const { model, now } = build({ daemon, failureThreshold: 3 });
+    // One embed-stage failure per cooldown window (row 2 fail-fasts inside
+    // a window): the counter reaches the threshold on the third cycle.
+    for (let i = 0; i < 3; i++) {
+      await expect(model.queryEmbed(`t${i}`)).rejects.toThrow(EmbeddingUnavailableError);
+      now.value += 61_000;
+    }
+    expect(model.state).toBe("cooldown");
+    expect(notes.join("\n")).toContain("failing fast for 30 minutes");
+    // At +61s the SHORT cooldown would have expired - the starvation window
+    // has not: still fail-fast, no socket contact.
+    now.value += 61_000;
+    const connsAtEscalation = daemon.connections;
+    await expect(model.queryEmbed("during")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(daemon.connections).toBe(connsAtEscalation);
+    // At +30 min the daemon (healed) serves again.
+    daemon.embedError = null;
+    now.value += 31 * 60_000;
+    expect([...await model.queryEmbed("after")]).toEqual([1, 2, 3]);
+  });
+
+  test("a served embed resets the failure counter: isolated failures never escalate", async () => {
+    const daemon = new FakeDaemon();
+    const { model, now } = build({ daemon, failureThreshold: 3 });
+    // Two failures, one success (counter resets), two more failures: the
+    // cooldown stays SHORT - recovery at +61s, not the starvation window.
+    daemon.embedError = "boom";
+    await expect(model.queryEmbed("a")).rejects.toThrow(EmbeddingUnavailableError);
+    now.value += 61_000;
+    await expect(model.queryEmbed("b")).rejects.toThrow(EmbeddingUnavailableError);
+    now.value += 61_000;
+    daemon.embedError = null;
+    expect([...await model.queryEmbed("c")]).toEqual([1, 2, 3]);
+    daemon.embedError = "boom";
+    await expect(model.queryEmbed("d")).rejects.toThrow(EmbeddingUnavailableError);
+    now.value += 61_000;
+    await expect(model.queryEmbed("e")).rejects.toThrow(EmbeddingUnavailableError);
+    // Short window: healed daemon serves at +61s.
+    daemon.embedError = null;
+    now.value += 61_000;
+    expect([...await model.queryEmbed("f")]).toEqual([1, 2, 3]);
+  });
+
+  test("mid-life death takes the spawn path on the next embed, then recovers", async () => {
+    // The stale-socket death shape: the daemon is GONE, the connect itself
+    // fails. The spawn attempt runs (memo reset at the previous arm), fails
+    // while the daemon is dead, and a healed daemon serves after expiry.
+    const daemon = new FakeDaemon();
+    let spawns = 0;
+    const { model, now } = build({
+      daemon,
+      ensureDaemonRunning: async () => {
+        spawns += 1;
+        return daemon.dead ? ("failed" as const) : ("running" as const);
+      },
+    });
     expect([...await model.queryEmbed("a")]).toEqual([1, 2, 3]);
     daemon.dead = true;
-    expect([...await model.queryEmbed("b")]).toEqual([7, 7, 7]);
-    expect(model.state).toBe("remote");
-    expect(notes.join("\n")).toContain("the embed daemon is unreachable");
+    await expect(model.queryEmbed("b")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(spawns).toBe(1);
+    expect(notes.join("\n")).toContain("could not be started");
+    // Healed + expiry: row 5's re-probe hits, the daemon serves again.
+    daemon.dead = false;
+    now.value += 61_000;
+    expect([...await model.queryEmbed("c")]).toEqual([1, 2, 3]);
   });
 
-  test("mid-life model mismatch locks local with only the lock note", async () => {
-    // The daemon restarted serving a different model. The lock note and
-    // the generic fallback note would contradict each other ("this
-    // session's lifetime" vs "will re-probe") - only the lock note flies.
+  test("mid-life model mismatch arms the cooldown with only the mismatch note", async () => {
     const daemon = new FakeDaemon();
     const { model } = build({ daemon });
     expect([...await model.queryEmbed("a")]).toEqual([1, 2, 3]);
     daemon.helloModel = "other-model";
-    expect([...await model.queryEmbed("b")]).toEqual([7, 7, 7]);
-    expect(model.state).toBe("local-locked");
-    expect(notes).toHaveLength(1);
+    await expect(model.queryEmbed("b")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(model.state).toBe("cooldown");
     expect(notes[0]).toContain("model mismatch");
-    expect(notes.join("\n")).not.toContain("will re-probe");
+    expect(notes).toHaveLength(1);
   });
 
-  test("a version-skewed daemon notes the upgrade once and stays remote", async () => {
+  test("a version-skewed daemon notes the upgrade once and stays ready", async () => {
     // Raw embeds are version-agnostic: a daemon serving an older thatch
     // version is still a working daemon. The skew is noted ONCE (the
-    // noteOnce key carries the skewed version), the state stays remote,
+    // noteOnce key carries the skewed version), the state stays ready,
     // and the note names both sides of the skew - the session's version
     // and the daemon's.
     const daemon = new FakeDaemon();
     daemon.helloVersion = "0.0.1";
     const { model, notes } = build({ daemon });
     expect([...await model.queryEmbed("a")]).toEqual([1, 2, 3]);
-    expect(model.state).toBe("remote");
+    expect(model.state).toBe("ready");
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain(`thatch was upgraded to v${pkg.version}`);
     expect(notes[0]).toContain("v0.0.1");
@@ -286,98 +384,67 @@ describe("RemoteEmbeddingModel", () => {
         setTimeout(() => resolve(late), 80);
       });
     const { model } = build({ transport: slowTransport, requestTimeoutMs: 20 });
-    expect([...await model.queryEmbed("hello")]).toEqual([7, 7, 7]);
+    await expect(model.queryEmbed("hello")).rejects.toThrow(EmbeddingUnavailableError);
     await new Promise((r) => setTimeout(r, 120));
     expect(lateCloses).toBe(1);
   });
 
-  test("a wedged-but-live daemon times out, delegates to local, and never hangs", async () => {
+  test("a wedged-but-live daemon times out and raises the degrade, never hangs", async () => {
     const daemon = new FakeDaemon();
     daemon.wedgeEmbed = true;
-    const { model, factoryCalls } = build({ daemon, requestTimeoutMs: 20 });
+    const { model } = build({ daemon, requestTimeoutMs: 20 });
     const started = Date.now();
-    const vec = await model.queryEmbed("hello");
-    expect([...vec]).toEqual([7, 7, 7]);
+    await expect(model.queryEmbed("hello")).rejects.toThrow(EmbeddingUnavailableError);
     expect(Date.now() - started).toBeLessThan(2000);
-    expect(factoryCalls()).toBe(1);
   });
 
-  test("three consecutive timeouts trip a 60s cool-down; embeds stay local until it expires", async () => {
-    const daemon = new FakeDaemon();
-    daemon.wedgeEmbed = true;
-    const { model, daemon: d, now } = build({ daemon, requestTimeoutMs: 10, cooldownMs: 60_000 });
-
-    for (let i = 0; i < 3; i++) await model.queryEmbed(`t${i}`);
-    // Cool-down armed: further embeds do not touch the socket at all.
-    const connsAtTrip = d.connections;
-    await model.queryEmbed("during-cooldown");
-    expect(d.connections).toBe(connsAtTrip);
-
-    // After the cool-down expires, the wrapper re-probes (and the wedge
-    // is over, so the daemon serves again).
-    daemon.wedgeEmbed = false;
-    now.value += 61_000;
-    expect([...await model.queryEmbed("after")]).toEqual([1, 2, 3]);
-  });
-
-  test("dispose releases the local model when one was built", async () => {
-    const { model, local } = build({ daemonEnabled: () => false });
-    await model.queryEmbed("hello");
-    await model.dispose();
-    expect(local.disposed).toBe(1);
-  });
-
-  test("a throwing spawn locks local with the note; later embeds still work", async () => {
+  test("a throwing spawn arms the cooldown with the note; the retry re-attempts", async () => {
     // No listener anywhere, and the spawn itself throws (EAGAIN/ENOMEM
-    // under resource pressure). The rejection must resolve local-locked
-    // with the note - NOT memoize into every later embed.
+    // under resource pressure). The rejection is the clean degrade - NOT
+    // a poisoned memo: the cooldown expiry re-runs the spawn.
     const failing: Transport = async () => {
       throw new Error("connect failed (ENOENT)");
     };
     let spawnAttempts = 0;
-    const { model, local, factoryCalls } = build({
+    const { model, now } = build({
       transport: failing,
       ensureDaemonRunning: async () => {
         spawnAttempts += 1;
         throw new Error("spawn failed: EAGAIN");
       },
     });
-    expect([...await model.queryEmbed("a")]).toEqual([7, 7, 7]);
-    expect(model.state).toBe("local-locked");
+    await expect(model.queryEmbed("a")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(model.state).toBe("cooldown");
     expect(spawnAttempts).toBe(1);
     expect(notes.join("\n")).toContain("could not be started");
     expect(notes.join("\n")).toContain("EAGAIN");
-    // Later embeds are served locally forever (locked), not poisoned by
-    // the memoized rejection.
-    expect([...await model.passageEmbed("b")]).toEqual([8, 8, 8]);
-    expect(factoryCalls()).toBe(1);
-    void local;
+    now.value += 61_000;
+    await expect(model.queryEmbed("b")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(spawnAttempts).toBe(2);
   });
 
-  test("a rejected resolve clears the memo so the next embed re-runs the policy", async () => {
-    // With spawn failures caught, the one rejection left is a throwing
-    // note sink. The memo must clear: the second embed re-runs the policy
-    // and succeeds instead of rethrowing the memoized rejection forever.
+  test("a throwing note sink does not wedge the resolver", async () => {
+    // The note sink is diagnostics, not control flow: a throwing note must
+    // not convert a degrade into a wedged resolver.
     const failing: Transport = async () => {
       throw new Error("connect failed (ENOENT)");
     };
-    const model = new RemoteEmbeddingModel({
-      dbPath: "/tmp/fake-thatch.db",
-      modelName: "mock",
-      mode: "standalone",
+    const { model, now } = build({
       transport: failing,
-      ensureDaemonRunning: async () => "failed" as const,
-      daemonEnabled: () => true,
-      localFactory: () => new LocalModel(),
       note: () => {
         throw new Error("note sink blew up");
       },
-      now: () => 1_000_000,
     });
-    await expect(model.queryEmbed("a")).rejects.toThrow("note sink blew up");
-    // The memo cleared: the policy ran again (the note key is already
-    // recorded, so this resolve completes) and the embed lands locally.
-    expect([...await model.queryEmbed("b")]).toEqual([7, 7, 7]);
+    await expect(model.queryEmbed("a")).rejects.toThrow(EmbeddingUnavailableError);
+    now.value += 61_000;
+    await expect(model.queryEmbed("b")).rejects.toThrow(EmbeddingUnavailableError);
+  });
+
+  test("dispose releases the knob-off model when one was built", async () => {
+    const { model, offModel } = build({ daemonEnabled: () => false });
+    await model.queryEmbed("hello");
+    await model.dispose();
+    expect(offModel.disposed).toBe(1);
   });
 });
 
@@ -395,8 +462,9 @@ describe("embedCacheDir path policy", () => {
     const modulePath = join(import.meta.dir, "..", "..", "src", "embed-daemon", "client.ts");
     const script = `import { embedSocketPath, embedLockPath } from ${JSON.stringify(modulePath)};
 const db = ${JSON.stringify(dbPath)};
-console.log(embedSocketPath(db));
-console.log(embedLockPath(db));`;
+const model = "Xenova/bge-small-en-v1.5";
+console.log(embedSocketPath(db, model));
+console.log(embedLockPath(db, model));`;
     const resolveUnder = (tmpDirValue: string): string[] =>
       Bun.spawnSync([process.execPath, "-e", script], {
         env: { ...process.env, TMPDIR: tmpDirValue } as Record<string, string>,
@@ -411,7 +479,7 @@ console.log(embedLockPath(db));`;
     const viaB = resolveUnder("/tmp/regression-tmpdir-b");
     // Both envs land on the same paths, and on THIS process's resolution
     // too: every process agrees on one socket per DB path.
-    expect(viaA).toEqual([embedSocketPath(dbPath), embedLockPath(dbPath)]);
+    expect(viaA).toEqual([embedSocketPath(dbPath, "Xenova/bge-small-en-v1.5"), embedLockPath(dbPath, "Xenova/bge-small-en-v1.5")]);
     expect(viaB).toEqual(viaA);
     // The anchor itself: /tmp/thatch-<uid>, not any TMPDIR-derived base.
     expect(viaA[0]).toMatch(/^\/tmp\/thatch-\d+\//);

@@ -61,7 +61,7 @@ function helloProbe(socketPath: string, timeoutMs = 500): Promise<DaemonResponse
  * subprocess boundary.
  */
 function daemonSocketCandidates(dbPath: string): string[] {
-  return [embedSocketPath(dbPath)];
+  return [embedSocketPath(dbPath, "mock")];
 }
 
 async function probeAnySocket(dbPath: string, timeoutMs = 500): Promise<DaemonResponse | null> {
@@ -94,6 +94,7 @@ function sandbox(): { dir: string; env: Record<string, string>; dbPath: string }
     THATCH_QUEUE_DIR: join(dir, "queue"),
     THATCH_MODEL: "mock",
     THATCH_NO_NOTIFY: "1",
+    THATCH_EMBED_DAEMON_COOLDOWN_MS: "3000",
     XDG_CONFIG_HOME: join(dir, "config"),
     XDG_DATA_HOME: join(dir, "data"),
     XDG_CACHE_HOME: join(dir, "cache"),
@@ -115,7 +116,7 @@ async function waitForDaemon(dbPath: string, timeoutMs = 15000): Promise<Extract
 }
 
 describe("embed daemon integration (real processes, mock model)", () => {
-  test("two servers on one DB share one daemon; daemon death falls back; a fresh server respawns", async () => {
+  test("two servers on one DB share one daemon; daemon death degrades cleanly; a fresh server respawns", async () => {
     const { env, dbPath } = sandbox();
 
     // Server 1: the first standalone session - its startup behavior seed
@@ -153,9 +154,14 @@ describe("embed daemon integration (real processes, mock model)", () => {
     const recallText1 = recall1.result?.content?.[0]?.text ?? "";
     expect(recallText1).toContain("shared-daemon");
 
-    // Kill the daemon: both servers keep serving via their LOCAL fallback.
+    // Kill the daemon. The two survivors take DIFFERENT D4 paths, pinned
+    // separately: server1 (the boot-spawner, holding a memoized spawn
+    // outcome) FAILS CLEANLY inside its cooldown - the memo blocks the
+    // respawn, so the degrade sentence is the observable; server2 (a pure
+    // prober, fresh memo) recovers IN-REQUEST - its remember spawns a new
+    // daemon and succeeds. THATCH_EMBED_DAEMON_COOLDOWN_MS keeps the
+    // window at 3s (no real 60s wait).
     process.kill(firstPid, "SIGTERM");
-    // The socket dies asynchronously; wait for it to stop answering.
     const deadDeadline = Date.now() + 10_000;
     for (;;) {
       const res = await probeAnySocket(dbPath, 200).catch(() => null);
@@ -163,21 +169,51 @@ describe("embed daemon integration (real processes, mock model)", () => {
       if (Date.now() > deadDeadline) throw new Error("the daemon socket never stopped answering");
       await new Promise((r) => setTimeout(r, 100));
     }
-    const rememberAfterDeath = await server2.request("tools/call", {
-      name: "memory_remember",
-      arguments: { content: QUERY_PREFIX + "the fallback keeps the session alive", label: "fallback-works" },
-    });
-    expect(rememberAfterDeath.result?.isError).toBe(false);
 
-    // A fresh server spawns a NEW daemon (recovery does not respawn in the
-    // surviving sessions - the new session is what brings one back).
+    // Server 1: the fail-cleanly case (memoized spawner).
+    const rememberAfterDeath = await server1.request("tools/call", {
+      name: "memory_remember",
+      arguments: { content: QUERY_PREFIX + "the degrade keeps the session clean", label: "degrade-works" },
+    });
+    expect(rememberAfterDeath.result?.isError).toBe(true);
+    const degradeText = rememberAfterDeath.result?.content?.[0]?.text ?? "";
+    expect(degradeText).toContain("not saved");
+
+    // Server 2: the in-request recovery case (fresh memo) - and its spawn
+    // is what brings the new daemon up.
+    const rememberAfterDeath2 = await server2.request("tools/call", {
+      name: "memory_remember",
+      arguments: { content: QUERY_PREFIX + "the in-request recovery spawns", label: "recovery-works" },
+    });
+    expect(rememberAfterDeath2.result?.isError).toBe(false);
+    const hello2b = await waitForDaemon(dbPath, 20000);
+    expect(hello2b.pid).not.toBe(firstPid);
+    const secondPid = hello2b.pid;
+
+    // Server 1's cooldown expires: its next remember re-probes (row 5) and
+    // rides the respawned daemon.
+    await new Promise((r) => setTimeout(r, 3500));
+    const rememberAfterCooldown = await server1.request("tools/call", {
+      name: "memory_remember",
+      arguments: { content: QUERY_PREFIX + "the cooldown expiry heals", label: "cooldown-heals" },
+    });
+    expect(rememberAfterCooldown.result?.isError).toBe(false);
+
+    // A fresh server SHARES the respawned daemon (same pid - one daemon
+    // per db+model).
     const server3 = bootServer(env);
     spawned.push(server3);
     await server3.request("initialize", {});
     const hello3 = await waitForDaemon(dbPath, 20000);
-    expect(hello3.pid).not.toBe(firstPid);
+    expect(hello3.pid).toBe(secondPid);
+    // And the healed world serves writes through it.
+    const rememberFrom3 = await server3.request("tools/call", {
+      name: "memory_remember",
+      arguments: { content: QUERY_PREFIX + "the respawn heals the session", label: "respawn-works" },
+    });
+    expect(rememberFrom3.result?.isError).toBe(false);
 
     // No orphaned daemon left behind: the test's own cleanup.
-    try { process.kill(hello3.pid, "SIGTERM"); } catch { /* already dead */ }
+    try { process.kill(secondPid, "SIGTERM"); } catch { /* already dead */ }
   }, 120000);
 });

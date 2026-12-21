@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 
 // BGE-small-en-v1.5 requires a query prefix for asymmetric search.
 // Passage (memory content) gets no prefix - the model was trained
@@ -258,6 +259,12 @@ const defaultPipelineFactory: PipelineFactory = async (modelName) => {
   const { pipeline, env } = await import("@huggingface/transformers");
   // Redirect the model cache out of the (possibly read-only) package tree.
   env.cacheDir = modelCacheDir();
+  // Under node, onnxruntime-web loads its wasm glue via blob: URLs, which
+  // node's ESM loader rejects (ERR_UNSUPPORTED_ESM_URL_SCHEME). Pointing
+  // wasmPaths at the installed package's dist loads the glue from file:
+  // URLs instead - the recorded, probe-verified node fix. Bun's blob:
+  // loading is proven in production and is left untouched.
+  pinNodeWasmPaths(env, typeof Bun !== "undefined" ? "bun" : "node");
   // The ORT_SYMBOL override branch leaves transformers' device allowlist
   // empty, so any named device throws; "auto" bypasses the check and the
   // explicit execution provider does the real work.
@@ -268,11 +275,40 @@ const defaultPipelineFactory: PipelineFactory = async (modelName) => {
 };
 
 /**
- * How long a loaded pipeline may sit unused before its ONNX sessions
- * are released while the runtime is still healthy. Long enough to span the
- * gap between extraction bursts, short enough to matter before process exit.
+ * The directory holding onnxruntime-web's wasm glue (.mjs/.wasm), resolved
+ * from the INSTALLED package - never the cwd - so it lands correctly in
+ * every install shape (checkout, bundled dist, node_modules install).
+ * Exported for tests; consumed by the node branch of pinNodeWasmPaths.
  */
-const DEFAULT_IDLE_TTL_MS = 10 * 60 * 1000;
+export function nodeWasmDistDir(): string {
+  const require = createRequire(import.meta.url);
+  const pkgJson = require.resolve("onnxruntime-web/package.json");
+  return join(dirname(pkgJson), "dist");
+}
+
+/**
+ * The D1a engine fix, as its own unit: under node, point onnxruntime-web's
+ * wasm loader at the installed package's dist (file: URLs - node's ESM
+ * loader rejects the blob: URLs the loader uses by default). Under bun the
+ * call is a no-op: bun's blob: loading is proven in production and is left
+ * untouched. Exported so tests can pin both branches without loading
+ * transformers (transformers' env type does not declare the wasm field;
+ * the ort-web object it wraps does - hence the narrow cast inside).
+ */
+export function pinNodeWasmPaths(env: unknown, runtime: "bun" | "node"): void {
+  if (runtime !== "node") return;
+  const wasmEnv = env as unknown as { wasm: { wasmPaths?: string } };
+  wasmEnv.wasm ??= {};
+  wasmEnv.wasm.wasmPaths = nodeWasmDistDir() + "/";
+}
+
+/**
+ * The idle-release window for an in-process model holder with no idle exit
+ * of its own: the resolver's knob-off branch opts in with this constant.
+ * The constructor default is 0 (no release) - the daemon is the only
+ * knob-on holder and its idle exit owns release.
+ */
+export const DEFAULT_IDLE_TTL_MS = 10 * 60 * 1000;
 
 export interface BgeEmbeddingModelOptions {
   /**
@@ -280,50 +316,6 @@ export interface BgeEmbeddingModelOptions {
    * A later embed lazily re-loads. 0 disables idle release.
    */
   idleTtlMs?: number;
-}
-
-/**
- * Process-wide model pool, keyed by db path. A v2 serve hosts one plugin
- * instance per location and each would otherwise keep its own ONNX model
- * resident; the pool refcounts so N instances share one model and it is
- * disposed only when the last holder releases (the model's ONNX sessions
- * must be explicitly closed before process exit - the dispose-before-exit
- * contract; the NAPI-finalizer panic that motivated it applied to the
- * retired native backend, see BgeEmbeddingModel.dispose).
- */
-export class SharedModelPool {
-  #entries = new Map<string, { model: BgeEmbeddingModel; refs: number }>();
-
-  acquire(dbPath: string, modelName: string): BgeEmbeddingModel {
-    const entry = this.#entries.get(dbPath);
-    if (entry) {
-      entry.refs += 1;
-      return entry.model;
-    }
-    const created = { model: new BgeEmbeddingModel(modelName), refs: 1 };
-    this.#entries.set(dbPath, created);
-    return created.model;
-  }
-
-  /**
-   * Release one reference. Resolves when the model's ONNX sessions are
-   * released (at zero refs) - the caller MUST await it before its process
-   * can exit (the dispose-before-exit contract; see BgeEmbeddingModel.dispose).
-   */
-  async release(dbPath: string): Promise<void> {
-    const entry = this.#entries.get(dbPath);
-    if (!entry) return;
-    entry.refs -= 1;
-    if (entry.refs <= 0) {
-      this.#entries.delete(dbPath);
-      await entry.model.dispose();
-    }
-  }
-
-  /** Test/introspection: number of live (held) models. */
-  get size(): number {
-    return this.#entries.size;
-  }
 }
 
 /**
@@ -354,7 +346,10 @@ export class BgeEmbeddingModel implements EmbeddingModel {
   ) {
     this.#modelName = modelName;
     this.#pipelineFactory = pipelineFactory ?? defaultPipelineFactory;
-    this.#idleTtlMs = options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
+    // Default 0 = no idle release. The daemon constructs with the default
+    // (its idle exit owns release); long-lived in-process holders (the
+    // resolver's knob-off branch) opt in explicitly.
+    this.#idleTtlMs = options.idleTtlMs ?? 0;
   }
 
   get loaded(): boolean {
@@ -363,6 +358,11 @@ export class BgeEmbeddingModel implements EmbeddingModel {
 
   get name(): string {
     return this.#modelName;
+  }
+
+  /** The configured idle-release window (0 = none). Test/introspection. */
+  get idleTtlMs(): number {
+    return this.#idleTtlMs;
   }
 
   // Memoizes the in-flight load so concurrent embed calls share one model
@@ -544,11 +544,9 @@ export const FAILING_MODEL_NAME = "fail";
  * throws, deterministically, with no network and no ONNX runtime. Test
  * tier, like MockEmbeddingModel: it lets the degraded paths (the CLI's
  * lexical-search fallback, clean-error exits) be exercised end to end
- * without simulating a real runtime failure. Under node the real
- * failure this stands in for is onnxruntime-web's ESM wasm session,
- * whose blob: URL node's ESM loader rejects (ERR_UNSUPPORTED_ESM_URL_SCHEME;
- * probed on node 22.22.2 and 24.22.2 - not a node >= 24 boundary) -
- * which is why the CLI callers must degrade instead of stack-dumping.
+ * without simulating a real runtime failure. It also pins the posture
+ * every embed caller must keep: a load failure is a clean one-line
+ * degrade, never a stack dump.
  */
 export class FailingEmbeddingModel implements EmbeddingModel {
   readonly loaded = false;
@@ -586,14 +584,15 @@ export class EmbeddingUnavailableError extends Error {}
  * The embedding factory: one name, one model implementation. Every
  * construction site that honors THATCH_MODEL builds through this - the
  * plugin, the MCP server, the daemon, and the CLI embed commands - so the
- * mock branch is reachable from every tier at once. The one surviving
- * non-goal is the daemon RESOLVER, not the factory: the CLI one-shots
- * construct the model here but never resolve the shared daemon (a recorded
- * decision in docs/plans/embedding-daemon.md) - they always embed
- * in-process.
+ * mock branch is reachable from every tier at once. Options pass through
+ * to the BGE model (the resolver's knob-off branch uses them to opt back
+ * into the 10-minute idle release); the mock/fail tiers ignore them.
  */
-export function createEmbeddingModel(modelName: string): EmbeddingModel {
+export function createEmbeddingModel(
+  modelName: string,
+  options: { idleTtlMs?: number } = {},
+): EmbeddingModel {
   if (modelName === MOCK_MODEL_NAME) return new MockEmbeddingModel();
   if (modelName === FAILING_MODEL_NAME) return new FailingEmbeddingModel();
-  return new BgeEmbeddingModel(modelName);
+  return new BgeEmbeddingModel(modelName, undefined, options);
 }

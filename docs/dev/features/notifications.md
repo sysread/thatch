@@ -98,7 +98,7 @@ Key decisions:
   intentionally overrides the file, because the daemon is infrastructure
   (a process lifetime) rather than a delivery preference. The section is
   host-agnostic on purpose: one daemon serves every stdio client from one
-  DB path (see [memory-store.md](memory-store.md#the-shared-embedding-daemon-mcp-paths)).
+  DB path (see [memory-store.md](memory-store.md#the-shared-embedding-daemon)).
 
 ### The environment section
 

@@ -27,8 +27,9 @@ import pkg from "../package.json";
 import { compareSemver, readRegimeMarker, readModLiveness, MOD_LIVENESS_STALE_MS, npmCachePath } from "./version-check";
 import { spawnSync, which } from "./runtime-ops";
 import { embedSocketPath, embedLockPath, daemonEnabled } from "./embed-daemon/client";
+import { DEFAULT_EMBEDDING_MODEL } from "./embeddings";
 import { probeEmbedLock, type LockProbe } from "./embed-daemon/daemon";
-import { helloProbe } from "./embed-daemon/supervisor";
+import { helloProbe, embedProbe } from "./embed-daemon/supervisor";
 import type { HelloResponse } from "./embed-daemon/protocol";
 import {
   claudeConfigDir,
@@ -65,6 +66,11 @@ export interface DoctorDb {
 export interface DoctorDeps {
   db: DoctorDb;
   dbPath: string;
+  /** The model the local configuration resolves to (THATCH_MODEL or the
+   *  default) - the daemon's socket and lock are keyed per (db path,
+   *  model), so the probes must address the socket this configuration
+   *  would use. Defaults from the env when omitted. */
+  modelName?: string;
   projectDir: string;
   home: string;
   /** Frozen clock for age-dependent verdicts (ping freshness, heartbeat,
@@ -83,6 +89,10 @@ export interface DoctorDeps {
    *  answers. Read-only - it never unlinks the socket. Injectable so tests
    *  stay hermetic. */
   embedDaemonProbe?: () => Promise<HelloResponse | null>;
+  /** The embed-level probe behind the alive-but-cannot-embed branch:
+   *  returns the error text, or null when the daemon served a vector.
+   *  Injectable for tests (the default probe opens a real socket). */
+  embedDaemonEmbedProbe?: () => Promise<string | null>;
   /** Reports the embed daemon's sqlite lock state: "held" (a live daemon
    *  holds it), "free", or "unusable" (a corrupt or unreadable file).
    *  Injectable so tests never touch the real tmpdir. */
@@ -197,14 +207,31 @@ async function embedDaemonFinding(deps: DoctorDeps): Promise<DoctorFinding> {
   }
   const hello = await (deps.embedDaemonProbe ?? defaultEmbedDaemonProbe(deps))();
   if (hello) {
+    // Alive and answering hello. Before declaring it healthy, an embed-level
+    // probe catches the alive-but-cannot-embed class (a daemon that answers
+    // hello from configuration but fails every embed). SOFT by design: a
+    // cold daemon is still loading its model (bind-before-load), and the
+    // probe itself induces that load - the finding never says "kill it"
+    // unconditionally.
+    const embedProbe = deps.embedDaemonEmbedProbe ?? defaultEmbedDaemonEmbedProbe(deps);
+    const embedError = await embedProbe();
+    if (embedError !== null) {
+      return {
+        section: "common",
+        check: "embed daemon",
+        verdict: "warn",
+        detail: `serving (pid ${hello.pid}) but an embed probe failed (${embedError}) - it may still be loading its model (a cold start can take seconds, a first-ever download minutes)`,
+        fix: `if this persists across minutes: kill the daemon process (pid ${hello.pid}, from the hello above) - the next session spawns a fresh one`,
+      };
+    }
     return {
       section: "common",
       check: "embed daemon",
       verdict: "pass",
-      detail: `serving "${hello.model}" v${hello.version} (pid ${hello.pid}) - MCP sessions on this database share its model`,
+      detail: `serving "${hello.model}" v${hello.version} (pid ${hello.pid}) - every embedding caller on this database shares its model`,
     };
   }
-  const lockPath = embedLockPath(deps.dbPath);
+  const lockPath = embedLockPath(deps.dbPath, effectiveModel(deps));
   const lock = deps.embedDaemonLockHeld ? deps.embedDaemonLockHeld() : probeEmbedLock(lockPath);
   if (lock === "unusable") {
     return {
@@ -232,11 +259,36 @@ async function embedDaemonFinding(deps: DoctorDeps): Promise<DoctorFinding> {
   };
 }
 
+function defaultEmbedDaemonSocket(deps: DoctorDeps): string {
+  return embedSocketPath(deps.dbPath, effectiveModel(deps));
+}
+
 function defaultEmbedDaemonProbe(deps: DoctorDeps): () => Promise<HelloResponse | null> {
+  const socketPath = defaultEmbedDaemonSocket(deps);
   return async () => {
-    const result = await helloProbe(embedSocketPath(deps.dbPath))();
+    const result = await helloProbe(socketPath)();
     return result.ok ? result.hello : null;
   };
+}
+
+/** The embed-level probe behind the alive-but-cannot-embed branch: one
+ *  embed round trip against the daemon socket. Returns the error text, or
+ *  null when the daemon served a vector. NOTE the side effect: a cold
+ *  daemon answers hello instantly but loads its model lazily on the first
+ *  embed - this probe induces that load (the finding's wording owns it). */
+function defaultEmbedDaemonEmbedProbe(deps: DoctorDeps): () => Promise<string | null> {
+  const socketPath = defaultEmbedDaemonSocket(deps);
+  return async () => {
+    const result = await embedProbe(socketPath, "doctor embed probe")();
+    return result.ok ? null : result.reason ?? "the embed probe failed";
+  };
+}
+
+/** The model the local configuration resolves to: the caller-supplied
+ *  override, else THATCH_MODEL, else the default - the same chain every
+ *  resolver caller uses. */
+function effectiveModel(deps: DoctorDeps): string {
+  return deps.modelName ?? process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL;
 }
 
 /** The version-currency check: this binary against the npm cache a

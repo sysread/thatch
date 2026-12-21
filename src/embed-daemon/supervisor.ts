@@ -1,22 +1,41 @@
 /**
- * The embed daemon's spawn-once logic: ensureDaemonRunning. Called by the
+ * The embed daemon's spawn logic: ensureDaemonRunning. Called by the
  * client resolver when the initial probe found no listener; a manual
  * `thatch embed-daemon` run fills the same role by hand, without this
  * spawn step.
  *
- * ONE spawn attempt per process, guarded by a module-level promise - the
- * `activeChecker` singleton idiom from src/version-check.ts. Deterministic
- * lifecycle is the point: per-embed spawn attempts would stampede under
- * race conditions (N sessions mass-starting on one DB path), and a session
- * that failed once should not retry in a loop while the machine is busy.
- * A new daemon arrives when a new session resolves, or when someone runs
- * `thatch embed-daemon` by hand.
+ * ONE spawn attempt per SOCKET PATH at a time, guarded by a per-socket
+ * memo - the `activeChecker` singleton idiom from src/version-check.ts,
+ * widened to a Map keyed by socket path: one serve process can host
+ * resolvers for several (db path, model) pairs (D2/D7), each with its own
+ * daemon, and a shared memo would serve the first caller's outcome to all
+ * of them. Deterministic lifecycle is the point: per-embed spawn attempts
+ * would stampede under race conditions (N sessions mass-starting on one
+ * DB path), and a session that failed once should not retry in a loop
+ * while the machine is busy. The resolver resets a socket's memo when it
+ * arms a cooldown (D4), so the post-cooldown re-probe can spawn again;
+ * the cooldown window itself makes no supervisor calls (its embeds fail
+ * fast), so no double-spawn can occur inside one window.
+ *
+ * SPAWN COMMAND (D1): a VALIDATED bun on PATH (or ~/.bun/bin/bun) runs the
+ * shipped TypeScript source from the package root; otherwise the caller's
+ * own runtime runs the package-rooted entry (bun -> bin/thatch.ts, node ->
+ * dist/thatch.js). The package root derives from THIS MODULE's location -
+ * never process.argv[1], which in the opencode plugin regime is opencode's
+ * entry, not thatch's.
  *
  * All inputs are injected for tests (the connect probe, the spawn command
- * builder, the wait timeout); _resetForTesting clears the memo between
- * cases, because bun shares one process across all test files.
+ * builder, the bun probe/validation, the package root, the wait timeout);
+ * _resetForTesting clears the memos between cases, because bun shares one
+ * process across all test files.
  */
+import { existsSync } from "node:fs";
+import { accessSync, constants } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawn as nodeSpawn } from "node:child_process";
+import { which, spawnSync as houseSpawnSync } from "../runtime-ops";
 import { DaemonProtocolError, decodeResponse, encodeMessage } from "./protocol";
 import type { HelloResponse } from "./protocol";
 import { dialSocket } from "./socket";
@@ -26,10 +45,9 @@ export type ProbeResult = { ok: true; hello: HelloResponse } | { ok: false; reas
 
 export interface SupervisorDeps {
   socketPath: string;
-  /** Builds the spawn command. Defaults to this process's own binary plus
-   *  the `embed-daemon` subcommand: process.execPath + process.argv[1] is
-   *  the bin script in both the standalone and the bundled mode, so the
-   *  daemon always runs the same checkout as the session that spawned it. */
+  /** Builds the spawn command. Default: the D1 derivation - a validated
+   *  bun running the shipped TS source from the package root, else the
+   *  caller's own runtime with a package-rooted entry. */
   spawnCommand?: () => string[];
   /** Performs the spawn. Default: detached, stdio ignored, env inherited. */
   spawn?: (cmd: string[]) => void;
@@ -38,11 +56,81 @@ export interface SupervisorDeps {
   /** How long to wait for the socket after spawning. */
   waitTimeoutMs?: number;
   pollIntervalMs?: number;
+  /** Probes for a bun binary: PATH first (which()), then the fixed-path
+   *  fallback ~/.bun/bin/bun - GUI-launched processes may not inherit the
+   *  shell rc's PATH additions, and a cross-process anchor must not follow
+   *  shell-variable env. Returns the absolute path or null. */
+  findBun?: () => string | null;
+  /** Validates a probed bun: `bun --version` must exit 0. Existence alone
+   *  is not capability (the broken-bun-on-PATH field case). */
+  validateBun?: (bunPath: string) => boolean;
+  /** The thatch package root, derived module-relative. Default: walk up
+   *  from this module at most three directories to the first package.json
+   *  (src/embed-daemon -> 2 hops; the bundled dist -> 1 hop; an npm
+   *  node_modules install -> 2 hops). */
+  packageRoot?: () => string | null;
 }
 
 export type SupervisorOutcome = "running" | "failed";
 
-function defaultSpawnCommand(): string[] {
+/** The fixed-path bun fallback: the official installer's location, checked
+ *  with the same existence + exec-bit test `which()` applies. */
+const HOME_BUN = () => join(homedir(), ".bun", "bin", "bun");
+
+function defaultFindBun(): string | null {
+  const onPath = which("bun");
+  if (onPath) return onPath;
+  const home = HOME_BUN();
+  try {
+    accessSync(home, constants.X_OK);
+    return home;
+  } catch {
+    return null;
+  }
+}
+
+function defaultValidateBun(bunPath: string): boolean {
+  try {
+    const res = houseSpawnSync([bunPath, "--version"], { stdout: "ignore", stderr: "ignore" });
+    return res.exitCode === 0;
+  } catch {
+    return false;
+  }
+}
+
+function defaultPackageRoot(): string | null {
+  let dir = dirname(fileURLToPath(import.meta.url));
+  for (let hops = 0; hops < 3; hops++) {
+    if (existsSync(join(dir, "package.json"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+/**
+ * The D1 spawn command: a VALIDATED bun runs the shipped TypeScript source
+ * from the package root (the source ships in every install shape and bun
+ * executes it directly - the one spawn target that works everywhere bun
+ * does); otherwise the caller's own runtime runs the package-rooted entry
+ * (bun -> bin/thatch.ts, node -> dist/thatch.js). Never process.argv[1]:
+ * in the opencode plugin regime that is opencode's entry, and an
+ * argv[1]-based root walk would target a spawn file that does not exist.
+ */
+function deriveSpawnCommand(deps: SupervisorDeps): string[] {
+  const root = (deps.packageRoot ?? defaultPackageRoot)();
+  const bunPath = (deps.findBun ?? defaultFindBun)();
+  if (bunPath && root && (deps.validateBun ?? defaultValidateBun)(bunPath)) {
+    return [bunPath, join(root, "bin", "thatch.ts"), "embed-daemon"];
+  }
+  // The caller's own runtime: it runs this checkout right now, so it can
+  // run the daemon. The entry follows the runtime (bun executes TS source;
+  // node executes the packaged dist bundle).
+  const entry = typeof Bun !== "undefined" ? join("bin", "thatch.ts") : join("dist", "thatch.js");
+  if (root) return [process.execPath, join(root, entry), "embed-daemon"];
+  // The module always lives inside the package; this is a should-never-
+  // happen fallback for the CLI/MCP regimes only.
   return [process.execPath, process.argv[1] ?? "", "embed-daemon"];
 }
 
@@ -97,13 +185,65 @@ export function helloProbe(socketPath: string, timeoutMs = 500): () => Promise<P
   };
 }
 
+/** The embed-level probe (the doctor's alive-but-cannot-embed branch): one
+ *  hello-preamble connection, then a real embed - the same wire contract a
+ *  client uses. Returns null when the daemon served a vector, else the
+ *  error text. SIDE EFFECT (owned by the finding's wording): a cold daemon
+ *  loads its model on this embed - possibly a first-ever download. */
+export function embedProbe(
+  socketPath: string,
+  text: string,
+  timeoutMs = 5000,
+): () => Promise<{ ok: boolean; reason?: string }> {
+  return async () => {
+    let socket: Socket;
+    try {
+      socket = await dialSocket(socketPath, timeoutMs);
+    } catch (err) {
+      return { ok: false, reason: `connect failed (${(err as NodeJS.ErrnoException).code ?? (err instanceof Error ? err.message : String(err))})` };
+    }
+    return await new Promise<{ ok: boolean; reason?: string }>((resolve) => {
+      let buf = "";
+      let sawHello = false;
+      const done = (result: { ok: boolean; reason?: string }) => {
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(result);
+      };
+      const timer = setTimeout(() => done({ ok: false, reason: "the embed probe timed out" }), timeoutMs);
+      socket.once("error", (err: NodeJS.ErrnoException) => {
+        done({ ok: false, reason: `connect failed (${err.code ?? err.message})` });
+      });
+      socket.on("data", (chunk: Buffer) => {
+        buf += chunk.toString();
+        const nl = buf.indexOf("\n");
+        if (nl < 0) return;
+        try {
+          const res = decodeResponse(buf.slice(0, nl));
+          if (!sawHello) {
+            if (!res.ok) return done({ ok: false, reason: res.error });
+            sawHello = true;
+            socket.write(encodeMessage({ method: "embed", kind: "query", text }));
+            return;
+          }
+          if (res.ok) return done({ ok: true });
+          return done({ ok: false, reason: res.error });
+        } catch (err) {
+          return done({ ok: false, reason: err instanceof DaemonProtocolError ? err.message : "malformed response" });
+        }
+      });
+      socket.write(encodeMessage({ method: "hello" }));
+    });
+  };
+}
+
 async function runOnce(deps: SupervisorDeps): Promise<SupervisorOutcome> {
   const probe = deps.probe ?? helloProbe(deps.socketPath);
   // A daemon another session spawned may already be up between the
   // resolver's probe and this one - probe first, spawn only on a miss.
   if ((await probe()).ok) return "running";
 
-  const cmd = (deps.spawnCommand ?? defaultSpawnCommand)();
+  const cmd = (deps.spawnCommand ?? (() => deriveSpawnCommand(deps)))();
   (deps.spawn ?? defaultSpawn)(cmd);
 
   const waitTimeoutMs = deps.waitTimeoutMs ?? 2000;
@@ -118,19 +258,34 @@ async function runOnce(deps: SupervisorDeps): Promise<SupervisorOutcome> {
   }
 }
 
-let active: Promise<SupervisorOutcome> | null = null;
+/** One spawn-attempt memo PER SOCKET PATH: one serve process hosts
+ *  resolvers for several (db path, model) pairs, and a shared memo would
+ *  serve the first caller's outcome to all of them. */
+const active = new Map<string, Promise<SupervisorOutcome>>();
 
 export function ensureDaemonRunning(deps: SupervisorDeps): Promise<SupervisorOutcome> {
-  active ??= runOnce(deps).catch((err) => {
+  const memo = active.get(deps.socketPath);
+  if (memo) return memo;
+  const attempt = runOnce(deps).catch((err) => {
     // A rejected attempt clears the memo so a later caller can retry (the
     // same memo-clearing BgeEmbeddingModel.load does) - a memoized
     // rejection would poison every embed for the process lifetime.
-    active = null;
+    active.delete(deps.socketPath);
     throw err;
   });
-  return active;
+  active.set(deps.socketPath, attempt);
+  return attempt;
+}
+
+/** Clears one socket's spawn memo (D4: the resolver calls this when it
+ *  arms a cooldown, so the post-cooldown re-probe can spawn again). An
+ *  in-flight attempt is not cancelled - its outcome still settles; the
+ *  NEXT caller starts a fresh attempt. A spawn racing the reset is bounded
+ *  by the daemon's own sqlite lock (the loser exits quietly). */
+export function resetSpawnMemo(socketPath: string): void {
+  active.delete(socketPath);
 }
 
 export function _resetForTesting(): void {
-  active = null;
+  active.clear();
 }

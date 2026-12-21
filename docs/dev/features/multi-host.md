@@ -148,19 +148,20 @@ each individual tool call. Cursor uses `conversation_id` instead of
 
 ## The shared embedding daemon
 
-Both MCP paths (standalone and bundled) share one embedding model per DB
-path through the daemon in `src/embed-daemon/` - the full architecture,
-resolver policy, fallback contract, and lifecycle live in
-[memory-store.md](memory-store.md#the-shared-embedding-daemon-mcp-paths). In
+Both MCP paths (standalone and bundled) - and the CLI one-shots and the
+opencode plugin - share the embedding engine per (DB path, model) through
+the daemon in `src/embed-daemon/` - the full architecture, the remote-only
+resolver policy, the degrade contract, and the lifecycle live in
+[memory-store.md](memory-store.md#the-shared-embedding-daemon). In
 multi-host terms: the daemon is HOST-AGNOSTIC on purpose (one daemon
-serves every stdio client on the machine - Claude Code bundled, Cursor
-standalone, manual runs - from one DB path), which is why its config
+serves every client on the machine - Claude Code bundled, Cursor
+standalone, manual runs - from one DB path and model), which is why its config
 section (`embedDaemon.idleExitMinutes`) is not scoped under a host key, and
 why `THATCH_EMBED_DAEMON=off` (every session embeds in-process) is the
 harness-forced default in tests and QA runs. Its socket and lock paths
 anchor on `/tmp/thatch-<uid>` rather than `tmpdir()` for the same reason:
 shells that override TMPDIR (direnv, nix develop) must still find the one
-daemon per DB path.
+daemon per DB path and model.
 
 ## System prompt delivery
 
@@ -277,7 +278,7 @@ works on Claude Code and Cursor).
 | `src/opencode/v2.ts` | the host adapter: promise-context domains (tools, commands, hooks, event pump), HostCapabilities implementation |
 | `src/runtime.ts` | shared plugin runtime: nudges, system prompt injection, session events |
 | `src/mcp.ts` | MCP server (standalone for the hooks regime and Cursor; bundled for the Claude Code plugin regime)---stdio JSON-RPC, tool dispatch |
-| `src/embed-daemon/` | The shared embedding daemon for the MCP paths: `protocol.ts` (wire contract), `client.ts` (resolver + `RemoteEmbeddingModel`), `supervisor.ts` (spawn-once), `daemon.ts` (process body). See [memory-store.md](memory-store.md#the-shared-embedding-daemon-mcp-paths) |
+| `src/embed-daemon/` | The shared embedding daemon for the MCP paths: `protocol.ts` (wire contract), `client.ts` (resolver + `RemoteEmbeddingModel`), `supervisor.ts` (one spawn attempt per socket path), `daemon.ts` (process body). See [memory-store.md](memory-store.md#the-shared-embedding-daemon) |
 | `src/claude-plugin/` | The Claude Code plugin regime's mod: `mod.ts` (the node-free decision logic: prompt.submit staging, registrations, the wake/watch poller) and `lifecycle.ts` (event classification: alerts, wrap-up arming/greenlight, buffer push) |
 | `src/setup.ts` | Setup installer for Claude Code and Cursor---markers, hooks, skills |
 | `src/prompts.ts` | All three system prompt variants---`systemPrompt()`, `claudeInstructions()`, `cursorInstructions()` |

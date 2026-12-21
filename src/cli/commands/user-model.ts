@@ -8,7 +8,8 @@
  */
 import { existsSync, readFileSync, rmSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { createEmbeddingModel, DEFAULT_EMBEDDING_MODEL } from "../../embeddings";
+import { DEFAULT_EMBEDDING_MODEL } from "../../embeddings";
+import { resolveEmbeddingModel } from "../../embed-daemon/client";
 import { loadConfig, locutusEnabled } from "../../config";
 import { spawnSync, which } from "../../runtime-ops";
 import {
@@ -178,7 +179,10 @@ const importCmd: Subcommand = {
     }
 
     console.error("Loading embedding model...");
-    const model = createEmbeddingModel(process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL);
+    // Through the resolver (the one-policy rule): a running daemon serves
+    // the re-embeds remotely - one connect/hello/embed/close cycle per row
+    // over a unix socket.
+    const model = resolveEmbeddingModel(ctx.dbPath, process.env.THATCH_MODEL ?? DEFAULT_EMBEDDING_MODEL, "standalone");
     try {
       const report = await importUserModelBundle(ctx.dbPath, bundlePath!, {
         dryRun,
@@ -205,8 +209,8 @@ const importCmd: Subcommand = {
         process.exit(1);
       }
       // A failed embed surfaces here as a throw from the re-embedding
-      // path. Clean one-line error, not a raw stack (the node runtime can
-      // have no usable wasm embedding backend).
+      // path. Clean one-line error, not a raw stack (a degrade, never a
+      // crash).
       const message = (err instanceof Error ? err.message : String(err)).split("\n")[0];
       console.error(`error: user-model import failed (${message})`);
       process.exit(1);

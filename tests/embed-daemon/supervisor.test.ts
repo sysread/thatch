@@ -1,8 +1,9 @@
 import { describe, test, expect, beforeEach } from "bun:test";
-import { ensureDaemonRunning, _resetForTesting, type ProbeResult } from "../../src/embed-daemon/supervisor";
+import { join } from "node:path";
+import { ensureDaemonRunning, _resetForTesting, resetSpawnMemo, type ProbeResult, type SupervisorDeps } from "../../src/embed-daemon/supervisor";
 import pkg from "../../package.json";
 
-// The spawn-once unit tier: injected probe/spawn, _resetForTesting between
+// The spawn unit tier: injected probe/spawn, _resetForTesting between
 // cases (bun shares one process across all test files).
 
 let spawnCalls: string[][];
@@ -99,5 +100,125 @@ describe("ensureDaemonRunning", () => {
     // hits, so no second spawn).
     await expect(ensureDaemonRunning(deps)).resolves.toBe("running");
     expect(spawnAttempts).toBe(1);
+  });
+});
+
+describe("default spawn command derivation (D1)", () => {
+  // The seams the plan's safe-to-modify audit required: bun probe,
+  // validation, and package root are injectable so the derivation is
+  // pinned from any host.
+  function derivationDeps(over: {
+    findBun?: () => string | null;
+    validateBun?: (p: string) => boolean;
+    packageRoot?: () => string | null;
+  } = {}): SupervisorDeps {
+    return {
+      socketPath: "/tmp/fake-embed.sock",
+      probe: async () => ({ ok: false, reason: "connect failed (ENOENT)" }),
+      spawn: (cmd: string[]) => {
+        spawnCalls.push(cmd);
+      },
+      waitTimeoutMs: 50,
+      pollIntervalMs: 5,
+      ...over,
+    };
+  }
+
+  test("a validated bun wins: it runs the shipped TS source from the package root", async () => {
+    const deps = derivationDeps({
+      findBun: () => "/usr/local/bin/bun",
+      validateBun: () => true,
+      packageRoot: () => "/opt/thatch",
+    });
+    await ensureDaemonRunning(deps);
+    expect(spawnCalls[0]).toEqual(["/usr/local/bin/bun", "/opt/thatch/bin/thatch.ts", "embed-daemon"]);
+  });
+
+  test("a bun that fails --version falls through to the caller's own runtime", async () => {
+    // The broken-bun-on-PATH field case (mcp-boot's poisoned PATH): a bun
+    // that exists but cannot run must not starve a capable caller runtime.
+    const deps = derivationDeps({
+      findBun: () => "/broken/path/bun",
+      validateBun: () => false,
+      packageRoot: () => "/opt/thatch",
+    });
+    await ensureDaemonRunning(deps);
+    expect(spawnCalls[0][0]).toBe(process.execPath);
+    expect(spawnCalls[0][2]).toBe("embed-daemon");
+  });
+
+  test("the caller-runtime entry follows the runtime: bun runs TS, node runs dist", async () => {
+    const deps = derivationDeps({
+      findBun: () => null,
+      packageRoot: () => "/opt/thatch",
+    });
+    await ensureDaemonRunning(deps);
+    // This test process runs under bun, so the entry is the TS source.
+    expect(spawnCalls[0]).toEqual([process.execPath, "/opt/thatch/bin/thatch.ts", "embed-daemon"]);
+  });
+
+  test("the module-relative package root lands on the repo root", () => {
+    // No injected packageRoot: the real walk-up must find this checkout's
+    // package.json from src/embed-daemon (the plugin-regime-safe
+    // derivation).
+    const deps = derivationDeps({ findBun: () => null });
+    return ensureDaemonRunning(deps).then(() => {
+      const entry = spawnCalls[0]![1]!;
+      // The entry must live inside THIS checkout: it ends with the shipped
+      // source entry and starts at the package root.
+      expect(entry.endsWith(join("bin", "thatch.ts"))).toBe(true);
+    });
+  });
+});
+
+describe("per-socket spawn memo (D2/D4)", () => {
+  test("two sockets memo independently: a second (db, model) resolver spawns its own daemon", async () => {
+    const depsA = fakeDeps().deps;
+    const depsB = fakeDeps().deps;
+    depsB.socketPath = "/tmp/fake-embed-B.sock";
+    // A's first attempt fails-and-memoizes; B's first attempt must NOT
+    // inherit it - B gets its own spawn attempt.
+    await expect(ensureDaemonRunning(depsA)).resolves.toBe("failed");
+    await expect(ensureDaemonRunning(depsB)).resolves.toBe("failed");
+    expect(spawnCalls).toHaveLength(2);
+  });
+
+  test("resetSpawnMemo clears exactly its socket", async () => {
+    const depsA = fakeDeps().deps;
+    const depsB = fakeDeps().deps;
+    depsB.socketPath = "/tmp/fake-embed-B.sock";
+    await expect(ensureDaemonRunning(depsA)).resolves.toBe("failed");
+    await expect(ensureDaemonRunning(depsB)).resolves.toBe("failed");
+    const spawnCallsBefore = spawnCalls.length;
+    resetSpawnMemo(depsA.socketPath);
+    // A re-spawns (its memo is gone); B's memo survives (no second spawn).
+    await expect(ensureDaemonRunning(depsA)).resolves.toBe("failed");
+    await expect(ensureDaemonRunning(depsB)).resolves.toBe("failed");
+    expect(spawnCalls.length).toBe(spawnCallsBefore + 1);
+  });
+
+  test("a reset during an in-flight spawn neither cancels it nor blocks later attempts", async () => {
+    let spawnAttempts = 0;
+    const { deps, setProbes } = fakeDeps({
+      spawn: () => {
+        spawnAttempts += 1;
+      },
+    });
+    // The spawn's wait never succeeds: every poll misses.
+    setProbes([{ ok: false, reason: "connect failed (ENOENT)" }]);
+    const first = ensureDaemonRunning(deps);
+    // The resolver resets at cooldown-ARM time. A reset racing an in-flight
+    // attempt discards the memo but must NOT cancel the in-flight work:
+    // its outcome still settles normally.
+    resetSpawnMemo(deps.socketPath);
+    await expect(first).resolves.toBe("failed");
+    expect(spawnAttempts).toBe(1);
+    // And a later caller starts a fresh attempt (the memo is gone). At the
+    // resolver tier no such call happens during one cooldown window (row 2
+    // fail-fasts without contacting the supervisor), so the real flow
+    // cannot double-spawn; a racing caller here would at worst lose the
+    // daemon's sqlite-lock election and exit quietly.
+    await expect(ensureDaemonRunning(deps)).resolves.toBe("failed");
+    expect(spawnAttempts).toBe(2);
   });
 });

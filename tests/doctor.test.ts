@@ -114,10 +114,21 @@ describe("common findings", () => {
     process.env.THATCH_EMBED_DAEMON = "on";
     const hello = { ok: true as const, model: "mock", version: pkg.version, pid: 4242 };
 
-    // Serving: a hello answer with model, version, and pid - never a fail.
-    const serving = byCheck(await commonFindings(deps({ embedDaemonProbe: async () => hello })), "embed daemon");
+    // Serving: a hello answer AND a served embed probe - never a fail.
+    const serving = byCheck(await commonFindings(deps({ embedDaemonProbe: async () => hello, embedDaemonEmbedProbe: async () => null })), "embed daemon");
     expect(serving[0]!.verdict).toBe("pass");
     expect(serving[0]!.detail).toContain("pid 4242");
+
+    // Alive but cannot embed: hello answers, the embed probe fails. SOFT
+    // wording - a cold daemon may still be loading; the fix line names the
+    // pid and never kills unconditionally.
+    const cannotEmbed = byCheck(
+      await commonFindings(deps({ embedDaemonProbe: async () => hello, embedDaemonEmbedProbe: async () => "the embed probe timed out" })),
+      "embed daemon",
+    );
+    expect(cannotEmbed[0]!.verdict).toBe("warn");
+    expect(cannotEmbed[0]!.detail).toContain("may still be loading");
+    expect(cannotEmbed[0]!.fix).toContain("pid 4242");
 
     // Not running: no listener, no held lock - the designed steady state.
     const notRunning = byCheck(await commonFindings(deps({ embedDaemonProbe: async () => null, embedDaemonLockHeld: () => "free" })), "embed daemon");

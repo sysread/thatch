@@ -208,12 +208,12 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
   // alignment keeps hook-registered and server-registered rows comparable
   // by project - which the `as` identity binding depends on.
   const repo = detected === "unknown" ? "global" : detected;
-  // The daemon resolver (issue #26): direct construction replaced. The
-  // wrapper resolves lazily on the first embed - probe, spawn, or fall back
-  // to the local model - so a session served by a healthy daemon never
-  // imports the ONNX runtime at all. Standalone's startup behavior seed is
-  // the de-facto resolution point (the first session starts the daemon);
-  // bundled mode resolves on the first tool embed.
+  // The daemon resolver (issue #26 + the rethink): direct construction
+  // replaced. The wrapper runs the remote-only policy per embed (probe,
+  // spawn, or the clean degrade) - a session served by a healthy daemon
+  // never imports the ONNX runtime at all. Standalone's startup behavior
+  // seed is the de-facto resolution point (the first session starts the
+  // daemon); bundled mode resolves on the first tool embed.
   const model = resolveEmbeddingModel(dbPath, modelName, mode);
 
   // Bundled mode (plugin regime) skips everything that exists to bridge

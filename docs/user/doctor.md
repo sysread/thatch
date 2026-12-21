@@ -42,12 +42,15 @@ The exit code is 0 when no check failed and 1 when any check failed
 **Common**: the database answers a query; the installed thatch version
 against the latest npm release (every thatch long-running process polls
 npm hourly and records what it saw); the shared embedding daemon's
-health - one of four outcomes: serving (the daemon answers hello, with
+health - serving (the daemon answers hello AND a real embed probe, with
 its model, version, and pid), not running (the designed steady state when
 no MCP session needs it), a held lock with no live socket (a daemon
-started but is not answering - it should exit on its own idle timer), or
-disabled (`THATCH_EMBED_DAEMON=off`: every session computes its own
-embeddings instead of using the daemon). A
+started but is not answering - it should exit on its own idle timer),
+serving-but-cannot-embed (a warn: hello answers but an embed probe
+failed - the daemon may still be loading its model, so the finding says
+to wait before considering a kill), or disabled
+(`THATCH_EMBED_DAEMON=off`: every session computes its own embeddings
+instead of using the daemon). A
 corrupt lock database is the one failing outcome - it matches the held
 lock above - and the fix names the file to delete.
 

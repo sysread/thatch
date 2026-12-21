@@ -1,4 +1,5 @@
 import { describe, test, expect } from "bun:test";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { MockEmbeddingModel } from "./mocks/embeddings";
@@ -11,6 +12,8 @@ import {
   mockEmbeddingVector,
   modelCacheDir,
   needsOnnxNodeStub,
+  nodeWasmDistDir,
+  pinNodeWasmPaths,
   registerOnnxNodeStubBun,
   registerOnnxNodeStubNode,
   resetBackendForTests,
@@ -551,6 +554,59 @@ describe("createEmbeddingModel", () => {
     const model = createEmbeddingModel("Xenova/bge-small-en-v1.5");
     expect(model.name).toBe("Xenova/bge-small-en-v1.5");
     expect(model.constructor).toBe(BgeEmbeddingModel);
+  });
+
+  test("options pass through to the BGE model (the knob-off branch's TTL opt-in)", () => {
+    const model = createEmbeddingModel("Xenova/bge-small-en-v1.5", { idleTtlMs: 60_000 });
+    expect(model.constructor).toBe(BgeEmbeddingModel);
+    expect((model as BgeEmbeddingModel).idleTtlMs).toBe(60_000);
+  });
+
+  test("factory options leave the mock tier untouched", () => {
+    const model = createEmbeddingModel("mock", { idleTtlMs: 60_000 });
+    // src's own mock tier (tests/mocks carries a second class for the
+    // in-process tier) - identity via name, not constructor.
+    expect(model.name).toBe("mock");
+  });
+});
+
+describe("idle TTL opt-in (the daemon-era default is no internal timer)", () => {
+  function createFactory(): PipelineFactory {
+    return async (_modelName) => {
+      const pipe = async (_text: string, _opts: any) => ({
+        data: mockEmbeddingVector(_text),
+      });
+      pipe.dispose = async () => {};
+      return pipe;
+    };
+  }
+
+  test("default constructs with NO idle release - the daemon owns release", () => {
+    const model = new BgeEmbeddingModel("test-model", createFactory());
+    expect(model.idleTtlMs).toBe(0);
+  });
+
+  test("explicit idleTtlMs opts in", () => {
+    const model = new BgeEmbeddingModel("test-model", createFactory(), { idleTtlMs: 50 });
+    expect(model.idleTtlMs).toBe(50);
+  });
+});
+
+describe("node wasm glue path (the D1a node-runtime fix)", () => {
+  test("nodeWasmDistDir resolves into the installed onnxruntime-web/dist", () => {
+    const dir = nodeWasmDistDir();
+    expect(existsSync(dir)).toBe(true);
+    expect(dir).toContain(join("onnxruntime-web", "dist"));
+  });
+
+  test("pinNodeWasmPaths assigns under node, skips under bun", () => {
+    const nodeEnv: { wasm?: { wasmPaths?: string } } = {};
+    pinNodeWasmPaths(nodeEnv, "node");
+    expect(nodeEnv.wasm?.wasmPaths).toBe(nodeWasmDistDir() + "/");
+
+    const bunEnv: { wasm?: { wasmPaths?: string } } = { wasm: { wasmPaths: "untouched" } };
+    pinNodeWasmPaths(bunEnv, "bun");
+    expect(bunEnv.wasm?.wasmPaths).toBe("untouched");
   });
 });
 

@@ -173,9 +173,10 @@ Prerequisites:
    shipped with the plugin (`npm --version` to check).
 3. A runtime on PATH: node >= 22.13 or bun >= 1.4.2. The plugin ships
    no runtime of its own - the launcher (the `bin/mcp` script that
-   starts the server) picks a runtime at startup: it tries the node on
-   PATH first, checking for the `node:sqlite` module thatch needs, then
-   falls back to bun >= 1.4.2 on PATH, and fails with the prerequisite
+   starts the server) picks the harness's preferred runtime at startup:
+   bun for opencode, node for Claude Code and Cursor (checking for the
+   `node:sqlite` module thatch needs), falling back to the other, and
+   fails with the prerequisite
    list when neither is found.
 
 If the dependency install did not complete, the `/plugin` Errors tab
@@ -422,18 +423,20 @@ instructions are deployed without requiring you to manually re-run
   build (an upstream packaging gap), so thatch substitutes an empty
   stand-in for it at startup and the model runs on the WebAssembly
   (wasm) runtime instead - the same behavior as on other Macs.
-- When the `thatch` CLI runs under node, embedding is unavailable on
-  every platform (the wasm runtime cannot load under node), and search
-  degrades to substring matching. The CLI picks node when node >= 22.13
-  is on PATH (and the installed package includes its bundled script),
-  and bun otherwise; the opencode plugin always runs thatch under bun,
-  where semantic memory works.
+- Semantic memory works on every runtime the launcher supports: the
+  embedding engine runs on the WebAssembly (wasm) runtime under bun AND
+  under node (thatch points the wasm loader at its installed runtime
+  files, fixing node's blob:-URL limitation at the root). The CLI picks
+  the runtime its harness prefers - bun for opencode, node (>= 22.13,
+  with the installed package's bundled script) for Claude Code and Cursor
+  - and falls back to the other when the preferred one is missing.
 - There is no web UI or dashboard. All interaction is through the
   agent's tool calls and the `thatch` CLI.
-- The MCP server is a long-lived process that keeps the embedding model
-  loaded while it is in use, releases it after 10 idle minutes, and
-  re-loads it on demand. Hook commands connect to it over a Unix domain
-  socket rather than loading the model themselves.
+- The MCP server holds no embedding model of its own: embeds are served
+  by the shared daemon (one per database and model), which keeps the
+  model warm and exits by itself after 30 idle minutes. Hook commands
+  connect over a Unix domain socket rather than loading the model
+  themselves.
 
 See [memory.md](memory.md) for the memory system,
 [skills.md](skills.md) for skills, and [extraction.md](extraction.md)

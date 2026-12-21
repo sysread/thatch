@@ -134,8 +134,9 @@ export function slimPackageJson(pkg: Record<string, unknown>): Record<string, un
  * `import("@huggingface/transformers")` stay as imports in the output
  * and resolve from the installed node_modules at runtime. The entry is
  * the CLI DISPATCHER - its registry carries both the `mcp` server boot
- * and the `embed-daemon` subcommand, so the daemon's re-exec of
- * process.argv[1] + "embed-daemon" dispatches through the same bundle.
+ * and the `embed-daemon` subcommand, so a node-spawned daemon (the
+ * supervisor's caller-runtime fallback entries at dist/thatch.js)
+ * dispatches through the same bundle.
  */
 export interface BundleDistOptions {
   /** The package root: entries resolve against it, outdir lands in it. */

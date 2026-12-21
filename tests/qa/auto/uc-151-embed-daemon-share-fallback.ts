@@ -7,13 +7,16 @@ import { mockEmbeddingVector, QUERY_PREFIX } from "../../../src/embeddings";
 import type { HelloResponse } from "../../../src/embed-daemon/protocol";
 
 /**
- * UC-151: the shared embed daemon - one daemon per DB path, every MCP
- * session a client, fallback on death (docs/plans/embedding-daemon.md).
+ * UC-151: the shared embed daemon - one daemon per (DB path, model), every
+ * embedding caller a client, clean degrade on death with cooldown expiry
+ * recovery (docs/plans/embedding-daemon-rethink.md, D4).
  *
  * Automatable and hermetic: THATCH_MODEL=mock gives every tier
  * deterministic vectors offline. The harness forces THATCH_EMBED_DAEMON=off
  * in the fixture env; this use case opts in on its own env copy passed to
  * subprocesses - the shared fixture env and the test process never change.
+ * THATCH_EMBED_DAEMON_COOLDOWN_MS shrinks the recovery window to 3s (no
+ * real 60s wait).
  */
 
 const useCase: UseCase = {
@@ -21,31 +24,38 @@ const useCase: UseCase = {
   preconditions: [
     "- No live host needed: the servers are stdio JSON-RPC processes on an isolated THATCH_DB_PATH",
     "- The fixture env forces THATCH_EMBED_DAEMON=off; this UC opts in on its own env copy",
+    "- THATCH_EMBED_DAEMON_COOLDOWN_MS=3000 in this UC's env copy shrinks the cooldown",
   ].join("\n"),
   steps: [
     "1. Spawn server A (`thatch mcp`, mock model); its startup seed embeds,",
     "   which spawns the daemon. Probe the socket with a hello handshake:",
     "   serving, with a pid.",
     "2. Spawn server B on the SAME db; remember a memory. Probe hello again:",
-    "   the SAME pid (one daemon per DB path). Recall from server A finds",
+    "   the SAME pid (one daemon per DB+model). Recall from server A finds",
     "   what server B stored (both ride the same daemon vectors).",
-    "3. SIGTERM the daemon. Server B remembers again - still succeeds (the",
-    "   per-embed fallback to the local model).",
-    "4. Spawn server C: a NEW daemon appears (a fresh session respawns).",
+    "3. SIGTERM the daemon. Server A (the boot-spawner, holding a memoized",
+    "   spawn outcome) FAILS cleanly: the not-saved sentence, no crash.",
+    "   Server B (a pure prober, fresh memo) recovers IN-REQUEST: its",
+    "   remember spawns a new daemon and succeeds.",
+    "4. Server A's cooldown expires: its next remember re-probes (row 5)",
+    "   and rides the respawned daemon.",
   ].join("\n"),
   expected: [
-    "- One daemon per DB path: hello pids agree across servers A and B.",
+    "- One daemon per DB+model: hello pids agree across servers A and B.",
     "- Cross-session vector agreement: memory_recall on server A surfaces",
     "  the memory server B stored (deterministic mock vectors, same daemon).",
-    "- Daemon death never fails a session: memory_remember still lands via",
-    "  the local fallback.",
-    "- A fresh session spawns a fresh daemon (different pid).",
+    "- Daemon death degrades cleanly: the boot-spawner's remember fails",
+    "  with the one-line not-saved sentence during the cooldown window.",
+    "- A fresh-memo client recovers in-request: its remember spawns a new",
+    "  daemon and lands.",
+    "- Cooldown expiry heals the boot-spawner without a process restart.",
   ].join("\n"),
 
   async run(ctx: QaContext) {
     const bin = `${ctx.repoRoot}/bin/thatch`;
     // Opt IN to the daemon on this UC's env copy; the harness default is off.
-    const env = { ...ctx.env, THATCH_EMBED_DAEMON: "on", THATCH_MODEL: "mock" };
+    // The cooldown override keeps the recovery window at 3s.
+    const env = { ...ctx.env, THATCH_EMBED_DAEMON: "on", THATCH_MODEL: "mock", THATCH_EMBED_DAEMON_COOLDOWN_MS: "3000" };
     const dbPath = ctx.env.THATCH_DB_PATH;
     const failures: string[] = [];
     // Every spawned server is reaped in the finally (a mid-test throw - a
@@ -60,13 +70,13 @@ const useCase: UseCase = {
     // The daemon's cache dir resolves identically in every process (the
     // TMPDIR-independent embedCacheBase), so one path - and its cleanup
     // sits outside the runner's stale-root GC families.
-    const cacheDirs = [embedCacheDir(dbPath)];
+    const cacheDirs = [embedCacheDir(dbPath, "mock")];
 
     /** Hello handshake against the daemon socket. The found socket path
      *  is remembered for the embed-level probe. */
     let socketPath: string | null = null;
     const helloAny = async (timeoutMs = 300): Promise<HelloResponse | null> => {
-      const sockPath = embedSocketPath(dbPath);
+      const sockPath = embedSocketPath(dbPath, "mock");
       if (!existsSync(sockPath)) return null;
       const res = await new Promise<HelloResponse | null>((resolve) => {
         const socket = new Socket();
@@ -191,7 +201,10 @@ const useCase: UseCase = {
         failures.push(`server A's recall missed server B's daemon-stored memory: ${recallText.slice(0, 160)}`);
       }
 
-      // Step 3: daemon death - the sessions fall back and keep working.
+      // Step 3: daemon death. Server A (the boot-spawner, memoized spawn
+      // outcome) FAILS CLEANLY: the not-saved sentence, no crash. Server B
+      // (a pure prober, fresh memo) recovers IN-REQUEST: its remember
+      // spawns a new daemon and lands.
       killDaemon(helloA.pid);
       const deadDeadline = Date.now() + 10000;
       for (;;) {
@@ -200,22 +213,39 @@ const useCase: UseCase = {
         if (Date.now() > deadDeadline) { failures.push("the daemon socket never stopped answering"); break; }
         await new Promise((r) => setTimeout(r, 100));
       }
-      const fallbackRemember = await serverB.request("tools/call", {
+      const degradeRemember = await serverA.request("tools/call", {
         name: "memory_remember",
-        arguments: { content: QUERY_PREFIX + "the fallback keeps sessions alive", label: "fallback-memory" },
+        arguments: { content: QUERY_PREFIX + "the degrade keeps the session clean", label: "degrade-memory" },
       });
-      const fallbackText = fallbackRemember.result?.content?.[0]?.text ?? "";
-      if (fallbackRemember.result?.isError || !fallbackText.includes("[saved]")) {
-        failures.push(`memory_remember failed after daemon death (no fallback): ${fallbackText.slice(0, 160)}`);
+      const degradeText = degradeRemember.result?.content?.[0]?.text ?? "";
+      if (!degradeRemember.result?.isError || !degradeText.includes("not saved")) {
+        failures.push(`the boot-spawner's remember did not degrade cleanly: ${degradeText.slice(0, 160)}`);
       }
+      const recoveryRemember = await serverB.request("tools/call", {
+        name: "memory_remember",
+        arguments: { content: QUERY_PREFIX + "the in-request recovery spawns", label: "recovery-memory" },
+      });
+      const recoveryText = recoveryRemember.result?.content?.[0]?.text ?? "";
+      if (recoveryRemember.result?.isError || !recoveryText.includes("[saved]")) {
+        failures.push(`the fresh-memo client did not recover in-request: ${recoveryText.slice(0, 160)}`);
+      }
+      const helloB2 = await waitForDaemon(20000);
+      if (helloB2.pid === helloA.pid) failures.push("the recovered daemon has the dead daemon's pid");
+      pids.add(helloB2.pid);
 
-      // Step 4: a fresh session respawns a NEW daemon.
-      const serverC = bootStdioJsonRpcClient([bin, "mcp"], env, { report: (m) => failures.push(m) });
-      servers.push(serverC);
-      await serverC.request("initialize", {});
-      const helloC = await waitForDaemon(20000);
-      if (helloC.pid === helloA.pid) failures.push("the respawned daemon has the dead daemon's pid");
-      pids.add(helloC.pid);
+      // Step 4: server A's cooldown expires - its next remember re-probes
+      // (row 5) and rides the respawned daemon. No process restart.
+      await new Promise((r) => setTimeout(r, 3500));
+      const healedRemember = await serverA.request("tools/call", {
+        name: "memory_remember",
+        arguments: { content: QUERY_PREFIX + "the cooldown expiry heals", label: "healed-memory" },
+      });
+      const healedText = healedRemember.result?.content?.[0]?.text ?? "";
+      if (healedRemember.result?.isError || !healedText.includes("[saved]")) {
+        failures.push(`the boot-spawner did not heal after the cooldown: ${healedText.slice(0, 160)}`);
+      }
+      pids.delete(helloA.pid);
+      pids.add(helloB2.pid);
     } finally {
       for (const s of servers.splice(0)) await s.close().catch(() => {});
       // No orphaned daemon leaves this use case.

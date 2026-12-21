@@ -6,7 +6,6 @@ import { Database } from "bun:sqlite";
 import { ThatchDB } from "../src/db";
 import { ExtractionPipeline, planJournalPrune, EXTRACTION_JOURNAL_KINDS, RUNTIME_STATE_TTL_MS, type ToolInteraction } from "../src/extraction";
 import { WatcherRegistry } from "../src/watchers";
-import { SharedModelPool } from "../src/embeddings";
 import { setup } from "../src/opencode/v2";
 import { hostedSessionIds, unexpiredGraceRehosts } from "../src/chat";
 import { EXIT_TAB_CLOSED_EVENT } from "../src/session-tab-shared";
@@ -199,25 +198,6 @@ describe("WatcherRegistry journal + hydrate", () => {
     expect((restored as any).state.headSha).toBe(live.state.headSha);
     expect((restored as any).state.headSha).not.toBe("journal-sha");
     expect(registry.listForSession("ses_w").map((w) => w.id).sort()).toEqual([live.id, "watch_stale"].sort());
-  });
-});
-
-describe("SharedModelPool refcount", () => {
-  test("one model per db path; disposed only at zero refs", () => {
-    const pool = new SharedModelPool();
-    const a = pool.acquire("/tmp/db-a", "test-model");
-    const a2 = pool.acquire("/tmp/db-a", "test-model");
-    const b = pool.acquire("/tmp/db-b", "test-model");
-    expect(a).toBe(a2);
-    expect(b).not.toBe(a);
-    expect(pool.size).toBe(2);
-
-    pool.release("/tmp/db-a");
-    expect(pool.size).toBe(2); // a2 still holds db-a's model
-    pool.release("/tmp/db-a");
-    expect(pool.size).toBe(1); // only db-b remains
-    pool.release("/tmp/db-b");
-    expect(pool.size).toBe(0);
   });
 });
 

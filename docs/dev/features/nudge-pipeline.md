@@ -119,7 +119,7 @@ is now plugin-driven end-to-end (`triggerExtraction` at session idle); see
 - Extracts user prompt text from non-synthetic text parts. Skips if the text
   is shorter than `MIN_PROMPT_LEN` (10 characters, hardcoded). Trivially short
   prompts like "yes" or "ok" match too broadly to be useful.
-- Embeds the prompt with the warm in-process model: `model.queryEmbed(text)`.
+- Embeds the prompt through the embedding daemon (the resolver's remote embed): `model.queryEmbed(text)`.
 - Searches memories via `db.searchWithTotal([repo, "global"], embedding, { limit: 5, minScore: RECALL_THRESHOLD })`.
   `minScore` filters before the slice, so the limit only caps output size;
   `totalAbove` counts everything above threshold, un-capped. This uses
