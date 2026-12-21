@@ -10,6 +10,7 @@ import { setup } from "../src/opencode/v2";
 import { hostedSessionIds, unexpiredGraceRehosts } from "../src/chat";
 import { EXIT_TAB_CLOSED_EVENT } from "../src/session-tab-shared";
 import type { V2Harness } from "./mocks/v2-harness";
+import { silenceConsoleError, captureConsoleError } from "./mocks/console-error";
 import {
   currentHarness,
   makeContext,
@@ -274,7 +275,13 @@ describe("runtime rehydration through setup()", () => {
     try {
       process.env.THATCH_DB_PATH = dbPath;
       process.env.XDG_CONFIG_HOME = join(dbDir, "config");
-      ({ harness, dispose } = await bootV2());
+      // The seeded foreign-pid hosted row re-hosts under the grace window,
+      // so the init re-verification logs its fail-open skip (no readable
+      // opencode.db here); the scope swallows that expected line so the
+      // run's stderr stays clean.
+      ({ harness, dispose } = await silenceConsoleError(async () =>
+        (await bootV2()) as { harness: V2Harness; dispose: () => Promise<void> },
+      ));
 
       // Reload row rehydrated: the payload tool serves the buffered entry.
       const payloadTool = harness!.addedTools.find((t) => t.name === "thatch_get_extraction_payload")!;
@@ -1865,8 +1872,14 @@ describe("hosted directory re-verification", () => {
     seed.runtimeStatePut("hosted", WORK_DIR, ["ses_any"], WORK_DIR);
     seed.close();
 
-    const { finally: done } = await bootServer();
+    // The fail-open skip log IS the observable of this test: the init
+    // re-verification must say it verified nothing, not silently pretend.
+    const { result: server, lines } = await captureConsoleError(() => bootServer());
+    const { finally: done } = server as { finally: () => Promise<void> };
     try {
+      expect(lines.join("\n")).toContain(
+        "[thatch] chat directory re-verification skipped: opencode.db unreadable (plugin init)",
+      );
       expect(hostedRowIds()).toEqual(["ses_any"]);
     } finally {
       await done();

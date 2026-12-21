@@ -790,7 +790,11 @@ describe("ChatPoller", () => {
 
     test("a skipped wake keeps the mail pending, unstamped, and off the wake budget", async () => {
       db.sendChatMessage("ses_a", "bob-a0001", "still pending");
-      await skipPoller.poll();
+      // The failed-delivery log is expected; capture it so the run's stderr
+      // stays clean, and pin that the skip was logged against ses_b.
+      const { lines } = await captureConsoleError(() => skipPoller.poll());
+      expect(lines.length).toBe(1);
+      expect(lines[0]).toContain("[thatch] chat delivery to ses_b failed: DeliverySkippedError");
       const pending = db.pendingChatNotifications(["ses_b"], cutoffAgo(15));
       expect(pending.length).toBe(1);
       expect(pending[0].delivered_at).toBeNull();
@@ -801,9 +805,12 @@ describe("ChatPoller", () => {
       // old instance WITHOUT the session.moved event: every cycle skips.
       // The skips themselves must walk the watch to condemnation.
       db.sendChatMessage("ses_a", "bob-a0001", "retry me");
-      await skipPoller.poll();
-      await skipPoller.poll();
-      await skipPoller.poll();
+      const { lines } = await captureConsoleError(async () => {
+        await skipPoller.poll();
+        await skipPoller.poll();
+        await skipPoller.poll();
+      });
+      expect(lines.length).toBe(3);
       expect(condemned).toEqual(["ses_b"]);
       expect(warns.length).toBe(1);
     });
@@ -811,7 +818,10 @@ describe("ChatPoller", () => {
     test("wedged-not-dead: the retry lands once the wedge clears", async () => {
       db.sendChatMessage("ses_a", "bob-a0001", "wake me when I unstuck");
       failureMode = "skip";
-      await skipPoller.poll(); // skip: nothing sent, mail pending, watch armed
+      // The first cycle's skip logs the expected failed-delivery line;
+      // capture it so the run's stderr stays clean.
+      const { lines } = await captureConsoleError(() => skipPoller.poll());
+      expect(lines.length).toBe(1);
       failureMode = "none";
       // The wedge clears and the session turns; the next cycle delivers.
       await skipPoller.poll();

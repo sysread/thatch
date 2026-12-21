@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach, afterEach, setDefaultTimeout } from
 import { join } from "node:path";
 import { setup } from "../src/opencode/v2";
 import { TOAST_EVENT, tabClosedEventType, tabOpenedEventType } from "../src/session-tab-shared";
+import { silenceConsoleError } from "./mocks/console-error";
 import {
   dbDir,
   makeContext,
@@ -407,7 +408,13 @@ describe("opencode v2 adapter", () => {
     seed.runtimeStatePut("hosted", SESSION_DIR, ["ses_moved"], SESSION_DIR);
     seed.close();
 
-    cleanup = (await setup(makeContext() as any)) as () => Promise<void>;
+    // The init re-verification logs its fail-open skip (no readable
+    // opencode.db here); the scope swallows that expected line so the run's
+    // stderr stays clean. The skip behavior has its own tests in
+    // state-persistence's "hosted directory re-verification".
+    cleanup = await silenceConsoleError(async () =>
+      (await setup(makeContext() as any)) as () => Promise<void>,
+    );
 
     // Moved AWAY: this instance must release it (the journal row loses the
     // id, so no future reload re-hosts it and no wake is prompted through

@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setup } from "../src/opencode/v2";
+import { captureConsoleError } from "./mocks/console-error";
 import thatchPlugin from "../src/index";
 import {
   addedTools,
@@ -298,14 +299,20 @@ describe("plugin entry", () => {
       });
       cleanup = (await setup(context as any)) as () => Promise<void>;
       rmSync(wakeDir, { recursive: true });
-      await queueEvent({
-        type: "session.created",
-        location: { directory: wakeDir },
-        data: { sessionID: "ses-guard-gone", info: { id: "ses-guard-gone" } },
+      // The skipped wake's reminder failure is expected (and logged on
+      // stderr); capture it so the run's output stays clean, and pin that
+      // the failure names the guarded session.
+      const { lines } = await captureConsoleError(async () => {
+        await queueEvent({
+          type: "session.created",
+          location: { directory: wakeDir },
+          data: { sessionID: "ses-guard-gone", info: { id: "ses-guard-gone" } },
+        });
+        // The pump's handler is async; give the skipped wake a beat to land
+        // in the debug log before the negative assertion.
+        await new Promise((r) => setTimeout(r, 300));
       });
-      // The pump's handler is async; give the skipped wake a beat to land
-      // in the debug log before the negative assertion.
-      await new Promise((r) => setTimeout(r, 300));
+      expect(lines.join("\n")).toContain("[thatch] session-start reminder failed: DeliverySkippedError: wake to ses-guard-gone skipped");
 
       // The wake must not run against the deleted directory: no delivery,
       // no throw, and the debug line names the session and the path.

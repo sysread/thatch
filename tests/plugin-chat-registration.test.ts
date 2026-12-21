@@ -12,6 +12,7 @@ import { Database } from "bun:sqlite";
 import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setup } from "../src/opencode/v2";
+import { silenceConsoleError } from "./mocks/console-error";
 import { EXTRACTION_CHILD_TITLE } from "../src/chat";
 import { saveConfig } from "../src/config";
 import { ThatchDB } from "../src/db";
@@ -224,7 +225,13 @@ describe("chat auto-registration (idle, prompt, startup)", () => {
     const argvSave = process.argv;
     process.argv = [...argvSave, "-s", "ses_resume"];
     try {
-      cleanup = (await setup(makeContext({ get: async () => ({ title: "Continued session" }) }) as any)) as () => Promise<void>;
+      // The seeded chat row rehydrates into the hosted set, so the init
+      // re-verification logs its fail-open skip (no readable opencode.db
+      // here); the scope swallows that expected line so the run's stderr
+      // stays clean.
+      cleanup = (await silenceConsoleError(async () =>
+        (await setup(makeContext({ get: async () => ({ title: "Continued session" }) }) as any)) as () => Promise<void>,
+      )) as () => Promise<void>;
       await waitFor("the -s startup registration", () => dbRow("ses_resume") !== undefined);
       const row = dbRow("ses_resume")!;
       // Same row, SAME NAME (owned by the session id), heartbeat fresh again.
@@ -307,7 +314,12 @@ describe("chat auto-registration (idle, prompt, startup)", () => {
     const argvSave = process.argv;
     process.argv = [...argvSave, "-s", "ses_restore"];
     try {
-      cleanup = (await setup(autoRegisterContext() as any)) as () => Promise<void>;
+      // Same re-verification-skip swallow as the -s resume test above: the
+      // seeded chat row rehydrates into the hosted set and the init check
+      // logs its fail-open skip against an unreadable opencode.db.
+      cleanup = (await silenceConsoleError(async () =>
+        (await setup(autoRegisterContext() as any)) as () => Promise<void>,
+      )) as () => Promise<void>;
       await waitFor("the restore-rejoin registration", () => dbRow("ses_restore") !== undefined);
       expect(new ThatchDB(process.env.THATCH_DB_PATH!).hasChatLeaveTombstone("ses_restore")).toBe(false);
     } finally {

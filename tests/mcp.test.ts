@@ -2,6 +2,7 @@ import { describe, test, expect } from "bun:test";
 import { compileTools, compilePrompts, createMcpTeardown } from "../src/mcp";
 import { TOOL_DEFS } from "../src/tool-defs";
 import { actionDefs, claudeCommandDefs, mcpSpelling, opencodeCommandDefs } from "../src/commands";
+import { captureConsoleError } from "./mocks/console-error";
 
 describe("MCP teardown", () => {
   const makeDeps = () => {
@@ -65,7 +66,10 @@ describe("MCP teardown", () => {
       throw new Error("ORT session stuck");
     };
     const teardown = createMcpTeardown(deps);
-    await teardown("SIGTERM");
+    // The disposal failure is expected (and logged); capture it so the
+    // test output stays clean, and pin that the log names the failure.
+    const { lines } = await captureConsoleError(() => teardown("SIGTERM"));
+    expect(lines.join("\n")).toContain("[thatch] MCP model disposal failed: Error: ORT session stuck");
     expect(calls[calls.length - 1]).toBe("db.close");
   });
 
@@ -76,7 +80,8 @@ describe("MCP teardown", () => {
       throw new Error("socket already unlinked");
     };
     const teardown = createMcpTeardown(deps);
-    await teardown("SIGHUP");
+    const { lines } = await captureConsoleError(() => teardown("SIGHUP"));
+    expect(lines.join("\n")).toContain("[thatch] MCP sideband stop failed: Error: socket already unlinked");
     expect(calls).toContain("db.close");
     expect(calls[calls.length - 1]).toBe("db.close");
   });
