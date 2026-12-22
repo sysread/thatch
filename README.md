@@ -15,8 +15,6 @@ opencode v2 plugin (opencode is an open-source AI coding agent), and also
 runs on Claude Code, Cursor, and any other MCP harness (any agent host
 that supports the Model Context Protocol).
 
-## The pitch
-
 > Most AI coding tools are built to keep you out of the loop.
 
 _Thatch assumes you never leave the loop - and is built on that
