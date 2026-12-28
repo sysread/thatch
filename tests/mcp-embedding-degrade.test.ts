@@ -102,4 +102,38 @@ describe("MCP embedding degrade", () => {
     const query = await def("locutus_query").execute({ context: "drafting a PR description" }, ctx);
     expect(query).toContain("Locutus rule search is unavailable:");
   });
+
+  test("behavior feedback and delete resolve by id with no model; semantic paths fail cleanly", async () => {
+    const behaviorId = db.createBehavior(
+      "test-store",
+      "check the render path before blaming the theme",
+      "degraded-mode pin",
+      new Float32Array(384),
+      "test-model",
+    );
+
+    // The id path resolves by primary key before any embed call, so both
+    // tools work in degraded mode when the id is in hand.
+    const confirmed = await def("behavior_feedback").execute(
+      { behavior: behaviorId, relevant: true, context: "degraded id feedback" },
+      ctx,
+    );
+    expect(confirmed).toContain("[confirm]");
+    const deleted = await def("behavior_delete").execute({ statement: behaviorId }, ctx);
+    expect(deleted).toContain("[deleted]");
+
+    // The semantic fallthrough needs the model and fails with the clean
+    // one-line error, naming the outcome.
+    let thrown: unknown;
+    try {
+      await def("behavior_delete").execute(
+        { statement: "a statement that only resolves semantically" },
+        ctx,
+      );
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(EmbeddingUnavailableError);
+    expect((thrown as Error).message).toContain("the behavior was not deleted");
+  });
 });

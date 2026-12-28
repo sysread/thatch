@@ -94,6 +94,9 @@ function firstErrorLine(err: unknown): string {
  *   clean line naming what was not saved. The MCP server renders it as
  *   isError: true (the CLI's catch adds its own "error: " prefix for
  *   non-boundary throws and passes EmbeddingUnavailableError through).
+ *   The one exception: the behavior tools' id paths (feedback, delete)
+ *   resolve by primary key before any embed call, so an id-addressed
+ *   write works with no model at all.
  * - READ paths catch the same failure themselves and degrade (memory_
  *   recall falls back to ThatchDB.lexicalSearch) or return a calm
  *   unavailable line (prediction_query, locutus_query) - they need the
@@ -1780,7 +1783,8 @@ const behaviorFeedbackDef: ToolDef = {
       "auditable in provenance.",
     ),
     store: z.string().optional().describe(
-      "Store to search. Defaults to the project store.",
+      "Store to search. Defaults to the project store. An id match " +
+      "ignores this (ids are globally unique).",
     ),
   },
   async execute(args, ctx) {
@@ -1799,7 +1803,7 @@ const behaviorFeedbackDef: ToolDef = {
     if (!resolved) {
       return (
         `No behavior with id or text matching "${behaviorText}" found in any of ${dedupScanStores(store).join(", ")} ` +
-        `(tried statements and matcher descriptions). Use behavior_list to see ids and statements.`
+        `(tried statements, matcher descriptions, and situation-line prefixes). Use behavior_list to see ids and statements.`
       );
     }
     if ("ambiguous" in resolved) {
@@ -1825,7 +1829,8 @@ const behaviorListDef: ToolDef = {
   description:
     "List codified behaviors as compact rows: id, statement preview, " +
     "matcher preview, confidence, and evidence count. Use the ids with " +
-    "behavior_feedback (the exact and preferred path). Pass verbose: " +
+    "behavior_feedback and behavior_delete (the exact and preferred " +
+    "path). Pass verbose: " +
     "true for full detail (complete statements, rationale, every " +
     "matcher, provenance) - compact is the right default for finding an " +
     "id or surveying the store; verbose output for a large store is " +
@@ -1871,31 +1876,47 @@ const behaviorDeleteDef: ToolDef = {
   description:
     "Delete a codified behavior. Useful when a behavior was created in " +
     "error or is no longer relevant. Edges and provenance are deleted " +
-    "automatically (cascade).",
+    "automatically (cascade). The statement parameter accepts the " +
+    "behavior's id (from behavior_list compact rows - the exact and " +
+    "preferred path) or the behavior statement. The situation line from " +
+    "the nudge (\"When ...\") is also accepted and resolves to its " +
+    "linked behavior. The id wins when the text could also match a " +
+    "statement.",
   args: {
     statement: z.string().describe(
-      "The behavior statement to delete. The situation line from the " +
-      "nudge (\"When ...\") is also accepted and resolves to its linked " +
-      "behavior. Use behavior_list to find the " +
-      "exact text; matching is semantic (cosine >= 0.85).",
+      "The behavior's id (from behavior_list compact rows - the exact and " +
+      "preferred path) or the behavior statement to delete. The situation " +
+      "line from the nudge (\"When ...\") is also accepted and resolves " +
+      "to its linked behavior. The id wins when the text could also " +
+      "match a statement.",
     ),
     store: z.string().optional().describe(
-      "Store to delete from. Defaults to the project store.",
+      "Store to delete from. Defaults to the project store. An id match " +
+      "ignores this (ids are globally unique); the confirmation reports " +
+      "the store the row lived in.",
     ),
   },
   async execute(args, ctx) {
     const store = resolveStore(args, ctx);
-    const statementText = args.statement as string;
-    const resolved = await embedOrFail(() => resolveBehaviorForFeedback(ctx, store, statementText), "the behavior was not deleted");
+    const statementText = (args.statement as string).trim();
+    // Id path first, mirroring behavior_feedback: an exact id lookup is
+    // deterministic, beats any semantic text match, and skips the
+    // embedding model entirely (delete-by-id works in degraded mode). A
+    // value that is not an id returns null and falls through to text
+    // matching.
+    const byId = ctx.db.getBehavior(statementText);
+    const resolved = byId
+      ? { behavior: byId, via: "id" }
+      : await embedOrFail(() => resolveBehaviorForFeedback(ctx, store, statementText), "the behavior was not deleted");
     if (!resolved) {
       return (
-        `No behavior matching "${statementText}" found in any of ${dedupScanStores(store).join(", ")} ` +
-        `(tried both statements and matcher descriptions). Use behavior_list to see the exact statements.`
+        `No behavior with id or text matching "${statementText}" found in any of ${dedupScanStores(store).join(", ")} ` +
+        `(tried statements, matcher descriptions, and situation-line prefixes). Use behavior_list to see ids and statements.`
       );
     }
     if ("ambiguous" in resolved) {
       return (
-        `That text matches a situation shared by multiple behaviors - re-run with the exact statement: ` +
+        `That text matches a situation shared by multiple behaviors - re-run with the behavior's id from behavior_list: ` +
         resolved.ambiguous.map((s) => `"${s}"`).join("; ")
       );
     }

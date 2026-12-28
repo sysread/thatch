@@ -57,6 +57,7 @@ plugin-managed). But you can:
   rules for situations the defaults don't cover. Custom behaviors
   coexist with the defaults.
 - **Delete a default**: Call `thatch_behavior_delete` with the
+  behavior's id from `thatch_behavior_list` (preferred) or the
   behavior statement text. This removes it, but it will re-seed on
   next startup if it's still in the defaults list. To permanently
   remove a default, it must be removed from the thatch source code.

@@ -27,7 +27,7 @@ const useCase: UseCase = {
     "- Step 2: Both behaviors listed with confidence, evidence count, matchers (with weights), and provenance entries (signal type, detail, date).",
     "- Step 3: Returns `[deleted]` with the matched behavior's statement. Matching is semantic (cosine >= 0.85). Edges and provenance are cascade-deleted via FK ON DELETE CASCADE.",
     "- Step 4: Only the remaining behavior is listed. No orphaned edges or provenance entries.",
-    '- Step 5: Returns "No behavior matching ... found" for a statement with no semantic match above threshold.',
+    '- Step 5: Returns "No behavior with id or text matching ... found" for a statement with no semantic match above threshold.',
   ].join("\n"),
 
   async run(ctx: QaContext) {

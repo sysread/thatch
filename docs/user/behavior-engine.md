@@ -80,7 +80,7 @@ new release, the old version is automatically replaced on next startup.
 | `thatch_behavior_codify` | Create a self-discipline rule: situation, behavior, rationale. |
 | `thatch_behavior_feedback` | Grade a rule shown in the Situational behaviors block, by id (preferred), rule text, or situation line. `relevant: true` confirms the rule applies; `relevant: false` disconfirms. |
 | `thatch_behavior_list` | List codified behaviors as compact rows (id, statement preview, matcher preview, confidence). `verbose: true` adds rationale, all matchers, and provenance (the rule's feedback history). |
-| `thatch_behavior_delete` | Delete a behavior by semantic match, along with the ham/spam feedback history recorded for it. |
+| `thatch_behavior_delete` | Delete a behavior by id (preferred, from `thatch_behavior_list` rows) or by semantic match, along with the ham/spam feedback history recorded for it. |
 
 ## Configuration
 

@@ -405,7 +405,8 @@ behavior cycle (agent-driven, self-graded)
     confidence the same way prediction signals do. thatch_behavior_list
     lists compact rows (id, statement preview, matcher preview) with full
     detail behind verbose; thatch_behavior_delete removes bad rules
-    (cascade clears edges and provenance).
+    (cascade clears edges and provenance), resolving by id (preferred),
+    statement, or situation line - the same resolver as feedback.
 ```
 
 ## Database

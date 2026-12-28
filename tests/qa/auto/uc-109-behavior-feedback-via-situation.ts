@@ -25,11 +25,13 @@ const useCase: UseCase = {
     "3. Verify the confirm landed on the linked behavior (statement echoed, confidence 0.58, 1/0).",
     "4. Codify a second behavior sharing the situation; call behavior_feedback with the situation again and expect an ambiguity listing both statements.",
     "5. Call behavior_delete with the exact statement (the situation is now ambiguous) and verify deletion reports the right store.",
+    "6. Call behavior_list (compact) and behavior_delete with the remaining behavior's id from the row.",
   ].join("\n"),
   expected: [
     "- Step 2: `[confirm]` with the behavior STATEMENT (not the situation text), confidence=0.58, (1/0).",
     "- Step 4: an ambiguity message naming both exact statements.",
     "- Step 5: `[deleted]` with the statement and the store it lived in.",
+    "- Step 6: the compact row shows `(id: <uuid>)`; passing that id to behavior_delete deletes the row without any semantic match.",
   ].join("\n"),
 
   async run(ctx: QaContext) {
@@ -81,6 +83,23 @@ const useCase: UseCase = {
       const deleted = await findTool("behavior_delete").execute({ statement }, coreCtx);
       if (!deleted.includes("[deleted]") || !deleted.includes("test-store")) {
         console.log(`  FAIL: delete via situation failed: ${deleted}`);
+        return "FAIL";
+      }
+
+      // Step 6: delete the remaining behavior by id - the id path wins
+      // over any semantic text match and skips the embedding model.
+      const list = await findTool("behavior_list").execute({}, coreCtx);
+      const idMatch = list.match(/\(id: ([^)]+)\)/);
+      if (!idMatch) {
+        console.log(`  FAIL: compact row should show a behavior id, got: ${list}`);
+        return "FAIL";
+      }
+      const deletedById = await findTool("behavior_delete").execute(
+        { statement: idMatch[1] },
+        coreCtx,
+      );
+      if (!deletedById.includes("[deleted]") || !deletedById.includes("test-store")) {
+        console.log(`  FAIL: delete by id failed: ${deletedById}`);
         return "FAIL";
       }
 

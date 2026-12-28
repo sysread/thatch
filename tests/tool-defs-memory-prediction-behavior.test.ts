@@ -1097,11 +1097,51 @@ describe("behavior tool execute functions", () => {
     expect(list).toContain("No behaviors");
   });
 
+  test("behavior_delete accepts the behavior's id", async () => {
+    await findTool("behavior_codify").execute({
+      situation: "choosing a testing strategy",
+      behavior: "prefer integration tests over unit tests",
+      rationale: "user said",
+    }, ctx);
+    const list = await findTool("behavior_list").execute({}, ctx);
+    const id = list.match(/\(id: ([^)]+)\)/)![1];
+
+    const result = await findTool("behavior_delete").execute({
+      statement: id,
+    }, ctx);
+    expect(result).toContain("[deleted]");
+    expect(result).toContain(defaultStore);
+
+    const after = await findTool("behavior_list").execute({}, ctx);
+    expect(after).toContain("No behaviors");
+  });
+
+  test("behavior_delete by id works when the embedding model is unavailable", async () => {
+    await findTool("behavior_codify").execute({
+      situation: "choosing a testing strategy",
+      behavior: "prefer integration tests over unit tests",
+      rationale: "user said",
+    }, ctx);
+    const list = await findTool("behavior_list").execute({}, ctx);
+    const id = list.match(/\(id: ([^)]+)\)/)![1];
+
+    // The id path must resolve before any embed call, so a model whose
+    // passageEmbed always rejects cannot break delete-by-id. Delegating
+    // through Object.create keeps the rest of the mock intact.
+    const failingModel = Object.create(model) as typeof model;
+    failingModel.passageEmbed = () => Promise.reject(new Error("embedding model unavailable"));
+    const result = await findTool("behavior_delete").execute(
+      { statement: id },
+      { ...ctx, model: failingModel },
+    );
+    expect(result).toContain("[deleted]");
+  });
+
   test("behavior_delete returns not-found for unknown statement", async () => {
     const result = await findTool("behavior_delete").execute({
       statement: "this behavior does not exist at all",
     }, ctx);
-    expect(result).toContain("No behavior matching");
+    expect(result).toContain("No behavior with id or text matching");
   });
 
   test("behavior_list includes provenance entries", async () => {

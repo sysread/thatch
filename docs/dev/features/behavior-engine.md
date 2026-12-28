@@ -115,6 +115,13 @@ The `behavior` parameter resolves in precedence order:
 - Returns updated confidence and confirm/disconfirm counts.
 - Returns a "not found" message if no behavior matches.
 
+`behavior_delete` shares this resolver: its `statement` parameter accepts the
+same forms in the same precedence order (id first, then statement, then
+situation line). An id match skips the embedding model, so delete-by-id works
+when the embedding model is unavailable. An id match also ignores the `store`
+argument, because ids are globally unique primary keys. The confirmation
+therefore reports the store the row actually lived in.
+
 ### List (`behavior_list` tool)
 
 Parameters: `store` (optional, defaults to project store + global),
@@ -127,7 +134,7 @@ Parameters: `store` (optional, defaults to project store + global),
 - `verbose: true`: the full rendering - complete statement, rationale,
   every matcher, and the provenance trail.
 - The ids in the compact rows are the exact and preferred input to
-  `behavior_feedback`.
+  `behavior_feedback` and `behavior_delete`.
 
 ### Auto-fire (opencode: `chat.message` hook)
 

@@ -22,7 +22,7 @@ const useCase: UseCase = {
     '2. Call `behavior_delete(statement="<text completely unrelated to any behavior>")`.',
   ].join("\n"),
   expected: [
-    '- Step 2: Returns `No behavior matching "<statement>" found in "<store>".` No behavior rows, edges, or provenance entries are deleted.',
+    '- Step 2: Returns `No behavior with id or text matching "<statement>" found in any of <stores>.` No behavior rows, edges, or provenance entries are deleted.',
   ].join("\n"),
 
   async run(ctx: QaContext) {
@@ -49,7 +49,7 @@ const useCase: UseCase = {
         statement: unrelatedText,
       }, coreCtx);
 
-      if (!result.includes("No behavior matching")) {
+      if (!result.includes("No behavior with id or text matching")) {
         console.log(`  FAIL: expected not-found message, got: ${result}`);
         return "FAIL";
       }
