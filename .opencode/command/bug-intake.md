@@ -14,25 +14,29 @@ Run the bug-intake desk for the sysread/thatch repository. Load the
 `thatch-bug-intake` skill now and follow it for the whole lifecycle: standing
 rules, intake, verification against source, routing, fix coordination,
 review, landing, and close-out. This command adds the parts that are specific
-to this repo: watching the GitHub issue tracker, the duplicate-work check,
-the landing convention, the wake automation, the changeset-report gate, and
-the reply-before-close rule.
+to this repo: watching the GitHub issue tracker and pull requests, the
+duplicate-work check, the routing policy, the landing convention, the wake
+automation, the changeset-report gate, and the reply-before-close rule.
 
-## Step 1: arm the issue watcher
+## Step 1: arm the watchers
 
 Before taking any report, arm a one-shot watcher on the repo's GitHub issues
-with `thatch_watch_command_create`. A one-shot watcher fires at most once,
-when its condition first holds, and then the arm is gone. Use this command
-exactly:
+and a second on its pull requests, both with `thatch_watch_command_create`.
+A one-shot watcher fires at most once, when its condition first holds, and
+then the arm is gone. Use these commands exactly:
 
 ```
 exit $(gh issue list --repo sysread/thatch --state all --search "created:>=$(date -u -v-10M +%Y-%m-%dT%H:%M:%SZ)" --json number --jq 'if (length > 0) then 0 else 3 end')
 ```
 
-The command exits 0 when at least one issue was created in the last 10
-minutes, and 3 otherwise. The rolling 10-minute window means every poll
-covers fresh ground, so a poll never misses an issue created between polls.
-The `-v-10M` date flag is BSD date: this desk runs on macOS.
+```
+exit $(gh pr list --repo sysread/thatch --state all --search "created:>=$(date -u -v-10M +%Y-%m-%dT%H:%M:%SZ)" --json number --jq 'if (length > 0) then 0 else 3 end')
+```
+
+Each command exits 0 when at least one issue or pull request was created in
+the last 10 minutes, and 3 otherwise. The rolling 10-minute window means every
+poll covers fresh ground, so a poll never misses an item created between
+polls. The `-v-10M` date flag is BSD date: this desk runs on macOS.
 
 The watcher is also TTL-bounded - it expires after a while even if it never
 fires. When the desk is running and the arm is gone (fired or expired),
@@ -42,14 +46,18 @@ Gate: the watcher is armed before you move on.
 
 ## Step 2: on fire, verify
 
-When the watcher fires, a new issue exists. Read it:
+When a watcher fires, a new issue or pull request exists. Read it:
 
 ```
 gh issue view <number> --repo sysread/thatch
 ```
 
-Then run the skill's verification step. Verify EVERY claim in the issue
-against the source code before routing anything - the issue body is a
+```
+gh pr view <number> --repo sysread/thatch
+```
+
+Then run the skill's verification step. Verify EVERY claim in the report
+against the source code before routing anything - the report body is a
 claim, not a fact. Produce a verdict per claim: CONFIRMED, REFUTED, or
 PARTIAL, each with file:line evidence and the code path.
 
@@ -64,12 +72,33 @@ Before dispatching any fix worker, check whether the work already exists:
   already fixed the bug, skip the dispatch, close the loop with the
   reporter, and stop.
 
-## Step 4: route to a fix
+## Step 4: route the report
 
-This repo lands directly on main and does not use PRs. Route a confirmed bug
-through the skill's fix route: a fix worker in a fresh worktree, dispatched
-with the confirmed diagnosis and its file:line evidence. The worker never
-pushes or merges; you review its changeset and land it.
+Route the verified report by what it actually is. The types and their rules:
+
+A feature request, explicit or wearing a bug's clothing, is never
+auto-implemented. Verify the surface it names, post the brief and the design
+options on the reporter's thread, and wait for Jeff's greenlight.
+
+A bug report routes to a fix autonomously only when the fix's total
+observable effect is "the reported symptom is gone": no new warnings, no
+changed outputs or defaults, no new affordances, nothing a user could notice
+beyond the repair itself. Anything else observable - even a startup warning
+or a doctor finding - means the verified diagnosis and the proposed fix go
+to the thread first, and the fix waits for the greenlight.
+
+A release always requires Jeff's explicit order. A landed fix is never a
+release.
+
+A confirmed bug that passes the bar above routes through the skill's fix
+route. This repo lands directly on main and does not use PRs. The fix route
+is a fix worker in a fresh worktree, dispatched with the confirmed diagnosis
+and its file:line evidence. The worker never pushes or merges; you review
+its changeset and land it.
+
+Every accepted issue hears from the desk at every stage: an ack at intake, a
+reply at landing, and a loop-closure at close. Every post carries the bold
+prefix `**Landru is thinking on behalf of Jeff:**`.
 
 Landing convention: squash the fix to main, and reference the issue in the
 commit body with `Fixes #NNN`.
