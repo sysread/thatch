@@ -426,6 +426,148 @@ describe("opencode v2 adapter", () => {
     expect(stateRow("watcher_death")).not.toBeNull();
   });
 
+  test("a greenlit /thatch/exit wakes the stamped coordinator with the close-out notice", async () => {
+    // The event-driven close-out: the exit's unregister fires the wake to
+    // the coordinator stamped on the leaving session's spawn metadata.
+    // No watchers are armed here, so this is the wake in isolation - the
+    // watcher-death stacking is covered by the watcher tests.
+    cleanup = (await setup(makeContext({
+      get: async (input: any) =>
+        input?.sessionID === "ses_v2_exit_wake"
+          ? { title: "t", metadata: { thatch: { coordinatorSessionID: "ses_wake_coord" } } }
+          : { title: "some title" },
+    }) as any)) as () => Promise<void>;
+    const sessionID = "ses_v2_exit_wake";
+    const chatRegister = addedTools.find((t) => t.name === "thatch_chat_register")!;
+    await chatRegister.execute({}, { sessionID, agent: "general" });
+
+    const exit = addedCommands.find((c) => c.name === "thatch/exit")!;
+    await exit.execute({ sessionID });
+    const exitTool = addedTools.find((t) => t.name === "thatch_exit")!;
+    await exitTool.execute({}, { sessionID, agent: "build" });
+    await queueEvent({
+      type: "session.execution.succeeded",
+      location: { directory: SESSION_DIR },
+      data: { sessionID },
+    });
+    await waitFor("exit close emitted", () => rpcEmitted.some((e) => e.name === EXIT_TAB_CLOSED_EVENT));
+
+    // The wake reached the coordinator as a prompt, and the durable row is
+    // gone (a successful push deletes it - the pickup must not re-deliver).
+    await waitFor("the close-out wake to the coordinator", () =>
+      sessionSyntheticCalls.some((c: any) => c?.sessionID === "ses_wake_coord" && String(c?.text).includes("close out its tab and worktree")),
+    );
+    const wake = sessionSyntheticCalls.find((c: any) => c?.sessionID === "ses_wake_coord" && String(c?.text).includes("close out its tab and worktree"));
+    expect(String(wake?.text)).toContain("left the chat directory");
+    const stateRow = (kind: string): any => runtimeStateRow(process.env.THATCH_DB_PATH!, kind, sessionID);
+    expect(stateRow("chat_leave_wake")).toBeNull();
+  });
+
+  test("a busy coordinator defers the exit wake silently (row kept, no prompt, no banner)", async () => {
+    // Gate-false is NOT a throw: the row waits for the coordinator-scoped
+    // pickup, and the user hears nothing - a toast per busy-leave would
+    // train Jeff to ignore banners (the divergence from the death path's
+    // banner-always).
+    cleanup = (await setup(makeContext({
+      get: async (input: any) =>
+        input?.sessionID === "ses_v2_exit_busy"
+          ? { title: "t", metadata: { thatch: { coordinatorSessionID: "ses_busy_coord" } } }
+          : { title: "some title" },
+    }) as any)) as () => Promise<void>;
+    const sessionID = "ses_v2_exit_busy";
+    // The coordinator is mid-turn: the gate reads the instance's status
+    // map (fed by the event queue), so a started event closes the gate.
+    await queueEvent({
+      type: "session.execution.started",
+      location: { directory: SESSION_DIR },
+      data: { sessionID: "ses_busy_coord" },
+    });
+    const chatRegister = addedTools.find((t) => t.name === "thatch_chat_register")!;
+    await chatRegister.execute({}, { sessionID, agent: "general" });
+
+    const exit = addedCommands.find((c) => c.name === "thatch/exit")!;
+    await exit.execute({ sessionID });
+    const exitTool = addedTools.find((t) => t.name === "thatch_exit")!;
+    await exitTool.execute({}, { sessionID, agent: "build" });
+    await queueEvent({
+      type: "session.execution.succeeded",
+      location: { directory: SESSION_DIR },
+      data: { sessionID },
+    });
+    await waitFor("exit close emitted", () => rpcEmitted.some((e) => e.name === EXIT_TAB_CLOSED_EVENT));
+
+    const stateRow = (kind: string): any => runtimeStateRow(process.env.THATCH_DB_PATH!, kind, sessionID);
+    await waitFor("the deferred wake row", () => stateRow("chat_leave_wake") !== null);
+    const row = stateRow("chat_leave_wake") as { coordinatorSessionID?: string; reason?: string; name?: string | null };
+    expect(row.coordinatorSessionID).toBe("ses_busy_coord");
+    expect(row.reason).toBe("exit");
+    expect(row.name).toBeTruthy();
+    // Silent: no prompt to the busy coordinator, no warning toast.
+    expect(sessionSyntheticCalls.some((c: any) => c?.sessionID === "ses_busy_coord")).toEqual(false);
+    expect(rpcEmitted.some((e) => e.name === TOAST_EVENT && String(e.data?.message).includes("could not be woken"))).toBe(false);
+  });
+
+  test("an explicit chat_unregister then an exit wakes the coordinator once", async () => {
+    // The per-site arming rule: each leave site wakes only when its OWN
+    // unregister returned true. The tool's wake already fired (and
+    // deleted the row); the exit's unregister then returns false and must
+    // not wake again.
+    cleanup = (await setup(makeContext({
+      get: async (input: any) =>
+        input?.sessionID === "ses_v2_exit_double"
+          ? { title: "t", metadata: { thatch: { coordinatorSessionID: "ses_double_coord" } } }
+          : { title: "some title" },
+    }) as any)) as () => Promise<void>;
+    const sessionID = "ses_v2_exit_double";
+    const chatRegister = addedTools.find((t) => t.name === "thatch_chat_register")!;
+    await chatRegister.execute({}, { sessionID, agent: "general" });
+    const unregister = addedTools.find((t) => t.name === "thatch_chat_unregister")!;
+    await unregister.execute({}, { sessionID, agent: "build" });
+    await waitFor("the explicit leave's wake", () =>
+      sessionSyntheticCalls.some((c: any) => c?.sessionID === "ses_double_coord" && String(c?.text).includes("close out its tab and worktree")),
+    );
+
+    const exit = addedCommands.find((c) => c.name === "thatch/exit")!;
+    await exit.execute({ sessionID });
+    const exitTool = addedTools.find((t) => t.name === "thatch_exit")!;
+    await exitTool.execute({}, { sessionID, agent: "build" });
+    await queueEvent({
+      type: "session.execution.succeeded",
+      location: { directory: SESSION_DIR },
+      data: { sessionID },
+    });
+    await waitFor("exit close emitted", () => rpcEmitted.some((e) => e.name === EXIT_TAB_CLOSED_EVENT));
+    await new Promise((r) => setTimeout(r, 200));
+
+    const wakes = sessionSyntheticCalls.filter((c: any) => c?.sessionID === "ses_double_coord" && String(c?.text).includes("close out its tab and worktree"));
+    expect(wakes).toHaveLength(1);
+  });
+
+  test("a stampless subordinate's exit wakes nobody", async () => {
+    // No spawn stamp = no coordinator = no wake, no row. Claude Code and
+    // MCP sessions never carry the stamp; their leaves are silent no-ops.
+    cleanup = (await setup(makeContext() as any)) as () => Promise<void>;
+    const sessionID = "ses_v2_exit_stampless";
+    const chatRegister = addedTools.find((t) => t.name === "thatch_chat_register")!;
+    await chatRegister.execute({}, { sessionID, agent: "general" });
+
+    const exit = addedCommands.find((c) => c.name === "thatch/exit")!;
+    await exit.execute({ sessionID });
+    const exitTool = addedTools.find((t) => t.name === "thatch_exit")!;
+    await exitTool.execute({}, { sessionID, agent: "build" });
+    await queueEvent({
+      type: "session.execution.succeeded",
+      location: { directory: SESSION_DIR },
+      data: { sessionID },
+    });
+    await waitFor("exit close emitted", () => rpcEmitted.some((e) => e.name === EXIT_TAB_CLOSED_EVENT));
+    await new Promise((r) => setTimeout(r, 150));
+
+    const stateRow = (kind: string): any => runtimeStateRow(process.env.THATCH_DB_PATH!, kind, sessionID);
+    expect(stateRow("chat_leave_wake")).toBeNull();
+    expect(sessionSyntheticCalls.some((c: any) => String(c?.text).includes("close out its tab and worktree"))).toBe(false);
+  });
+
   test("an un-greenlit compact arm survives an idle with no host action on v2", async () => {
     // The blocked path died with the token: blockers are prose per the
     // template, and an un-greenlit compact idle (e.g. a background

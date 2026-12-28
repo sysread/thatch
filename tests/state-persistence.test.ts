@@ -1051,6 +1051,35 @@ describe("dormant watcher recovery through setup()", () => {
     }
   });
 
+  test("rehydration keeps stamped unexpired chat_leave_wake rows and deletes unstamped or expired ones", async () => {
+    // The close-out wake's row mirrors the death row's discriminated
+    // cleanup at BOTH rehydration sites: a busy coordinator must not lose
+    // the wake to a routine reload or restart.
+    const at = new Date().toISOString();
+    const db = new ThatchDB(dbPath);
+    db.runtimeStatePut("chat_leave_wake", "ses_wake_reload_stamped", { name: "n", at, reason: "exit", coordinatorSessionID: "ses_coord" }, WORK_DIR);
+    db.runtimeStatePut("chat_leave_wake", "ses_wake_reload_unstamped", { name: "n", at, reason: "exit" }, WORK_DIR);
+    db.runtimeStatePut("chat_leave_wake", "ses_wake_reboot_stamped", { name: "n", at, reason: "explicit", coordinatorSessionID: "ses_coord" }, WORK_DIR, -1);
+    db.runtimeStatePut("chat_leave_wake", "ses_wake_expired", { name: "n", at: new Date(Date.now() - RUNTIME_STATE_TTL_MS - 60_000).toISOString(), reason: "exit", coordinatorSessionID: "ses_coord" }, WORK_DIR, -1);
+    db.close();
+
+    const { harness, finally: done } = await startServer();
+    try {
+      const check = new ThatchDB(dbPath);
+      const survivors = check.runtimeStateAll().filter((r) => r.kind === "chat_leave_wake").map((r) => r.sessionID).sort();
+      check.close();
+      expect(survivors).toEqual(["ses_wake_reboot_stamped", "ses_wake_reload_stamped"]);
+      // The rehydrated wake row is about the leaving session, never FOR
+      // it: the reload ping must not reach the leaving session (it just
+      // exited; a "plugin reloaded - persisted state restored" prompt
+      // would be a spurious wake to a corpse).
+      const woken = await sendMessage(harness, "ses_wake_reload_stamped");
+      expect(woken.some((p: any) => p.text.includes("plugin reloaded"))).toBe(false);
+    } finally {
+      await done();
+    }
+  });
+
   test("a death row surfaces only to its stamped coordinator, whatever directory wrote it", async () => {
     const db = new ThatchDB(dbPath);
     // Written by the dead subordinate's own runtime instance in its
@@ -1084,6 +1113,44 @@ describe("dormant watcher recovery through setup()", () => {
       expect(notice.text).toContain("grep-goblin-00004");
       const after = new ThatchDB(dbPath);
       expect(after.runtimeStateAll().some((r) => r.kind === "watcher_death" && r.sessionID === "ses_dead_sub")).toBe(false);
+      after.close();
+    } finally {
+      await done();
+    }
+  });
+
+  test("a chat_leave_wake row surfaces only to its stamped coordinator, whatever directory wrote it", async () => {
+    const db = new ThatchDB(dbPath);
+    // Written by the leaving subordinate's own runtime instance in its
+    // WORKTREE directory: the coordinator-ID match alone authorizes
+    // pickup - no directory or project filter gates it.
+    db.runtimeStatePut(
+      "chat_leave_wake",
+      "ses_left_sub",
+      { name: "grep-goblin-00004", at: new Date().toISOString(), reason: "explicit", coordinatorSessionID: "ses_coord" },
+      "/tmp/thatch-state-a",
+      -1,
+    );
+    db.close();
+
+    const { harness, finally: done } = await startServer();
+    try {
+      // An unrelated session's prompt leaves the row alone.
+      const pOther = await sendMessage(harness, "ses_bystander");
+      expect(pOther.some((p: any) => p.text.includes("close out its tab and worktree"))).toBe(false);
+      const mid = new ThatchDB(dbPath);
+      expect(mid.runtimeStateAll().some((r) => r.kind === "chat_leave_wake" && r.sessionID === "ses_left_sub")).toBe(true);
+      mid.close();
+
+      // The coordinator's own next message picks the wake up and deletes
+      // it - exactly once.
+      const pCoord = await sendMessage(harness, "ses_coord");
+      const notice = pCoord.find((p: any) => p.text.includes("close out its tab and worktree"));
+      expect(notice).toBeTruthy();
+      expect(notice.text).toContain("grep-goblin-00004");
+      expect(notice.text).toContain("ses_left_sub");
+      const after = new ThatchDB(dbPath);
+      expect(after.runtimeStateAll().some((r) => r.kind === "chat_leave_wake" && r.sessionID === "ses_left_sub")).toBe(false);
       after.close();
     } finally {
       await done();

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { watcherNotificationNudge, watcherDeathNotice } from "../src/prompts";
+import { watcherNotificationNudge, watcherDeathNotice, chatLeaveWakeNotice } from "../src/prompts";
 import { URL } from "./mocks/watchers-harness";
 
 // ---------------------------------------------------------------------------
@@ -65,6 +65,15 @@ describe("watcherNotificationNudge", () => {
     const plural = watcherDeathNotice(["acme/widgets#7", "acme/widgets#8"], undefined, { rearmsOnResume: false });
     expect(plural).toContain("were cancelled when the session died");
     expect(plural).toContain("re-create them");
+  });
+
+  test("chatLeaveWakeNotice names the leaving subordinate and the close-out", () => {
+    const text = chatLeaveWakeNotice("rosie-unit-one-00007", "ses_ee7ec0");
+    expect(text).toContain('"rosie-unit-one-00007" (session ses_ee7ec0)');
+    expect(text).toContain("left the chat directory");
+    expect(text).toContain("close out its tab and worktree");
+    // Without a chat name the session id still identifies the subordinate.
+    expect(chatLeaveWakeNotice(null, "ses_ee7ec0")).toContain("session ses_ee7ec0");
   });
 
   test("an all-expiry delivery uses the expiry framing and drops the gating carve-out", () => {    const text = watcherNotificationNudge("acme/widgets#7", [

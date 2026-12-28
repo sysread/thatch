@@ -736,6 +736,22 @@ describe("planJournalPrune", () => {
     expect(plan.map((r) => r.sessionID)).toEqual(["ses_aged"]);
   });
 
+  test("chat_leave_wake rows are exempt from the dead-directory rule; age still dooms them", () => {
+    // A stamped wake row's consumer (the leaving subordinate's
+    // coordinator) runs in the MAIN checkout, and the row is written under
+    // the leaving session's WORKTREE directory - the coordinator may merge
+    // and delete that worktree before its next prompt. Age is the only
+    // doom criterion.
+    const plan = planJournalPrune(
+      [
+        row("chat_leave_wake", "ses_pickup", "/dead", 0),
+        row("chat_leave_wake", "ses_aged", "/dead", RUNTIME_STATE_TTL_MS + 60_000),
+      ],
+      opts,
+    );
+    expect(plan.map((r) => r.sessionID)).toEqual(["ses_aged"]);
+  });
+
   test("only the extraction journal kinds are in scope by design", () => {
     // Child rows are finalized (with session cleanup) by the rehydration
     // partition; watchers/hosted/wrapup rows own their lifecycles. The

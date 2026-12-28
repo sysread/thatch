@@ -333,6 +333,18 @@ export interface CoreContext {
    *  seam as wrapUpGreenlight, kind-routed to compact arms (an exit arm
    *  reads as "none"). Wired only on the opencode plugin path. */
   wrapUpCompactGreenlight?: (sessionID: string) => { status: "greenlit"; already: boolean } | { status: "none" };
+  /** The event-driven close-out wake: reports that `sessionID` (chat name
+   *  `name`, read BEFORE its roster row is deleted) just left the chat
+   *  directory, so the runtime can push a one-line close-out notice to the
+   *  coordinator stamped on the leaving session's spawn metadata. The
+   *  runtime owns everything this needs - the stamp read, the wake gate,
+   *  the durable chat_leave_wake row - so the tool only reports the
+   *  leave. Wired on the opencode plugin path (v1 and v2), unconditionally
+   *  by the runtime: the sessionTabHost seam's v2-only wiring would leave
+   *  v1 tool calls unwired for no gain. MCP hosts wire nothing: their
+   *  sessions never carry the spawn stamp, so a wake is impossible there
+   *  by construction. Absent = no wake (the leave itself still happens). */
+  notifyCoordinatorOfChatLeave?: (sessionID: string, name: string | null, reason: "explicit" | "exit") => Promise<void>;
 }
 
 /**
@@ -3772,8 +3784,23 @@ const chatUnregisterDef: ToolDef = {
     // "explicit": a deliberate leave persists until an explicit
     // chat_register rejoin - restoring or resuming the session does not
     // undo it (the "exit" tombstone reason is what resumes clear).
+    // The roster name is read BEFORE the unregister: the row (and with it
+    // the name) is gone after, and the close-out wake needs it.
+    const chatName = ctx.db.findChatSession(identity.sessionID)?.name ?? null;
     const removed = ctx.db.unregisterChatSession(identity.sessionID, "explicit");
     if (!removed) return "You are not registered.";
+    // The event-driven close-out wake: fire-and-forget, gated on the
+    // successful unregister above (an "already left" reply never wakes
+    // anyone). The runtime owns the stamp check, gate, row, and push; a
+    // failed wake must not fail the leave reply. The session goes idle -
+    // not disposed - after this tool returns, so the runtime's row write
+    // lands; a raced plugin reload leaves the row for the reloaded
+    // instance either way.
+    if (ctx.notifyCoordinatorOfChatLeave) {
+      ctx
+        .notifyCoordinatorOfChatLeave(identity.sessionID, chatName, "explicit")
+        .catch((err) => console.error(`[thatch] close-out wake failed: ${err instanceof Error ? err.message : err}`));
+    }
     // The desktop GUI bridge closes the session's tab on this event. The
     // session keeps living - a terminal strip's tab stays (the TUI ignores
     // the event on purpose), and an MCP host has no rpc surface at all, so
@@ -4366,6 +4393,7 @@ export interface CoreContextExtensions {
   openTabs?: CoreContext["openTabs"];
   wrapUpGreenlight?: CoreContext["wrapUpGreenlight"];
   wrapUpCompactGreenlight?: CoreContext["wrapUpCompactGreenlight"];
+  notifyCoordinatorOfChatLeave?: CoreContext["notifyCoordinatorOfChatLeave"];
 }
 
 /**
@@ -4402,6 +4430,7 @@ export function buildCoreContext(
     openTabs: extensions?.openTabs,
     wrapUpGreenlight: extensions?.wrapUpGreenlight,
     wrapUpCompactGreenlight: extensions?.wrapUpCompactGreenlight,
+    notifyCoordinatorOfChatLeave: extensions?.notifyCoordinatorOfChatLeave,
     // Every notify_user delivery attempt from this host is journaled -
     // not an extension: the db is already in hand, and a host that
     // journals nothing is a host the user cannot read notifications back

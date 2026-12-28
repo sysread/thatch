@@ -152,6 +152,13 @@ first, the tab close last:
 4. Finally, remove its worktree, after checking it for in-flight
    uncommitted work.
 
+The leave in step 1 wakes you automatically (opencode): it sends you one
+line - the subordinate left the chat directory, close out its tab and
+worktree. You no longer have to remember the close-out on your own.
+Treat the wake as the trigger for steps 2 through 4, and run the same
+verify-then-close order (the wake does not change what you verify before
+deleting a worktree).
+
 The order exists because a closed tab silently swallows chat wakes —
 messages sent to the session stop reaching it — so every step that needs
 the subordinate's cooperation happens before the close.

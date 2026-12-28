@@ -231,6 +231,24 @@ showing it ([session-tabs.md](session-tabs.md), Jeff's 2026-12-21
 order). A leave is not a death: the pump never translates `chat-leave`
 into the confirmed-death path.
 
+The coordinator wake is the leave's other side effect (opencode only, the
+event-driven close-out, docs/plans/unregister-coordinator-wake.md): the
+`explicit` and `exit` leave sites - the third leave reason, `deleted`, is
+death bookkeeping and never wakes anyone - fire
+`notifyCoordinatorOfChatLeave` after a successful unregister, and the
+runtime pushes the stamped coordinator (`thatch.coordinatorSessionID`
+spawn metadata) one waking close-out line. Delivery mirrors the
+`watcher_death` template: durable `chat_leave_wake` row first; the wake
+gate (`canPromptSession`) refusing a busy or compacting coordinator keeps
+the row silently (the row waits for the coordinator-scoped pickup - the
+coordinator's next prompt picks it up and deletes it); if the push
+throws, the row stays AND the user gets a banner. A stampless leave -
+every Claude Code / MCP session, and any opencode session not spawned by
+`session_tab` - places no row and wakes nobody. The wake must not ride
+the `chat-leave` rpc event: that event is TUI/GUI transport (the pump
+deliberately never translates it), and the exit path never touches the
+event bus.
+
 Restoring an exited session undoes the leave when the leave was not
 deliberate: the startup resume (`-s`/`-c`) and prompt auto-register
 paths clear `exit` and `deleted` tombstones (the host is back; a resumed

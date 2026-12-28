@@ -228,6 +228,27 @@ event never reached the TUI; a second identical emit, seconds later, closed
 the tab. The pump's death bookkeeping, by contrast, rides the publish
 itself - it runs even when no TUI receives the event.
 
+### The event-driven close-out (the coordinator wake)
+
+The close-out used to live only in the coordinator's memory: a finished
+subordinate unregisters from chat, and the coordinator had to REMEMBER the
+close-out tail (this section's close + the worktree removal). Under load
+that tail dropped - three residue tabs/worktrees in one day (2026-12-28).
+Since the event-driven close-out, the tail is wake-driven: when a stamped
+subordinate leaves the chat directory (its own `chat_unregister` call or
+its greenlit `/thatch/exit`), the runtime that executes the leave reads
+the leaving session's spawn stamp (`thatch.coordinatorSessionID`,
+opencode-only - Claude Code sessions carry no stamp, see
+`src/claude-plugin/lifecycle.ts`), places a durable `chat_leave_wake`
+runtime_state row, and pushes the coordinator one waking line - "close
+out its tab and worktree" (`chatLeaveWakeNotice` in `src/prompts.ts`).
+A busy coordinator's wake arrives via the coordinator-scoped pickup on
+its next prompt; an unreachable one banners the user. The mechanism is
+the watcher-death delivery template, mirrored row-for-row (see
+docs/plans/unregister-coordinator-wake.md for the deltas ledger); the
+wake does NOT ride the chat-leave rpc event (that is TUI/GUI transport,
+deliberately pump-untranslated, and the exit path has no bus).
+
 Two consumers ride the event: the death-detection machinery
 (generalized-session-heartbeat) treats a tool-initiated close as a
 CONFIRMED close - the closed session's watchers cancel immediately instead

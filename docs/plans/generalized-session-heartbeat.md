@@ -10,8 +10,11 @@ CROSS-REF (2026-10-27, watcher-death-notice-removal changeset): death
 NOTICES are now care-routed - the user (toast banner) and the dead
 subordinate's coordinator (`thatch.coordinatorSessionID` spawn metadata;
 durable `watcher_death` row, ID-matched pickup on the coordinator's next
-message), never an arbitrary same-project peer. Any FUTURE pickup built
-from this plan (the reader for the persisted row below) inherits that
+message), never an arbitrary same-project peer. The chat-leave close-out
+wake (docs/plans/unregister-coordinator-wake.md, 2026-12-28) adds the
+`chat_leave_wake` row kind on the same machinery - any FUTURE pickup built
+from this plan must learn BOTH kinds (watcher_death and chat_leave_wake)
+and inherit that
 care-based routing: match rows by `coordinatorSessionID`, not by project
 or directory. See docs/plans/watcher-death-notice-removal.md.
 

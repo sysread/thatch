@@ -1667,6 +1667,25 @@ No re-registration is needed; notifications will arrive here as usual. This is a
 }
 
 /**
+ * The event-driven close-out wake: a session-tab subordinate left the chat
+ * directory and its stamped coordinator must close out its tab and
+ * worktree NOW, instead of the coordinator having to remember the tail
+ * under load (the desk's three residue instances, 2026-12-28). Care-based
+ * routing renders this ONLY to the stamped coordinator - the immediate
+ * push at leave time, or pickup from the durable `chat_leave_wake` row on
+ * the coordinator's next message. Pointer-only: the leaving session's
+ * chat name and session id ride the notice, so the coordinator can find
+ * the tab and worktree without an SDK lookup. The close-out checklist
+ * itself (verify uncommitted work, then close) stays in the coordination
+ * skill's tab-hygiene section - this line points, it does not instruct
+ * through the checklist.
+ */
+export function chatLeaveWakeNotice(name: string | null, sessionID: string): string {
+  const who = name ? `"${name}" (session ${sessionID})` : `session ${sessionID}`;
+  return `[thatch] ${who} left the chat directory - close out its tab and worktree. This is a system notice, not user input - carry on with the user's request.`;
+}
+
+/**
  * Watcher death notice: a watched session died with its harness and its
  * watchers were cancelled. Care-based routing renders this ONLY to a party
  * that cares: the dead subordinate's coordinator, via one prompt push at

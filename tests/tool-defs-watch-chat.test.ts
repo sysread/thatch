@@ -660,6 +660,34 @@ describe("chat delivery model in tool output", () => {
     expect(ctx.db.hasChatLeaveTombstone("ses_no_seam")).toBe(true);
   });
 
+  test("chat_unregister wakes the stamped coordinator through the notifyCoordinatorOfChatLeave seam", async () => {
+    // The event-driven close-out: the tool reads the roster name BEFORE
+    // the unregister (the row - and with it the name - is gone after) and
+    // fires the wake once, gated on the successful unregister. The stamp
+    // check, gate, row, and push live in the runtime helper; the tool only
+    // reports the leave.
+    const wakes: Array<{ sessionID: string; name: string | null; reason: string }> = [];
+    const seamCtx = {
+      ...ctx,
+      notifyCoordinatorOfChatLeave: async (sessionID: string, name: string | null, reason: "explicit" | "exit") => {
+        wakes.push({ sessionID, name, reason });
+      },
+    } as unknown as typeof ctx;
+    const ocHost = { sessionID: "ses_wake_tool", agent: "build" };
+    const registered = await findChatTool("chat_register").execute({}, seamCtx, ocHost);
+    const name = (registered.match(/\[registered\] (.+)/) ?? [])[1] ?? null;
+
+    const left = await findChatTool("chat_unregister").execute({}, seamCtx, ocHost);
+    expect(left).toContain("[unregistered]");
+    await new Promise((r) => setTimeout(r, 25));
+    expect(wakes).toEqual([{ sessionID: "ses_wake_tool", name, reason: "explicit" }]);
+
+    // An "already left" reply never wakes anyone.
+    const again = await findChatTool("chat_unregister").execute({}, seamCtx, ocHost);
+    expect(again).toContain("You are not registered.");
+    expect(wakes).toHaveLength(1);
+  });
+
   test("chat_register refuses a sub-agent session before touching directory state", async () => {
     // Register then explicitly leave: the child now has an "explicit"
     // tombstone, exactly the state a rejoin would clear.

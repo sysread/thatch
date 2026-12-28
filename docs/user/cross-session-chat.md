@@ -376,6 +376,18 @@ tombstone, including that one, ages out after the same week-long prune
 window (described under "Claude Code and Cursor" above); a session that
 wakes after expiry auto-rejoins under its old handle.
 
+On opencode, leaving also wakes the leaving session's coordinator (the
+session that spawned it through `thatch_session_tab`): the leaving
+session carries a stamp naming its coordinator, and the leave sends that
+coordinator a one-line message - "close out its tab and worktree" (the
+worktree is the isolated git copy created for the subordinate's work) -
+so the close-out happens immediately instead of waiting for the
+coordinator to remember it. If the coordinator is in the middle of its
+own task, the message waits and arrives with its next prompt; if the
+coordinator cannot be reached at all, you (the user) get a warning
+banner saying so. Sessions spawned on Claude Code or Cursor carry no
+stamp, so their leaving wakes nobody.
+
 On the desktop app, a leave also closes the session's GUI tab, in every
 window showing it - the tab strip reflects who is actually in the
 directory. The same applies when the session itself is deleted: opencode's

@@ -145,4 +145,6 @@ import "./uc-167-desktop-bridge-leave-closes-tab";
 import "./uc-168-cli-remember-rides-daemon";
 import "./uc-169-broadcast-liveness";
 import "./uc-170-mcp-startup-store-notice";
+import "./uc-171-doctor-report";
 import "./uc-172-store-rename-drift";
+import "./uc-173-event-driven-close-out-wake";

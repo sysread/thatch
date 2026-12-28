@@ -40,7 +40,7 @@ import { seedDefaultBehaviors } from "./seed-behaviors";
 import { startVersionChecker, stopVersionChecker, getVersionChecker, readOnDiskVersion, compareSemver } from "./version-check";
 import { startReleaseReportCheck, stopReleaseReportCheck } from "./release-reports";
 import { WatcherRegistry, ghApiRun, ghAvailable, runWatchedCommand, watcherTarget, withCwdFallback, type Watcher, type WatcherEvent } from "./watchers";
-import { watcherNotificationNudge, watcherRearmNotice, watcherDeathNotice, chatNotificationNudge, chatEchoText } from "./prompts";
+import { watcherNotificationNudge, watcherRearmNotice, watcherDeathNotice, chatLeaveWakeNotice, chatNotificationNudge, chatEchoText } from "./prompts";
 import { ChatPoller, createWakeGate, EXTRACTION_CHILD_TITLE, hostedSessionIds, isDefaultSessionTitle, isMachinerySessionTitle, nowIso, unexpiredGraceRehosts } from "./chat";
 import { chatEnabled, chatAutoRegister, loadConfig, locutusEnabled, notificationDefaults } from "./config";
 import { sendNotification, defaultSpawner } from "./notify";
@@ -606,6 +606,99 @@ export async function createRuntime(input: {
     }
   };
 
+  /** Event-driven close-out wake (docs/plans/unregister-coordinator-wake.md):
+   *  a session-tab subordinate LEFT the chat directory - by its own
+   *  chat_unregister call or the wrap-up exit - and its coordinator must
+   *  close out the subordinate's tab and worktree now, instead of the
+   *  tail dropping off the coordinator's stack under load. The hook lives
+   *  at the leave sites (never inside ChatStore.unregister: the DB layer
+   *  is sync and holds no host capabilities), and delivery is the
+   *  death-notice precedent: host prompt push addressed by session ID, so
+   *  the wake fires regardless of which instance executes the leave.
+   *
+   *  Guards, in order: no spawn stamp on the leaving session means no
+   *  wake at all (Claude Code / MCP sessions never carry one - their
+   *  leaves are silent no-ops); a self-stamped leave never wakes itself;
+   *  the wake gate (canPromptSession) refuses a compacting or busy
+   *  coordinator. The gate is instance-local, so for the common
+   *  cross-instance case (worktree subordinate -> main-checkout
+   *  coordinator) it is effectively always-open and a mid-turn coordinator
+   *  can be interrupted - the death path's own accepted residual.
+   *
+   *  Degrade, split the death path's way ("a closed gate is not a
+   *  throw"): a gate-false keeps the durable row SILENT - the coordinator
+   *  is alive and busy, and the pickup delivers on its next prompt; a
+   *  THROWN push keeps the row AND banners the user. The user does not
+   *  hear about successful or merely-deferred leaves - a toast per
+   *  subordinate unregister would train Jeff to ignore banners (desk
+   *  ruling, 2026-12-28), which is why this diverges from the death
+   *  path's banner-always.
+   *
+   *  The row is written BEFORE the push (synchronous db write, stamped
+   *  with the coordinator id and the leave's reason), so a failed or lost
+   *  push always leaves the pickup row behind. `reason` is "explicit"
+   *  (the chat_unregister tool) or "exit" (the wrap-up) - the callers
+   *  filter; a "deleted" leave never reaches here (death bookkeeping owns
+   *  that surface). Delivery is at-least-once: a push that succeeds
+   *  followed by a row-delete throw yields a second, identical notice on
+   *  the coordinator's next prompt - the close-out action is idempotent. */
+  const notifyCoordinatorOfChatLeave = async (
+    sessionID: string,
+    name: string | null,
+    reason: "explicit" | "exit",
+  ): Promise<void> => {
+    // Best-effort metadata read: a session with no spawn stamp (or a host
+    // without the surface) has no coordinator - nothing to do.
+    let coordinatorSessionID: string | null = null;
+    try {
+      const info = await caps.sessionGet(sessionID);
+      const thatch = info?.metadata?.thatch as { coordinatorSessionID?: unknown } | undefined;
+      if (
+        typeof thatch?.coordinatorSessionID === "string" &&
+        thatch.coordinatorSessionID.length > 0 &&
+        thatch.coordinatorSessionID !== sessionID
+      ) {
+        coordinatorSessionID = thatch.coordinatorSessionID;
+      }
+    } catch (err) {
+      debug("chat-leave-wake", `coordinator metadata read failed for ${sessionID}: ${err}`);
+    }
+    if (!coordinatorSessionID) return;
+    // Delayed journal writer (post-await): the reload ownership rule
+    // applies - a disposed runtime's rows belong to the reloaded instance
+    // (docs/dev/gotchas.md). The synchronous put comes before the push, so
+    // everything after this point can only lose the push, never the row.
+    if (disposed) return;
+    db.runtimeStatePut(
+      "chat_leave_wake",
+      sessionID,
+      { name, at: nowIso(), reason, coordinatorSessionID },
+      directory,
+    );
+    try {
+      // A closed gate is not a throw: the row stays for the
+      // coordinator-scoped pickup, silently.
+      if (!(await canPromptSession(coordinatorSessionID))) return;
+      await caps.promptSession(
+        coordinatorSessionID,
+        { parts: [{ type: "text", text: chatLeaveWakeNotice(name, sessionID), synthetic: true }] },
+      );
+      if (disposed) return;
+      db.runtimeStateDelete("chat_leave_wake", sessionID);
+    } catch (err) {
+      console.error(`[thatch] close-out wake to coordinator ${coordinatorSessionID} failed: ${err}`);
+      try {
+        await caps.showToast({
+          message: `${name ? `subordinate ${name}` : `session ${sessionID}`} left the chat directory but its coordinator could not be woken - close out its tab and worktree`,
+          variant: "warning",
+          duration: 6000,
+        });
+      } catch {
+        // TUI may not be connected. Best-effort.
+      }
+    }
+  };
+
   const watchers = new WatcherRegistry({
     // Scope the per-process live handoff to THIS location: a worktree
     // subordinate's instance boots in the same serve process and must not
@@ -1043,6 +1136,22 @@ export async function createRuntime(input: {
     return Date.now() - at <= ttlMs;
   };
 
+  /** Whether a chat_leave_wake row still has a care party worth keeping it
+   *  for: stamped with the leaving subordinate's coordinator AND not yet
+   *  past the runtime-state TTL - the same knob and shape as the death
+   *  rows. The wake helper only ever writes stamped rows (no stamp means
+   *  no row at all), so an unstamped row here is hand-crafted or legacy
+   *  and deletion is safe. The coordinator-scoped pickup deletes the row
+   *  on delivery. */
+  const leaveRowWorthKeeping = (value: unknown): boolean => {
+    const leave = (value ?? {}) as { coordinatorSessionID?: unknown; at?: unknown };
+    if (typeof leave.coordinatorSessionID !== "string" || leave.coordinatorSessionID.length === 0) return false;
+    const at = Date.parse(typeof leave.at === "string" ? leave.at : "");
+    if (!Number.isFinite(at)) return true;
+    const ttlMs = Number(process.env.THATCH_RUNTIME_STATE_TTL_MS) || RUNTIME_STATE_TTL_MS;
+    return Date.now() - at <= ttlMs;
+  };
+
   // Rehydrate persisted runtime state (docs/dev/features/opencode-plugin.md,
   // the runtime_state row).
   // Rows are instance-scoped (kind+session, tagged with the writer's pid and
@@ -1124,13 +1233,17 @@ export async function createRuntime(input: {
         }
         continue;
       }
-      if (row.kind === "watcher_pending" || (row.kind === "watcher_death" && deathRowWorthKeeping(row.value))) {
-        // Durable pending events and CARE-placed death records survive
-        // restarts: the pending queue rides a resumed session's rearm, and
-        // a stamped death record waits for its coordinator's next prompt
-        // (ID-matched, any directory). Unstamped or expired death rows
-        // fall through to the generic delete: no coordinator can ever
-        // pick them up.
+      if (
+        row.kind === "watcher_pending" ||
+        (row.kind === "watcher_death" && deathRowWorthKeeping(row.value)) ||
+        (row.kind === "chat_leave_wake" && leaveRowWorthKeeping(row.value))
+      ) {
+        // Durable pending events and CARE-placed death/wake records
+        // survive restarts: the pending queue rides a resumed session's
+        // rearm, and a stamped death or leave-wake record waits for its
+        // coordinator's next prompt (ID-matched, any directory).
+        // Unstamped or expired rows fall through to the generic delete:
+        // no coordinator can ever pick them up.
         continue;
       }
       // Restart-window leak fix (same as the child-row branch below): the
@@ -1263,6 +1376,15 @@ export async function createRuntime(input: {
       // an unstamped row has no care party left (pickup matches the
       // coordinator id only) and is deleted.
       if (deathRowWorthKeeping(row.value)) continue;
+      db.runtimeStateDelete(row.kind, row.sessionID);
+      continue;
+    } else if (row.kind === "chat_leave_wake") {
+      // Same discriminated cleanup for the close-out wake rows. The early
+      // continue BEFORE the rehydrated bookkeeping below is load-bearing:
+      // the leaving session's ID must never join rehydratedSessions, or it
+      // would get a spurious "plugin reloaded" ping - the session just
+      // exited, and this row is about it, not for it.
+      if (leaveRowWorthKeeping(row.value)) continue;
       db.runtimeStateDelete(row.kind, row.sessionID);
       continue;
     } else {
@@ -1462,6 +1584,30 @@ export async function createRuntime(input: {
       if (death.coordinatorSessionID !== forSessionID) continue;
       notices.push(watcherDeathNotice(death.targets, { name: death.name ?? null, sessionID: row.sessionID }, { rearmsOnResume: false }));
       db.runtimeStateDelete("watcher_death", row.sessionID);
+    }
+    return notices;
+  };
+
+  /** Surfaces persisted chat_leave_wake rows addressed to THIS session -
+   *  the close-out wake's coordinator-scoped pickup, the sibling of
+   *  surfaceWatcherDeaths (same call site, same care-based routing: the
+   *  stamped coordinator id match alone authorizes pickup, and the row is
+   *  deleted on delivery). A SIBLING function, not an inside-out
+   *  generalization of the death pickup: that one's malformed-row cleanup
+   *  keys on the `targets` array, which wake rows do not carry. Wake rows
+   *  are always written stamped, so a stranded unstamped row here is
+   *  impossible by construction; the TTL sweep is the only janitor it
+   *  needs. Delivered as a notice part; the toast in the delivery site is
+   *  deliberately NOT extended to these - the wake is coordinator-facing,
+   *  and the user only hears about thrown pushes. */
+  const surfaceChatLeaveWakes = (forSessionID: string): string[] => {
+    const notices: string[] = [];
+    for (const row of db.runtimeStateAll()) {
+      if (row.kind !== "chat_leave_wake") continue;
+      const leave = (row.value ?? {}) as { name?: string | null; coordinatorSessionID?: unknown };
+      if (leave.coordinatorSessionID !== forSessionID) continue;
+      notices.push(chatLeaveWakeNotice(leave.name ?? null, row.sessionID));
+      db.runtimeStateDelete("chat_leave_wake", row.sessionID);
     }
     return notices;
   };
@@ -1828,7 +1974,11 @@ export async function createRuntime(input: {
       // instance will ever boot there to prune it through the rehydration
       // partition. Dead-directory and TTL rules are safe for live arms: an
       // in-flight arm is minutes old in a directory that exists.
-      const doomed = planJournalPrune(db.runtimeStateJournalRows([...EXTRACTION_JOURNAL_KINDS, "watcher_death", "wrapup"]), {
+      // chat_leave_wake rides for the same reason as watcher_death: the
+      // wake row is written under the leaving subordinate's WORKTREE
+      // directory, which the coordinator may merge and delete before its
+      // next prompt.
+      const doomed = planJournalPrune(db.runtimeStateJournalRows([...EXTRACTION_JOURNAL_KINDS, "watcher_death", "chat_leave_wake", "wrapup"]), {
         nowMs: Date.now(),
         ttlMs,
         pathExists: (p) => existsSync(p),
@@ -2181,6 +2331,7 @@ export async function createRuntime(input: {
       projectDir: worktree,
       wrapUpGreenlight: makeWrapUpGreenlight("exit"),
       wrapUpCompactGreenlight: makeWrapUpGreenlight("compact"),
+      notifyCoordinatorOfChatLeave: notifyCoordinatorOfChatLeave,
     }),
     debug,
     childSessionIds: () => [...extractionChildren],
@@ -2420,12 +2571,13 @@ export async function createRuntime(input: {
       // nudges take, so the model sees them on every call of the turn -
       // plus a best-effort toast for the human.
       const rearmNotices = !childToParent.has(input.sessionID) ? await scanDormantWatchers(input.sessionID) : [];
-      // Death records surface per prompt, not once-per-process: a death
-      // row persisted after this session's first prompt must still reach
-      // it.
+      // Death records and close-out wakes surface per prompt, not
+      // once-per-process: a row persisted after this session's first
+      // prompt must still reach it.
       const deathNotices = surfaceWatcherDeaths(input.sessionID);
-      if (rearmNotices.length + deathNotices.length > 0) {
-        for (const text of [...rearmNotices, ...deathNotices]) {
+      const leaveWakes = surfaceChatLeaveWakes(input.sessionID);
+      if (rearmNotices.length + deathNotices.length + leaveWakes.length > 0) {
+        for (const text of [...rearmNotices, ...deathNotices, ...leaveWakes]) {
           output.parts.push({
             id: `prt_thatch_watch_${Math.random().toString(36).slice(2)}`,
             sessionID: input.sessionID,
@@ -2940,16 +3092,36 @@ export async function createRuntime(input: {
             // unregister deletes that row. The v2 exit action's emit is
             // TUI-only (the pump never translates it into a second
             // death pass, which would erase the placed row), so this is
-            // the exit's only death recording.
+            // the exit's only death recording. The name is hoisted here
+            // for both consumers - the unregister below deletes the row.
+            let chatName: string | null = null;
             try {
-              watchers.sessionDied(sessionID, { chatName: db.findChatSession(sessionID)?.name ?? null });
+              chatName = db.findChatSession(sessionID)?.name ?? null;
+              watchers.sessionDied(sessionID, { chatName });
             } catch (err) {
               console.error(`[thatch] watcher death recording on exit failed: ${err}`);
             }
+            // The close-out wake is gated on THIS unregister's return: a
+            // subordinate that already unregistered explicitly (the
+            // tool's own wake fired then) must not be woken twice - the
+            // row is gone, so the call returns false here.
+            let unregistered = false;
             try {
-              db.unregisterChatSession(sessionID, "exit");
+              unregistered = db.unregisterChatSession(sessionID, "exit");
             } catch (err) {
               console.error(`[thatch] chat unregister on exit failed: ${err}`);
+            }
+            // AWAITED, not fire-and-forget: exitHost below can dispose
+            // the instance, and a raced disposed-check would lose the
+            // wake entirely on the feature's most common path. Two host
+            // round trips of exit delay is the cost. A helper throw must
+            // never skip the exit, so it is caught here.
+            if (unregistered) {
+              try {
+                await notifyCoordinatorOfChatLeave(sessionID, chatName, "exit");
+              } catch (err) {
+                console.error(`[thatch] close-out wake on exit failed: ${err}`);
+              }
             }
             try {
               await caps.exitHost(sessionID);
