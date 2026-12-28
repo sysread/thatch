@@ -69,6 +69,12 @@ export const ENV_KNOBS: EnvKnob[] = [
     default: "60000 (1 minute)",
   },
   {
+    name: "THATCH_EMBED_DAEMON_BUSY_WAIT_MS",
+    description:
+      "Total milliseconds a session waits out a busy-but-alive embed daemon (one whose hello does not answer in time under concurrent load) before giving up and entering the short cooldown; the internal default is 6000 - roughly three probe windows - and a refusal (no listener) never waits. The deadline bounds when probes start; a probe in flight at the deadline runs to completion.",
+    default: "6000 (6 seconds)",
+  },
+  {
     name: "THATCH_QUEUE_DIR",
     description: "Directory where pending extraction interactions are queued.",
     default: "~/.cache/thatch/queue",

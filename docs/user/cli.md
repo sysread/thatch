@@ -447,6 +447,7 @@ the resolved store and how it was resolved.
 | `THATCH_EMBED_DAEMON` | on | Set to `off` to make every embedding caller (MCP sessions, the opencode plugin, the CLI one-shots) embed in-process and never spawn or contact the shared daemon (also forced by the test and QA harnesses) |
 | `THATCH_EMBED_DAEMON_IDLE_MS` | `1800000` (30 minutes) | Idle milliseconds before the shared embedding daemon exits; overrides the config file's `embedDaemon.idleExitMinutes` |
 | `THATCH_EMBED_DAEMON_COOLDOWN_MS` | `60000` (1 minute) | Milliseconds a session fail-fasts after a failed embed before re-probing the daemon (test-facing override; three consecutive failures escalate the window to 30 minutes) |
+| `THATCH_EMBED_DAEMON_BUSY_WAIT_MS` | `6000` (6 seconds) | Total milliseconds a session waits out a busy-but-alive daemon - one whose port accepts connections but whose hello reply does not arrive in time - before giving up and entering the 60s cooldown (`THATCH_EMBED_DAEMON_COOLDOWN_MS`); raise it when heavy concurrent embedding makes hellos slower than the default's roughly three probe attempts (a 2s timeout each). The deadline bounds when probes start; a probe in flight at the deadline runs to completion |
 | `THATCH_RECALL_THRESHOLD` | `0.55` | How similar your prompt must be to a stored memory before thatch reminds the agent to recall it |
 | `THATCH_PREDICTION_THRESHOLD` | `0.60` | Similarity threshold for prediction auto-fire and the prediction_query tool floor |
 | `THATCH_BEHAVIOR_THRESHOLD` | `0.60` | Similarity threshold for behavior auto-fire |

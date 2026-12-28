@@ -46,6 +46,14 @@ class FakeDaemon {
   embedError: string | null = null;
   wedgeHello = false;
   wedgeEmbed = false;
+  // Holds each hello open for this long before answering (real sleep):
+  // simulates the busy-but-alive daemon the busy-wait exists for - alive,
+  // but slow to answer hello. helloDelayOnlyFirst delays
+  // only the FIRST hello (the later ones answer instantly - a burst that
+  // subsided). wedgeHello never settles (the wedged-daemon shape).
+  helloDelayMs = 0;
+  helloDelayOnlyFirst = false;
+  #helloDelaysDone = 0;
   // Holds each embed open for this long before answering (real sleep):
   // the cold-start timeout's probe.
   embedDelayMs = 0;
@@ -58,6 +66,10 @@ class FakeDaemon {
     this.connections += 1;
     if (op === "hello") {
       if (this.wedgeHello) return new Promise(() => {});
+      if (this.helloDelayMs && !(this.helloDelayOnlyFirst && this.#helloDelaysDone > 0)) {
+        this.#helloDelaysDone += 1;
+        await new Promise((r) => setTimeout(r, this.helloDelayMs));
+      }
       if (this.helloError) return Promise.resolve({ ok: false, error: this.helloError });
       const res: HelloResponse = { ok: true, model: this.helloModel, version: this.helloVersion, pid: 4242 };
       return Promise.resolve(res);
@@ -70,10 +82,20 @@ class FakeDaemon {
 
   transport(): Transport {
     return async () => {
-      if (this.dead) throw new Error("connect failed (ENOENT)");
+      if (this.dead) throw refused("connect failed (ENOENT)");
       return new FakeConnection(this, this.#seq++);
     };
   }
+}
+
+/** A no-listener connect failure carrying the errno the real dial chain
+ *  produces: the node dial rejects with the errno error and the real
+ *  transport re-wraps it preserving `.code` - the probe classifier's
+ *  `refused` shape. */
+function refused(message: string): Error {
+  const err = new Error(message) as Error & { code?: string };
+  err.code = "ENOENT";
+  return err;
 }
 
 /** The knob-off model's spy: distinct vectors, construction/load/dispose
@@ -109,9 +131,15 @@ interface BuildOpts {
   coldStartTimeoutMs?: number;
   failureThreshold?: number;
   cooldownMs?: number;
+  probeBusyWaitMs?: number;
   daemonEnabled?: () => boolean;
   offModel?: OffModel;
   note?: (msg: string) => void;
+  /** Caller-owned clock: share it with a test transport so the transport
+   *  can advance it per failed hello (the busy-wait budget is measured on
+   *  the injected clock, and a static clock would make the retry loop
+   *  never terminate). */
+  now?: { value: number };
 }
 
 function build(opts: BuildOpts = {}) {
@@ -119,7 +147,7 @@ function build(opts: BuildOpts = {}) {
   const daemon = opts.daemon ?? new FakeDaemon();
   const offModel = opts.offModel ?? new OffModel();
   const offFactoryCalls: Array<[string, { idleTtlMs: number }]> = [];
-  const now = { value: 1_000_000 };
+  const now = opts.now ?? { value: 1_000_000 };
   const model = new RemoteEmbeddingModel({
     dbPath: "/tmp/fake-thatch.db",
     modelName: "mock",
@@ -130,6 +158,7 @@ function build(opts: BuildOpts = {}) {
     coldStartTimeoutMs: opts.coldStartTimeoutMs,
     failureThreshold: opts.failureThreshold,
     cooldownMs: opts.cooldownMs,
+    probeBusyWaitMs: opts.probeBusyWaitMs,
     daemonEnabled: opts.daemonEnabled ?? (() => true),
     note: opts.note ?? ((msg) => notes.push(msg)),
     offModelFactory: (name, offOpts) => {
@@ -200,7 +229,7 @@ describe("RemoteEmbeddingModel", () => {
   test("row 5: spawn failure arms the cooldown; row 2 holds until it expires; row 5 re-spawns after", async () => {
     // No listener ever: the transport itself fails to connect.
     const failing: Transport = async () => {
-      throw new Error("connect failed (ENOENT)");
+      throw refused("connect failed (ENOENT)");
     };
     let spawns = 0;
     const { model, now } = build({
@@ -224,6 +253,147 @@ describe("RemoteEmbeddingModel", () => {
     now.value += 61_000;
     await expect(model.queryEmbed("c")).rejects.toThrow(EmbeddingUnavailableError);
     expect(spawns).toBe(2);
+  });
+
+  test("busy-alive: a hello that answers after the probe timeout is waited out, never spawned on", async () => {
+    // Busy-but-alive: the daemon is alive and computing, so its first
+    // hello lands past the probe timeout. The busy-wait must ride it out
+    // and serve the embed - NO spawn attempt, NO cooldown.
+    const clock = { value: 1_000_000 };
+    const daemon = new FakeDaemon();
+    daemon.helloDelayMs = 30; // past the 20ms request timeout
+    daemon.helloDelayOnlyFirst = true; // the burst subsides after one hello
+    let spawns = 0;
+    const transport: Transport = async (p) => {
+      // Each dial's timed-out hello consumes real budget (2s+ in
+      // production); advancing the injected clock per dial is how the
+      // test simulates that elapsing.
+      clock.value += 2_500;
+      return daemon.transport()(p);
+    };
+    const { model } = build({
+      daemon,
+      requestTimeoutMs: 20,
+      now: clock,
+      transport,
+      ensureDaemonRunning: async () => {
+        spawns += 1;
+        return "running" as const;
+      },
+    });
+    expect([...await model.queryEmbed("a")]).toEqual([1, 2, 3]);
+    expect(model.state).toBe("ready");
+    expect(spawns).toBe(0);
+    expect(notes.join("\n")).not.toContain("did not answer its probe");
+  });
+
+  test("busy-exhaustion: a daemon that never answers hello arms the standard cooldown WITHOUT spawning", async () => {
+    const clock = { value: 1_000_000 };
+    const daemon = new FakeDaemon();
+    daemon.wedgeHello = true;
+    let spawns = 0;
+    const transport: Transport = async (p) => {
+      clock.value += 2_500;
+      return daemon.transport()(p);
+    };
+    const { model, now } = build({
+      daemon,
+      transport,
+      requestTimeoutMs: 20,
+      probeBusyWaitMs: 5_000,
+      now: clock,
+      ensureDaemonRunning: async () => {
+        spawns += 1;
+        return "failed" as const;
+      },
+    });
+    await expect(model.queryEmbed("a")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(model.state).toBe("cooldown");
+    expect(spawns).toBe(0);
+    expect(notes.join("\n")).toContain("did not answer its probe");
+    // Row 2 holds until expiry; a healed daemon then serves normally.
+    daemon.wedgeHello = false;
+    now.value += 61_000;
+    expect([...await model.queryEmbed("b")]).toEqual([1, 2, 3]);
+  });
+
+  test("refused goes straight to the spawn path - no busy-wait delay", async () => {
+    // A static clock (never advanced): had the refusal entered the
+    // busy-wait, the retry loop would never terminate and the test would
+    // time out. One dial and one spawn is the fast path pinned.
+    let dials = 0;
+    const failing: Transport = async () => {
+      dials += 1;
+      throw refused("connect failed (ENOENT)");
+    };
+    let spawns = 0;
+    const { model } = build({
+      transport: failing,
+      ensureDaemonRunning: async () => {
+        spawns += 1;
+        return "failed" as const;
+      },
+    });
+    await expect(model.queryEmbed("a")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(spawns).toBe(1);
+    expect(dials).toBe(1);
+  });
+
+  test("a daemon that dies mid-busy-wait reaches the spawn path", async () => {
+    // The retry loop re-classifies each attempt: attempt 1 times out
+    // (busy), attempt 2 refuses (the daemon died) - the refusal breaks to
+    // the spawn path, whose failure arms the cooldown.
+    const clock = { value: 1_000_000 };
+    const daemon = new FakeDaemon();
+    daemon.wedgeHello = true;
+    let dials = 0;
+    const transport: Transport = async (p) => {
+      dials += 1;
+      clock.value += 2_500;
+      if (dials >= 2) daemon.dead = true;
+      return daemon.transport()(p);
+    };
+    const { model } = build({
+      daemon,
+      transport,
+      requestTimeoutMs: 20,
+      probeBusyWaitMs: 5_000,
+      now: clock,
+      ensureDaemonRunning: async () => "failed" as const,
+    });
+    await expect(model.queryEmbed("a")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(dials).toBe(2);
+    expect(notes.join("\n")).toContain("could not be started");
+  });
+
+  test("busy-exhaustion never increments the embed failure counter", async () => {
+    // The escalation threshold is 2. If the exhaustion incremented the
+    // counter, the NEXT embed-stage failure would reach it and arm the
+    // 30-minute starvation window; without the increment it stays a short
+    // cooldown. A busy-alive daemon must never be starved for being busy.
+    const clock = { value: 1_000_000 };
+    const daemon = new FakeDaemon();
+    daemon.wedgeHello = true;
+    const transport: Transport = async (p) => {
+      clock.value += 2_500;
+      return daemon.transport()(p);
+    };
+    const { model, now } = build({
+      daemon,
+      transport,
+      requestTimeoutMs: 20,
+      probeBusyWaitMs: 5_000,
+      failureThreshold: 2,
+      now: clock,
+    });
+    await expect(model.queryEmbed("a")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(model.state).toBe("cooldown");
+    daemon.wedgeHello = false;
+    daemon.embedError = "boom";
+    now.value += 61_000;
+    await expect(model.queryEmbed("b")).rejects.toThrow(EmbeddingUnavailableError);
+    expect(notes.join("\n")).not.toContain("30 minutes");
+    expect(notes.join("\n")).toContain("did not answer its probe");
   });
 
   test("row 5 cold start: the spawning embed runs the extended timeout", async () => {
@@ -394,24 +564,40 @@ describe("RemoteEmbeddingModel", () => {
     // The transport resolves AFTER the connect timeout fired. The late
     // connection must be destroyed on arrival - one leaked fd per
     // connect timeout, repeating, is exactly the leak this pins shut.
-    // The fake's close is idempotent, mirroring the real contract
-    // ("close() must be safe to call twice" - both lose-races fire it).
-    const late = new FakeConnection(new FakeDaemon(), 0);
+    // Each late dial gets its own idempotent close latch (the real
+    // contract: the losing side of each race calls close(), and the
+    // socket is destroyed once). The dial timeout is
+    // `unanswered`, so the busy-wait re-dials within the budget: at
+    // +2500 simulated ms per dial and a 5000ms budget, two dials total,
+    // every one of them must close, none may leak. The contract is
+    // pinned as "every dial closed", not as a hardcoded count, so tuning
+    // the budget or the retry sleep cannot make this test fail for a
+    // reason unrelated to the leak.
     let lateCloses = 0;
-    let lateClosed = false;
-    late.close = () => {
-      if (lateClosed) return;
-      lateClosed = true;
-      lateCloses += 1;
+    let dials = 0;
+    const mkLate = () => {
+      const c = new FakeConnection(new FakeDaemon(), 0);
+      let closed = false;
+      c.close = () => {
+        if (closed) return;
+        closed = true;
+        lateCloses += 1;
+      };
+      return c;
     };
-    const slowTransport: Transport = () =>
-      new Promise<DaemonConnection>((resolve) => {
-        setTimeout(() => resolve(late), 80);
+    const clock = { value: 1_000_000 };
+    const slowTransport: Transport = () => {
+      dials += 1;
+      clock.value += 2_500;
+      return new Promise<DaemonConnection>((resolve) => {
+        setTimeout(() => resolve(mkLate()), 80);
       });
-    const { model } = build({ transport: slowTransport, requestTimeoutMs: 20 });
+    };
+    const { model } = build({ transport: slowTransport, requestTimeoutMs: 20, probeBusyWaitMs: 5_000, now: clock });
     await expect(model.queryEmbed("hello")).rejects.toThrow(EmbeddingUnavailableError);
-    await new Promise((r) => setTimeout(r, 120));
-    expect(lateCloses).toBe(1);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(dials).toBeGreaterThan(0);
+    expect(lateCloses).toBe(dials);
   });
 
   test("a wedged-but-live daemon times out and raises the degrade, never hangs", async () => {
@@ -428,7 +614,7 @@ describe("RemoteEmbeddingModel", () => {
     // under resource pressure). The rejection is the clean degrade - NOT
     // a poisoned memo: the cooldown expiry re-runs the spawn.
     const failing: Transport = async () => {
-      throw new Error("connect failed (ENOENT)");
+      throw refused("connect failed (ENOENT)");
     };
     let spawnAttempts = 0;
     const { model, now } = build({
@@ -452,7 +638,7 @@ describe("RemoteEmbeddingModel", () => {
     // The note sink is diagnostics, not control flow: a throwing note must
     // not convert a degrade into a wedged resolver.
     const failing: Transport = async () => {
-      throw new Error("connect failed (ENOENT)");
+      throw refused("connect failed (ENOENT)");
     };
     const { model, now } = build({
       transport: failing,

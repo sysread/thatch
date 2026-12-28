@@ -34,7 +34,7 @@ store when recalling.
 | Tool | What it does |
 |------|-------------|
 | `thatch_memory_remember` | Save a memory with a label and content. The label may be omitted - it is derived from the content's first heading or line. Content is required in practice: a call without it saves nothing and returns guidance naming the missing `content` parameter. Optional: branch (an empty string, as when a script reads a detached HEAD, saves unscoped - the same as omitting it), confidence (1-10), archived flag, overwrite. |
-| `thatch_memory_recall` | Semantic search across stores. Returns matching memories with similarity scores. When the embedding model cannot load, it falls back to lexical matching with no scores (see "When the embedding model cannot load" below). |
+| `thatch_memory_recall` | Semantic search across stores. Returns matching memories with similarity scores. When the embedding model cannot load, it falls back to lexical matching with no scores (see "When the embedding daemon is unreachable" below). |
 | `thatch_memory_list` | List all memories in a store (metadata only, no content). |
 | `thatch_memory_show` | Show full content of a single memory by its exact, full label. A call without the label returns guidance pointing at `thatch_memory_list`/`thatch_memory_recall` for finding labels; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. |
 | `thatch_memory_forget` | Delete a memory by its exact, full label. A call without the label returns guidance pointing at `thatch_memory_list`/`thatch_memory_recall` for finding labels; a typo'd label gets a `Did you mean "..."?` suggestion when one is close. Deleting also leaves a guard: creating a memory with the same content is held (see Deleted memories are guarded below). |
@@ -44,21 +44,26 @@ store when recalling.
 
 ## When the embedding daemon is unreachable
 
-Thatch runs on two kinds of hosts. The opencode plugin runs inside
+Thatch runs on two kinds of hosts: the opencode plugin (inside
+opencode) and the MCP server (inside Claude Code and Cursor). On both,
 every embedding goes through the shared embedding daemon (one per
-database and model). When the daemon is unreachable - it died, or
-`THATCH_EMBED_DAEMON=off` is set and the engine fails to load - the tools
-degrade instead of crashing, and the agent sees a warning line in the
-tool result - it is not hidden from you: the result text appears in your
-session the same way every tool result does. Recovery is automatic: after
-a short cooldown the session re-probes the daemon (and spawns a fresh one
-if it is gone), with no restart on your side.
+database and model). When embeddings are unavailable - the daemon died,
+or `THATCH_EMBED_DAEMON=off` is set and the engine fails to load - the
+tools degrade instead of crashing, and the agent sees a warning line in
+the tool result - it is not hidden from you: the result text appears in
+your session the same way every tool result does. Recovery is automatic:
+after a short cooldown the session re-probes the daemon (and spawns a
+fresh one if it is gone), with no restart on your side.
 
 - `thatch_memory_recall` answers with lexical matching (case-insensitive
   substring matches over memory labels and content) instead of semantic
   search. Lexical results carry no similarity scores, and each line is
   marked `[lexical]`. The first line of the result says "embedding
-  model unavailable under this runtime; lexical search only".
+  model unavailable under this runtime; lexical search only". A busy
+  daemon (heavy concurrent embedding) does not trigger this fallback:
+  the session waits a few seconds for it to answer before giving up.
+  Only a daemon that cannot answer in that window - wedged, failing, or
+  gone with no way to respawn - falls back.
 - Write and delete tools (`thatch_memory_remember` and its siblings for
   predictions, behaviors, and drafting-voice rules) fail with a
   one-line error naming what was not saved, and nothing is written: a

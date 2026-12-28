@@ -23,6 +23,15 @@
  * alive-but-broken daemon die (hello probes never re-arm its idle timer).
  * The daemon's own D8 self-exit covers the fast-death class.
  *
+ * PROBE-FAILURE CLASSES: a probe failure carries what it proves. `refused`
+ * (ENOENT/ECONNREFUSED - no listener) is the only class that proves the
+ * daemon is gone, and it alone takes the spawn path. Every other failure
+ * (a hello or connect timeout, an fd-pressure errno, a daemon error
+ * response, a malformed hello) is `unanswered` - several of its members
+ * prove the daemon is ALIVE - so the client re-probes for up to
+ * `probeBusyWaitMs` before giving up without spawning: a spawn would
+ * race a daemon that may still be alive and holding the lock.
+ *
  * The client NEVER unlinks socket files. The sideband client's
  * unlink-on-ECONNREFUSED convention is deliberately not copied here: the
  * daemon owns the endpoint, and a client-side unlink can kill a live
@@ -242,6 +251,12 @@ export interface RemoteEmbeddingModelOptions {
    *  overrides - the test-facing knob, mirroring
    *  THATCH_EMBED_DAEMON_IDLE_MS). */
   cooldownMs?: number;
+  /** The busy-wait budget for an `unanswered` probe (default 6000ms;
+   *  THATCH_EMBED_DAEMON_BUSY_WAIT_MS overrides, mirroring the cooldown
+   *  knob). The window runs from before the first probe, first probe
+   *  included; the deadline bounds when probes START - a probe that
+   *  starts inside the budget runs to completion. */
+  probeBusyWaitMs?: number;
   /** The daemon knob's read (default: the THATCH_EMBED_DAEMON env read).
    *  The one knob input with a seam, so tests never mutate process.env. */
   daemonEnabled?: () => boolean;
@@ -262,6 +277,16 @@ export interface RemoteEmbeddingModelOptions {
  *  timer); after it exits, the next re-probe takes the spawn path. */
 const STARVATION_COOLDOWN_MS = 30 * 60 * 1000;
 
+/**
+ * A probe failure, tagged with the class the failure proves: `refused`
+ * (ENOENT/ECONNREFUSED - the no-listener signature, the only class that
+ * may spawn) or `unanswered` (everything else - several members prove the
+ * daemon is alive).
+ */
+type ProbeFailure =
+  | { ok: false; reason: string; kind: "refused" }
+  | { ok: false; reason: string; kind: "unanswered" };
+
 function defaultCooldownMs(): number {
   const raw = process.env.THATCH_EMBED_DAEMON_COOLDOWN_MS;
   if (raw !== undefined && raw !== "") {
@@ -269,6 +294,20 @@ function defaultCooldownMs(): number {
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
   return 60_000;
+}
+
+/** The busy-wait budget: three probe-windows deep by default (the first
+ *  2s attempt plus two retries, inter-retry sleeps included); the deadline
+ *  bounds when probes start, so a probe in flight at the deadline runs to
+ *  completion. The knob exists because the right value depends on hello
+ *  latency under load, which nobody has measured. */
+function defaultProbeBusyWaitMs(): number {
+  const raw = process.env.THATCH_EMBED_DAEMON_BUSY_WAIT_MS;
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 6_000;
 }
 
 /**
@@ -286,6 +325,7 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
   #coldStartTimeoutMs: number;
   #failureThreshold: number;
   #cooldownMs: number;
+  #probeBusyWaitMs: number;
   #daemonEnabled: () => boolean;
   #offModelFactory: (modelName: string, opts: { idleTtlMs: number }) => EmbeddingModel;
   #note: (msg: string) => void;
@@ -315,6 +355,7 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
     this.#coldStartTimeoutMs = opts.coldStartTimeoutMs ?? 30_000;
     this.#failureThreshold = opts.failureThreshold ?? 3;
     this.#cooldownMs = opts.cooldownMs ?? defaultCooldownMs();
+    this.#probeBusyWaitMs = opts.probeBusyWaitMs ?? defaultProbeBusyWaitMs();
     this.#daemonEnabled = opts.daemonEnabled ?? daemonEnabled;
     this.#offModelFactory = opts.offModelFactory ?? ((modelName, offOpts) => createEmbeddingModel(modelName, offOpts));
     this.#note = opts.note ?? ((msg) => console.error(`[thatch] ${msg}`));
@@ -412,8 +453,14 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
       );
     }
 
-    // Row 5 probe: connect + hello.
-    const probed = await this.#probe();
+    // Row 5 probe: connect + hello. An `unanswered` failure (busy or
+    // wedged - never proof of absence) re-probes within the busy-wait
+    // budget before any spawn decision; only a refusal proves no listener.
+    const probeStart = this.#now();
+    let probed = await this.#probe();
+    if (!probed.ok && probed.kind === "unanswered") {
+      probed = await this.#busyWait(probed, probeStart);
+    }
     if (probed.ok && probed.hello.model !== this.name) {
       // Row 4: model mismatch - a different vector space, unusable. Standard
       // cooldown (no counter: the counter counts embed-stage failures, D8's
@@ -423,7 +470,24 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
       throw await this.#mismatch(probed.hello.model);
     }
     if (!probed.ok) {
-      // Row 5: no listener - the designed first-session case. One spawn
+      // Row 5, unanswered-exhaustion: the budget elapsed with no answer
+      // and nothing proved the daemon gone. An unanswered failure is
+      // consistent with a daemon that is still alive and holding the
+      // lock, so spawning would race it and lose quietly. Fail over on
+      // the standard cooldown WITHOUT a spawn. No counter increment
+      // either: the counter counts embed-stage failures (D8's domain),
+      // and a busy-alive daemon must never reach the 30-minute starvation
+      // window merely for being busy.
+      if (probed.kind === "unanswered") {
+        this.#noteOnce(
+          "probe-timeout",
+          `the embed daemon did not answer its probe (${probed.reason}); failing fast before the next re-probe`,
+        );
+        await this.#armCooldown(this.#cooldownMs, probed.reason);
+        throw new EmbeddingUnavailableError(`the embed daemon is not answering its probe (${probed.reason})`);
+      }
+      // Row 5, refused: no listener - the designed first-session case, or
+      // a daemon that died mid-busy-wait. One spawn
       // attempt (the supervisor memo dedups concurrent callers); the spawn
       // wait runs at process-start speed (bind-before-load).
       let spawned: "running" | "failed";
@@ -544,18 +608,69 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
     );
   }
 
-  async #probe(): Promise<{ ok: true; hello: HelloResponse } | { ok: false; reason: string }> {
+  /**
+   * The connect+hello probe. A failure carries the class the failure
+   * proves: `refused` (ENOENT/ECONNREFUSED) is the no-listener signature -
+   * the only class that may spawn; every other failure is `unanswered`
+   * (several of its members prove the daemon is alive) and re-probes
+   * within the busy-wait budget instead. Classification happens here, on
+   * the errno code and the error type - never by string-matching the
+   * reason.
+   */
+  async #probe(): Promise<{ ok: true; hello: HelloResponse } | ProbeFailure> {
     let conn: DaemonConnection | null = null;
     try {
       conn = await this.#dial();
       const res = await this.#withTimeout(conn.hello(), "hello", this.#requestTimeoutMs);
-      if (!res.ok) return { ok: false, reason: res.error };
+      if (!res.ok) return { ok: false, reason: res.error, kind: "unanswered" };
       return { ok: true, hello: res };
     } catch (err) {
-      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+      const reason = err instanceof Error ? err.message : String(err);
+      if (err instanceof EmbedTimeoutError) return { ok: false, reason, kind: "unanswered" };
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT" || code === "ECONNREFUSED") return { ok: false, reason, kind: "refused" };
+      return { ok: false, reason, kind: "unanswered" };
     } finally {
       conn?.close();
     }
+  }
+
+  /**
+   * The busy-wait for an `unanswered` probe: re-probe until the budget
+   * (measured on the injected clock from before the first probe started -
+   * the first probe and inter-retry sleeps are inside the window; the
+   * deadline bounds when probes start, so a probe in flight at the
+   * deadline runs to completion) is spent. Each attempt is re-classified:
+   * an answer proceeds to the embed; a refusal ends the wait and takes
+   * the spawn path, because a refusal proves the listener is gone. When
+   * the budget runs out without an answer or a refusal, the last failure
+   * is returned and the caller fails over without spawning; when the
+   * budget is already spent before the first retry, the original failure
+   * is returned verbatim. Retries back off (capped at 500ms) so a
+   * fast-failing `unanswered` mode - an error response, a malformed
+   * hello, a non-refusal errno - cannot hammer the socket at the fixed
+   * cadence a timeout-paced retry would naturally get.
+   */
+  async #busyWait(
+    first: ProbeFailure & { kind: "unanswered" },
+    start: number,
+  ): Promise<{ ok: true; hello: HelloResponse } | ProbeFailure> {
+    let last: ProbeFailure = first;
+    let retrySleepMs = 100;
+    while (this.#now() - start < this.#probeBusyWaitMs) {
+      // A concurrent caller may have armed a cooldown while this wait ran
+      // (row 2 is an entry-only check): stop waiting and let the
+      // exhaustion branch fail over - embedding against a daemon the
+      // policy just condemned would defeat the cooldown.
+      if (this.#now() < this.#cooldownUntil) return last;
+      await new Promise((r) => setTimeout(r, retrySleepMs));
+      retrySleepMs = Math.min(retrySleepMs * 2, 500);
+      const next = await this.#probe();
+      if (next.ok) return next;
+      last = next;
+      if (next.kind === "refused") break;
+    }
+    return last;
   }
 
   async #remoteEmbed(kind: "query" | "passage", text: string, timeoutMs: number): Promise<Float32Array> {
