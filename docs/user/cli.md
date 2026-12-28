@@ -392,10 +392,14 @@ loses the single-owner sqlite lock and exits 0 quietly.
 and if the daemon misbehaves, that switch is the escape hatch: embeds ride
 out daemon blips silently instead of failing fast.
 
-When a spawned daemon will not start, its own output lands in
-`embed-daemon.log` beside its socket (in the daemon's cache directory,
-`/tmp/thatch-<your-uid>/thatch-...` on unix). Each spawn attempt truncates
-the file, so it always holds the latest attempt's output.
+When the embed daemon will not start, its own output lands in
+`embed-daemon.log` in the daemon's cache directory, beside its socket
+file (`embed.sock`). On unix that directory lives at
+`/tmp/thatch-<your-uid>/thatch-<hash>/` - one per database path and
+embedding model - so `ls /tmp/thatch-$UID/*/embed-daemon.log` finds the
+log directly. On other systems the same directory sits in the system
+temp directory instead. Each spawn attempt truncates the file, so it
+always holds the latest attempt's output.
 
 ## Environment variables
 
@@ -405,19 +409,6 @@ process; the registry itself is `src/env-knobs.ts`. The server picks its
 project directory in this order: `THATCH_PROJECT_DIR`, then
 `CURSOR_PROJECT_DIR`, then `CLAUDE_PROJECT_DIR`, then the working
 directory.
-
-Thatch keeps memories in named stores, and each project gets its own
-store. When the directory that chain selects is a git repo with an
-`owner/repo` remote, the project store takes that `owner/repo` name and
-the server starts quietly. When git cannot provide that name - the repo
-has no remotes at all, its `origin` URL has no owner/repo pair, the
-directory is outside any repo, or a pinned directory (`THATCH_PROJECT_DIR`,
-see the table below) is gone - the server prints one `[thatch]` line on
-startup. The line names the store it will use and where that name came
-from: the directory's own name, or a name thatch cached on an earlier run
-in that directory. When nothing identifies the project, the line names the
-shared `global` store instead. The line repeats on every server start by
-design; a repo with a usable remote prints nothing.
 
 | Variable | Default | What it controls |
 |----------|---------|-----------------|
