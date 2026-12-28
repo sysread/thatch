@@ -72,7 +72,11 @@ on your PATH.
 
 **Common**: the database answers a query; the installed thatch version
 against the latest npm release (every thatch long-running process polls
-npm hourly and records what it saw); the shared embedding daemon's
+npm hourly and records what it saw); identity drift - a check that
+lists each worktree directory whose derived repo slug changed (a
+renamed, moved, or re-hosted repo), with the rename command as the fix
+and the upstream state per row (unchecked, renamed to the canonical
+name GitHub reports, or answering under the old name); the shared embedding daemon's
 health - serving (the daemon answers hello AND a real embed probe, with
 its model, version, and pid), not running (the designed steady state when
 no MCP session needs it), a held lock with no live socket (a daemon

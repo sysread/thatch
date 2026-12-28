@@ -78,6 +78,15 @@ adapt the cache with no-op `put`/`evict` and read only.
   cache/unknown cases.
 - `tests/mcp-boot.test.ts` -- the stderr notice over a real server boot:
   present on a fallback boot, absent on a remote-resolved boot.
+- `tests/store-rename.test.ts` -- the rename transaction (all rewrite
+  targets, refusals, busy arm, drift resolution, --force pre-dismissal)
+  and the drift accessors + adapter's same-pair/different-pair rules.
+- `tests/repo-drift.test.ts` -- drift detection through the real
+  detectRepoDetailed + adapter, the candidate-set keying (symlinked
+  leaves and parents), the upstream resolver's discriminated verdicts
+  (injected runner), and the notice's render/cache/prune rules.
+- `tests/cli-store-rename.test.ts` -- the stores namespace's listing
+  compatibility, the rename outcome matrix, and the diagnosis mode.
 
 ## QA coverage
 
@@ -86,6 +95,10 @@ adapt the cache with no-op `put`/`evict` and read only.
   remote-bearing one and asserts silence.
 - `tests/qa/auto/uc-107-worktree-deletion-recovery.ts` -- the deletion
   recovery chain end to end against a real database.
+- `tests/qa/auto/uc-172-store-rename-drift.ts` -- the drift ledger, the
+  hygiene notice, the rename end-to-end (entries + chat + repo_paths
+  repointed), and the refusal matrix against a real repo whose remote
+  changes mid-life.
 
 ### The `repo_paths` cache (src/db.ts)
 
@@ -117,6 +130,46 @@ before it is trusted:
 Eviction is definitive-only. A wrongly evicted row permanently downgrades
 identity to `"unknown"`, which is worse than serving a stale row for one
 more call.
+
+### Identity drift (the ledger and the notice)
+
+When a LIVE resolution derives a slug DIFFERENT from the cached row for
+the same directory, the repo was renamed, moved, or re-hosted: the
+`RepoPathCache` adapter's `noteDrift` (optional interface member, src/
+git.ts) records the pair into the `identity_drift` ledger (src/db.ts;
+see [database.md](database.md) for the schema and the accessors). The
+detection is best-effort - the noteDrift call is error-isolated in
+`recordRepoPath`, because it runs inside `detectRepoDetailed`'s catch
+and a throwing drift write must never divert identity resolution to the
+basename fallback.
+
+The ledger feeds two surfaces:
+
+- The session-start hygiene notice (src/hygiene.ts calls
+  `driftNotice` from src/repo-drift.ts): one line per live drift row,
+  naming old and new slug and the exact `thatch stores rename` command.
+  The render pass is also the maintenance pass: it prunes rows for
+  deleted directories and resolves the current row's upstream verdict
+  ONCE - `resolveUpstreamSlug` asks GitHub what the old slug resolves
+  to now (the rename redirect), caches DEFINITIVE verdicts (renamed /
+  self / not-found) and leaves transport failures retriable. The
+  renderer reads the ledger through the extended
+  `canonicalWorktreeKeys` candidate set (raw path, parent-realpath
+  form, own realpath) so the macOS `/var` aliasing and symlinked
+  project directories still find the writer's realpath key.
+- The doctor's identity-drift finding: every row listed read-only,
+  three upstream states rendered, dismissed rows counted not listed.
+
+The derivation guard lives in the CLI (`stores rename`, src/cli/
+commands/memory.ts): when the invoking directory still derives the
+rename's oldName, the rename would fight the derivation (the old name
+re-appears, empty, on the next write), so it refuses unless `--force`.
+`--force` pre-writes the INVERSE drift pair, dismissed, for every path
+the rename repoints - the same-pair suppression rule (re-detecting the
+same old/new pair keeps the row's dismissal and cached verdict; only
+the detection time moves) keeps those notices silent. Resolvers that
+must not write drift omit `noteDrift` from their cache adapter (the
+interface member is optional).
 
 ### The spawn-cwd fallback (`resolveSpawnCwd`, src/git.ts)
 

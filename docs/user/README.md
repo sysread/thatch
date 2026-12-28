@@ -545,12 +545,15 @@ outside opencode. It requires Node.js >= 22.13 or Bun >= 1.4.2 on PATH
 ```bash
 # After npm publish: available globally
 thatch stores
+thatch stores list                       # same listing, as a subcommand
 thatch list [store]
 thatch show <label> [store]
 thatch forget <label> [store]
 thatch search <query> [store]
 thatch tombstones [store]
 thatch tombstones --clear <label> [store]
+thatch stores rename <old> <new>         # migrate a store after a repo rename/move
+thatch stores rename                     # read-only identity-drift diagnosis
 thatch remember "one-line memory" [--label L] [--branch B] [--confidence N]
 cat notes.md | thatch remember --label "merge notes"   # long content via stdin
 thatch notifications [--limit N]   # recent notification delivery attempts

@@ -29,6 +29,14 @@ Memories are organized into stores:
 The agent defaults to searching both the project store and the global
 store when recalling.
 
+When a repo is renamed or moved, the old store's name stops matching
+what your checkouts derive. Thatch records the mismatch and shows a
+notice in the session-start hygiene report; `thatch stores rename <old>
+<new>` migrates the store's contents to the new name in one
+transaction. See [cli.md](cli.md#store-management) for the rename
+command, its `--force` and `--dismiss` flags, and the
+running-session caveat.
+
 ## Tools
 
 | Tool | What it does |

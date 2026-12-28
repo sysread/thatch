@@ -70,6 +70,12 @@ function isBusyError(err: any): boolean {
   return text.includes("SQLITE_BUSY") || text.includes("database is locked");
 }
 
+/** First line of an unexpected error's message - CLI refusals and failures
+ *  are one-line outputs, never multi-line runtime stacks. */
+function firstLine(err: unknown): string {
+  return (err instanceof Error ? err.message : String(err)).split("\n")[0];
+}
+
 /**
  * The surfaced hold message, formatted once here (the db layer has the
  * tombstone's label and date) and emitted verbatim by the tool execute
@@ -138,6 +144,23 @@ export interface DedupCandidate {
   labelB: string;
   contentB: string;
   score: number;
+}
+
+/** One identity_drift ledger row. The upstream columns carry the render-time
+ *  GitHub resolution (src/repo-drift.ts): upstream_slug is set only for a
+ *  definitive RENAMED verdict - `self` and `not-found` stay NULL with
+ *  upstream_checked_at stamped, which still means "checked, do not re-resolve"
+ *  - and both stay NULL while the row is unchecked (transport failure,
+ *  retriable). dismissed = 1 exists solely for `stores rename --force`'s
+ *  pre-written inverse pair; user-initiated dismissal deletes rows. */
+export interface IdentityDriftRow {
+  worktree_path: string;
+  old_slug: string;
+  new_slug: string;
+  detected_at: number;
+  upstream_slug: string | null;
+  upstream_checked_at: number | null;
+  dismissed: number;
 }
 
 /**
@@ -699,6 +722,28 @@ export class ThatchDB {
       )
     `);
 
+    // Identity-drift ledger: one row per worktree directory whose derived
+    // repo slug changed between resolutions (a renamed/moved/re-hosted repo).
+    // Written by the repoPathCache adapter's noteDrift when recordRepoPath
+    // detects the change; read by the session-start hygiene notice, the
+    // doctor, and the `stores rename` diagnosis mode. The dismissed flag
+    // exists solely for `thatch stores rename --force`'s pre-written
+    // inverse pair (a dismissed notice must not resurrect on re-detection
+    // of the same pair); user-initiated dismissal deletes rows instead. A
+    // rename resolves (deletes) every row whose old_slug matches, across
+    // all paths.
+    this.#db.run(`
+      CREATE TABLE IF NOT EXISTS identity_drift (
+        worktree_path       TEXT PRIMARY KEY,
+        old_slug            TEXT NOT NULL,
+        new_slug            TEXT NOT NULL,
+        detected_at         INTEGER NOT NULL,
+        upstream_slug       TEXT,
+        upstream_checked_at INTEGER,
+        dismissed           INTEGER NOT NULL DEFAULT 0
+      )
+    `);
+
     // The notification journal: one row per sendNotification delivery
     // attempt (src/notify.ts records it; outcome is delivered / failed /
     // suppressed / unsupported). Desktop banners are write-only - an
@@ -969,6 +1014,229 @@ export class ThatchDB {
   /** Ensures a store exists, creating it if it doesn't. Idempotent. */
   ensureStore(name: string): void {
     this.#db.run("INSERT OR IGNORE INTO stores (name) VALUES (?)", [name]);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Store rename + identity drift
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Renames a store atomically: every referencing row moves with it. All
+   * refusal checks run INSIDE the transaction - a pre-transaction check is
+   * a TOCTOU window (a concurrent ensureStore auto-create can mint newName
+   * in the gap and turn the friendly refusal into a raw PK conflict; the
+   * same lock-ordering lesson the remember write teaches). FK enforcement
+   * (PRAGMA foreign_keys = ON) dictates the body order: the new store row
+   * must exist before children are repointed, and the old row is deleted
+   * last. `chat_sessions.project` and `repo_paths.repo_slug` carry the same
+   * slug without being `store` columns, so they are repointed too - the
+   * chat repoint is load-bearing (register() on an existing row never
+   * updates project) and the repo_paths UPDATE preserves deleted-worktree
+   * identity recovery under the new name.
+   *
+   * `inverseDismissPaths` is the --force escape hatch's ledger: paths that
+   * will keep deriving oldName from an unchanged remote. Each gets a
+   * pre-dismissed drift row for the inverse pair (old_slug=newName), so
+   * noteDrift's same-pair rule keeps the notice those paths would otherwise
+   * raise silent - the user chose this stranding knowingly.
+   */
+  renameStore(
+    oldName: string,
+    newName: string,
+    opts?: { inverseDismissPaths?: string[] },
+  ): { ok: true; repointed: Record<string, number> } | { ok: false; error: string } {
+    const repointed: Record<string, number> = {};
+    // Refusals are collected, not returned from inside the try: a return
+    // would skip the COMMIT and leave the transaction open (the next use
+    // of the connection then dies on "cannot start a transaction within a
+    // transaction"). The remember write commits its refusal the same way.
+    let refusal: string | null = null;
+    try {
+      this.#db.exec("BEGIN IMMEDIATE");
+      try {
+        // Reserved names refuse before everything: renaming FROM global or
+        // unknown fights every hard-coded consumer (the global re-seed, the
+        // hygiene scan, locutus, the user-model bundle), and renaming INTO
+        // unknown or global strands the store - both spellings degrade to
+        // "global" at the tool layer and CLI context, so the renamed store
+        // would be unreachable by name.
+        if (oldName === "global" || oldName === "unknown" || newName === "global" || newName === "unknown") {
+          refusal = `store rename: "global" and "unknown" are reserved store names`;
+        } else if (oldName === newName) {
+          refusal = `store rename: "${oldName}" already has that name`;
+        } else if (!this.listStores().includes(oldName)) {
+          refusal = `store rename: no store named "${oldName}"`;
+        } else if (this.listStores().includes(newName)) {
+          refusal = `store rename: a store named "${newName}" already exists - refusing to merge`;
+        }
+
+        if (!refusal) {
+          // MAINTENANCE: a new table with a `store` column must join this
+          // list, or `stores rename` strands its rows under the old name.
+          this.ensureStore(newName);
+          const changes = (): number => (this.#db.query("SELECT changes() AS n").get() as any).n;
+          const count = (table: string): number => {
+            this.#db.run(`UPDATE ${table} SET store = ? WHERE store = ?`, [newName, oldName]);
+            return changes();
+          };
+          for (const table of [
+            "entries",
+            "dedup_pairs",
+            "memory_tombstones",
+            "predictions",
+            "prediction_matchers",
+            "prediction_dedup_pairs",
+            "behaviors",
+            "behavior_matchers",
+            "locutus_rules",
+            "locutus_matchers",
+          ]) {
+            repointed[table] = count(table);
+          }
+          this.#db.run("UPDATE chat_sessions SET project = ? WHERE project = ?", [newName, oldName]);
+          repointed["chat_sessions.project"] = changes();
+
+          if (opts?.inverseDismissPaths?.length) {
+            const now = Date.now();
+            for (const p of opts.inverseDismissPaths) {
+              this.#db.run(
+                `INSERT INTO identity_drift (worktree_path, old_slug, new_slug, detected_at, upstream_slug, upstream_checked_at, dismissed)
+                 VALUES (?, ?, ?, ?, NULL, ?, 1)
+                 ON CONFLICT(worktree_path) DO UPDATE SET
+                   old_slug = excluded.old_slug,
+                   new_slug = excluded.new_slug,
+                   detected_at = excluded.detected_at,
+                   upstream_slug = NULL,
+                   upstream_checked_at = excluded.upstream_checked_at,
+                   dismissed = 1`,
+                [p, newName, oldName, now, now],
+              );
+            }
+          }
+
+          this.#db.run("UPDATE repo_paths SET repo_slug = ? WHERE repo_slug = ?", [newName, oldName]);
+          repointed["repo_paths"] = changes();
+
+          // The rename resolves every drift row that named the old store as
+          // its BEFORE side, on every path. The --force inverse rows written
+          // above carry old_slug = newName and survive this delete.
+          this.#db.run("DELETE FROM identity_drift WHERE old_slug = ?", [oldName]);
+
+          this.#db.run("DELETE FROM stores WHERE name = ?", [oldName]);
+        }
+        this.#db.exec("COMMIT");
+        if (refusal) return { ok: false, error: refusal };
+        return { ok: true, repointed };
+      } catch (err: any) {
+        try {
+          this.#db.exec("ROLLBACK");
+        } catch {
+          /* the transaction already failed closed */
+        }
+        throw err;
+      }
+    } catch (err: any) {
+      if (isBusyError(err)) {
+        return {
+          ok: false,
+          error: `store rename: the database was busy (another thatch process was writing) - the store was not renamed. Retry.`,
+        };
+      }
+      return { ok: false, error: firstLine(err) };
+    }
+  }
+
+  /** The worktree paths whose routing row points at a slug - the paths
+   *  that will keep live-resolving against it (used by the rename's
+   *  --force inverse pre-dismissal). */
+  repoPathPathsBySlug(slug: string): string[] {
+    return this.#db
+      .query("SELECT worktree_path FROM repo_paths WHERE repo_slug = ?")
+      .all(slug)
+      .map((r: any) => r.worktree_path);
+  }
+
+  /** One identity_drift row, by canonical worktree path. */
+  identityDriftGet(worktreePath: string): IdentityDriftRow | null {
+    return (this.#db.query("SELECT * FROM identity_drift WHERE worktree_path = ?").get(worktreePath) as any) ?? null;
+  }
+
+  /** Wholesale drift write for a NEW detection (different pair than any
+   *  existing row): the caller applies the same-pair rule first. */
+  identityDriftReplace(row: {
+    worktreePath: string;
+    oldSlug: string;
+    newSlug: string;
+    dismissed?: number;
+  }): void {
+    this.#db.run(
+      `INSERT INTO identity_drift (worktree_path, old_slug, new_slug, detected_at, dismissed)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(worktree_path) DO UPDATE SET
+         old_slug = excluded.old_slug,
+         new_slug = excluded.new_slug,
+         detected_at = excluded.detected_at,
+         upstream_slug = NULL,
+         upstream_checked_at = NULL,
+         dismissed = excluded.dismissed`,
+      [row.worktreePath, row.oldSlug, row.newSlug, Date.now(), row.dismissed ?? 0],
+    );
+  }
+
+  /** Same-pair re-detection: the verdict (if any) still belongs to this
+   *  pair, so only the detection time moves. */
+  identityDriftTouchDetectedAt(worktreePath: string): void {
+    this.#db.run("UPDATE identity_drift SET detected_at = ? WHERE worktree_path = ?", [
+      Date.now(),
+      worktreePath,
+    ]);
+  }
+
+  /** All drift rows (doctor and the `stores rename` diagnosis). */
+  listIdentityDrifts(): IdentityDriftRow[] {
+    return this.#db.query("SELECT * FROM identity_drift ORDER BY detected_at").all() as IdentityDriftRow[];
+  }
+
+  /** The drift row for a worktree, tried against the caller's canonical
+   *  candidate keys (raw path first, then realpath forms), non-dismissed
+   *  rows only - the notice renders per live path, not per ledger row. */
+  getIdentityDriftByPaths(candidatePaths: string[]): IdentityDriftRow | null {
+    for (const p of candidatePaths) {
+      const row = this.identityDriftGet(p);
+      if (row && !row.dismissed) return row;
+    }
+    return null;
+  }
+
+  /** UPDATE-only verdict cache: a render-time resolution that loses a race
+   *  with a concurrent rename (whose delete won) must not resurrect the
+   *  row, so this never upserts. The oldSlug guard keeps a verdict earned
+   *  for one pair from being stamped onto a row that a concurrent
+   *  different-pair detection overwrote during the resolver's await.
+   *  Pass upstreamSlug=null for the definitive self/not-found verdicts;
+   *  leave checkedAt=null to leave the row unchecked (the
+   *  transport-failure retry path). */
+  setUpstreamVerdict(worktreePath: string, oldSlug: string, upstreamSlug: string | null, checkedAt: number | null): void {
+    this.#db.run(
+      "UPDATE identity_drift SET upstream_slug = ?, upstream_checked_at = ? WHERE worktree_path = ? AND old_slug = ?",
+      [upstreamSlug, checkedAt, worktreePath, oldSlug],
+    );
+  }
+
+  /** The --dismiss path: non-dismissed rows only - a --force pre-written
+   *  inverse row is already silent and must not lose that protection.
+   *  Returns the deleted-row count for the command's output. (The RENAME
+   *  path's delete is inlined in renameStore's transaction, where the
+   *  lock is already held.) */
+  dismissIdentityDriftByOldSlug(oldSlug: string): number {
+    this.#db.run("DELETE FROM identity_drift WHERE old_slug = ? AND dismissed = 0", [oldSlug]);
+    return (this.#db.query("SELECT changes() AS n").get() as any).n;
+  }
+
+  /** Row removal for the render-time prune (worktree path no longer
+   *  exists). */
+  identityDriftDelete(worktreePath: string): void {
+    this.#db.run("DELETE FROM identity_drift WHERE worktree_path = ?", [worktreePath]);
   }
 
   // ---------------------------------------------------------------------------
@@ -2297,5 +2565,16 @@ export function repoPathCache(db: ThatchDB): RepoPathCache {
     get: (p) => db.repoPathGet(p),
     put: (row) => db.repoPathPut(row),
     evict: (p) => db.repoPathEvict(p),
+    noteDrift: (p, oldSlug, newSlug) => {
+      const existing = db.identityDriftGet(p);
+      if (existing && existing.old_slug === oldSlug && existing.new_slug === newSlug) {
+        // Same pair re-detected: the row's verdict (if any) still belongs to
+        // this pair, so dismissal and any cached upstream verdict survive -
+        // only the detection time moves.
+        db.identityDriftTouchDetectedAt(p);
+        return;
+      }
+      db.identityDriftReplace({ worktreePath: p, oldSlug, newSlug });
+    },
   };
 }

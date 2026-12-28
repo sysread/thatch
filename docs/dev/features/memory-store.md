@@ -373,6 +373,8 @@ agents use (see [cli.md](cli.md)):
 | Command | Description |
 |---------|-------------|
 | `thatch stores` | List all stores |
+| `thatch stores list` | Same listing, as a subcommand |
+| `thatch stores rename [<old> <new>] [--force \| --dismiss <old>]` | Atomic store rename; bare, prints the drift diagnosis; `--dismiss`, deletes drift notices |
 | `thatch list [store]` | List memory labels in a store |
 | `thatch show <label> [store]` | Display one memory |
 | `thatch forget <label> [store]` | Delete one memory |
@@ -406,7 +408,7 @@ agents use (see [cli.md](cli.md)):
 
 3. **Embedding spaces are discriminated by vector dimension, not model tag.** The `model` column is written on every save and returned on every read, but no code path filters or branches on it. Dimension mismatch is the only guard. This means a same-dimension model switch produces silently wrong cosine scores, while a different-dimension switch produces silently skipped entries.
 
-4. **Store creation is implicit.** The first `memory_remember` to a new store creates it. There is no explicit "create store" operation.
+4. **Store creation is implicit. The first `memory_remember` to a new store creates it. There is no explicit "create store" operation.** Renaming a store is explicit: `thatch stores rename` (src/db.ts `renameStore`) repoints every slug-bearing surface in one transaction - see [database.md](database.md#store-rename) and [repo-identity.md](repo-identity.md#identity-drift-the-ledger-and-the-notice).
 
 5. **Default recall scope is repo + global.** The tool layer hardcodes `[ctx.defaultStore, "global"]` when no `store` argument is provided. This is intentional — cross-project knowledge in the global store is always searched alongside project-specific memories.
 

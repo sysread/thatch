@@ -53,7 +53,7 @@ USAGE
   thatch --version, -v      Print version and exit
   thatch help [sub]         Print help for thatch or one subcommand
   ...
-  thatch stores             List all stores
+  thatch stores             Store management: list stores, rename a store, manage identity-drift notices
   ...
 ```
 

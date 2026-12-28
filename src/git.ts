@@ -83,6 +83,11 @@ export interface RepoPathCache {
   get(worktreePath: string): RepoPathRow | null;
   put(row: RepoPathRow): void;
   evict(worktreePath: string): void;
+  /** Best-effort drift ledger write, fired when a live resolution derives a
+   *  different slug than the cached row for this directory (a renamed,
+   *  moved, or re-hosted repo). Optional: hooks and tests with no database
+   *  omit it. */
+  noteDrift?(worktreePath: string, oldSlug: string, newSlug: string): void;
 }
 
 /**
@@ -90,14 +95,23 @@ export interface RepoPathCache {
  * can arrive as `/var/...` while git and spawned children report the same
  * directory as `/private/var/...`; when the directory itself is deleted (the
  * recovery case) it cannot be realpathed, so the parent is resolved and the
- * basename rejoined instead.
+ * basename rejoined instead. The third candidate - the directory's own
+ * realpath - matters for identity-drift reads: the drift ledger is keyed on
+ * the writer's realpath, and when the project directory ITSELF is a symlink
+ * the second candidate still spells the link path and would miss it (a
+ * symlinked parent is already resolved by the second candidate).
  */
-function canonicalWorktreeKeys(dir: string): string[] {
+export function canonicalWorktreeKeys(dir: string): string[] {
   const keys = [dir];
   try {
     keys.push(join(realpathSync(dirname(dir)), basename(dir)));
   } catch {
     // Parent unresolvable; the raw path is all we have.
+  }
+  try {
+    keys.push(realpathSync(dir));
+  } catch {
+    // Directory unresolvable (deleted); the raw path is all we have.
   }
   return [...new Set(keys)];
 }
@@ -212,6 +226,18 @@ async function recordRepoPath(dir: string, slug: string, cache?: RepoPathCache):
   }
   const existing = cache.get(canonical);
   if (existing && existing.repoSlug === slug && pathExists(existing.mainPath)) return;
+  if (existing && existing.repoSlug !== slug) {
+    // The derived identity changed for this directory: a renamed, moved, or
+    // re-hosted repo. Ledger the drift (best-effort - a THROWING drift
+    // write would land in detectRepoDetailed's catch and divert a healthy
+    // remote resolution to the basename fallback: a different store name
+    // for this run) before the cache overwrite erases the old slug.
+    try {
+      cache.noteDrift?.(canonical, existing.repoSlug, slug);
+    } catch {
+      // The drift ledger is a notice feed, not an identity input.
+    }
+  }
   const mainPath = await resolveMainCheckout(dir);
   // Bare repo (no /.git-suffixed common dir) has no meaningful main
   // checkout - skip rather than record a nonsense path. Validation would

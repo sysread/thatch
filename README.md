@@ -184,7 +184,9 @@ preferences. A background extraction process reads each session's recent
 tool activity and saves the durable facts - knowledge meant to outlive
 the session - automatically; nobody has to
 remember to save. Memories live in one store per project plus a shared
-global store. Embeddings are computed locally and stored in SQLite.
+global store - and when a repo is renamed or moved, one command
+(`thatch stores rename`) migrates the store's contents to the new
+identity. Embeddings are computed locally and stored in SQLite.
 Deleting is guarded on purpose: after you delete a memory, a tombstone
 stops anything - including the automatic extractor - from saving that
 identical content again until you clear it (`thatch tombstones`);

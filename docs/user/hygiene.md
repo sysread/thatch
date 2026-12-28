@@ -25,6 +25,17 @@ pairs, the agent calls `thatch_find_duplicates`.
 
 See [deduplication.md](deduplication.md) for the full dedup workflow.
 
+### Identity drift
+
+When your directory's derived repo identity changed since the last
+resolution (a renamed, moved, or re-hosted repo), the report shows one
+line naming the old and new identity and the exact rename command.
+When the old repo still exists on GitHub, thatch verifies the rename
+upstream before rendering the line. The line is signal only - nothing
+renames a store on its own. See
+[cli.md](cli.md#store-management) for the rename command and
+`--dismiss`, the false-positive off switch.
+
 ### Stale entries
 
 Memories that have not been updated or recalled in 60+ days. The

@@ -1,5 +1,7 @@
 import type { ThatchDB } from "./db";
-import { listBranches, type RepoPathCache } from "./git";
+import { canonicalWorktreeKeys, listBranches, type RepoPathCache } from "./git";
+import { existsSync } from "node:fs";
+import { driftNotice } from "./repo-drift";
 
 // A memory nothing recalls for two months should be consolidated or
 // forgotten: the recall nudge renders at most 5 memories, so a stale
@@ -24,6 +26,7 @@ export async function hygieneReport(
   repo: string,
   worktree: string,
   repoCache?: RepoPathCache,
+  drift?: { resolveUpstream?: (slug: string) => Promise<import("./repo-drift").UpstreamVerdict> },
 ): Promise<string | null> {
   // Every project session scans [repo, "global"] for nudges, so the
   // global store's debt is reported here too; the project-store check
@@ -35,6 +38,16 @@ export async function hygieneReport(
   const reports = await Promise.allSettled(
     stores.map((store) => storeReport(db, store, worktree, repoCache)),
   );
+  // Identity drift is worktree-scoped, not store-scoped: one row per
+  // directory whose derived repo slug changed. Its notice rides the same
+  // session-start report, behind its own try/catch (a failed drift check
+  // must not drop the store lines).
+  let driftLine: string | null = null;
+  try {
+    driftLine = await driftReportLine(db, worktree, drift?.resolveUpstream);
+  } catch (err) {
+    console.error(`[thatch] identity-drift check failed: ${err}`);
+  }
   // Silence reads as a clean scan, so the code must log a failed store
   // report: otherwise the failing store's debt goes unreported and the
   // remaining line looks healthy (the tiers' never-swallowed-failure
@@ -44,10 +57,38 @@ export async function hygieneReport(
       console.error(`[thatch] hygiene report for ${stores[i]} failed: ${r.reason}`);
     }
   });
-  return reports
+  const lines = reports
     .filter((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled" && r.value !== null)
-    .map((r) => r.value)
-    .join("\n") || null;
+    .map((r) => r.value);
+  if (driftLine) lines.push(driftLine);
+  return lines.join("\n") || null;
+}
+
+/**
+ * The identity-drift notice for this worktree, plus the ledger maintenance
+ * that rides the render pass: rows for directories that no longer exist are
+ * pruned (detection only fires on live resolution, so a row for a deleted
+ * worktree would otherwise nag forever - any surviving checkout re-detects
+ * its own row), and the current row's upstream verdict is resolved once and
+ * cached (definitive verdicts only; transport failures stay retriable). A
+ * surviving checkout whose cache row already carries the new slug
+ * (detection fired before the prune) re-detects nothing - its row was
+ * pruned while it was gone and no notice was due. This makes hygieneReport
+ * a WRITER - both reminder call sites already
+ * degrade a throwing report, and `thatch hygiene` wraps its render for the
+ * same reason.
+ */
+async function driftReportLine(
+  db: ThatchDB,
+  worktree: string,
+  resolveUpstream?: (slug: string) => Promise<import("./repo-drift").UpstreamVerdict>,
+): Promise<string | null> {
+  for (const row of db.listIdentityDrifts()) {
+    if (!existsSync(row.worktree_path)) {
+      db.identityDriftDelete(row.worktree_path);
+    }
+  }
+  return driftNotice(db, canonicalWorktreeKeys(worktree), resolveUpstream);
 }
 
 async function storeReport(

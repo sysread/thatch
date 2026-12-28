@@ -35,7 +35,16 @@ let dbPath: string;
 const stubDb: DoctorDb = {
   listStores: () => ["global", "acme/payments"],
   listChatSessions: () => [],
+  listIdentityDrifts: () => [],
 };
+
+/** deps() with a drift ledger pre-seeded (the DoctorDb slice's row shape;
+ *  the doctor never reads detected_at). */
+function stubWithDrifts(
+  rows: { worktree_path: string; old_slug: string; new_slug: string; upstream_slug: string | null; upstream_checked_at: number | null; dismissed: number }[],
+) {
+  return deps({ now: Date.now(), db: { listStores: () => ["global"], listChatSessions: () => [], listIdentityDrifts: () => rows } });
+}
 
 function deps(overrides: Partial<DoctorDeps> = {}): DoctorDeps {
   return {
@@ -88,7 +97,7 @@ describe("common findings", () => {
   });
 
   test("an unreadable database fails with a fix", async () => {
-    const d = deps({ db: { listStores: () => { throw new Error("locked"); }, listChatSessions: () => [] } });
+    const d = deps({ db: { listStores: () => { throw new Error("locked"); }, listChatSessions: () => [], listIdentityDrifts: () => [] } });
     const f = byCheck(await commonFindings(d), "database");
     expect(f[0]!.verdict).toBe("fail");
     expect(f[0]!.detail).toContain("locked");
@@ -164,6 +173,28 @@ describe("common findings", () => {
     const f = byCheck(await commonFindings(deps()), "update");
     expect(f[0]!.verdict).toBe("warn");
     expect(f[0]!.fix).toContain("npm update");
+  });
+
+  test("the identity-drift check renders the three upstream states, the dismissed count, and degrades on a read failure", async () => {
+    const now = Date.now();
+    const f1 = byCheck(await commonFindings(stubWithDrifts([{ worktree_path: "/wt-a", old_slug: "a/w", new_slug: "b/w", upstream_slug: null, upstream_checked_at: null, dismissed: 0 }])), "identity drift");
+    expect(f1[0]!.verdict).toBe("info");
+    expect(f1[0]!.detail).toContain("upstream unchecked");
+
+    const f2 = byCheck(await commonFindings(stubWithDrifts([{ worktree_path: "/wt-b", old_slug: "a/w", new_slug: "b/w", upstream_slug: "c/x", upstream_checked_at: now, dismissed: 0 }])), "identity drift");
+    expect(f2[0]!.detail).toContain("upstream renamed to c/x");
+
+    const f3 = byCheck(await commonFindings(stubWithDrifts([{ worktree_path: "/wt-c", old_slug: "a/w", new_slug: "b/w", upstream_slug: null, upstream_checked_at: now, dismissed: 0 }])), "identity drift");
+    expect(f3[0]!.detail).toContain("no rename found");
+
+    const f4 = byCheck(await commonFindings(stubWithDrifts([{ worktree_path: "/wt-d", old_slug: "a/w", new_slug: "b/w", upstream_slug: null, upstream_checked_at: now, dismissed: 1 }])), "identity drift");
+    expect(f4[0]!.verdict).toBe("pass");
+    expect(f4[0]!.detail).toContain("1 dismissed drift row");
+
+    const broken = deps({ db: { listStores: () => [], listChatSessions: () => [], listIdentityDrifts: () => { throw new Error("locked"); } } });
+    const f5 = byCheck(await commonFindings(broken), "identity drift");
+    expect(f5[0]!.verdict).toBe("warn");
+    expect(f5[0]!.detail).toContain("locked");
   });
 });
 
@@ -261,7 +292,7 @@ describe("opencode findings", () => {
     const now = Date.now();
     const d = deps({
       now,
-      db: { listStores: () => [], listChatSessions: () => [{ name: "al-go-rithm-00001", host_kind: "opencode", last_seen: new Date(now - 5_000).toISOString() }] },
+      db: { listStores: () => [], listChatSessions: () => [{ name: "al-go-rithm-00001", host_kind: "opencode", last_seen: new Date(now - 5_000).toISOString() }], listIdentityDrifts: () => [] },
     });
     const f = byCheck(opencodeFindings(d), "daemon");
     expect(f[0]!.verdict).toBe("pass");
@@ -273,7 +304,7 @@ describe("opencode findings", () => {
     const stale = byCheck(
       opencodeFindings(deps({
         now,
-        db: { listStores: () => [], listChatSessions: () => [{ name: "x", host_kind: "opencode", last_seen: new Date(now - 3_600_000).toISOString() }] },
+        db: { listStores: () => [], listChatSessions: () => [{ name: "x", host_kind: "opencode", last_seen: new Date(now - 3_600_000).toISOString() }], listIdentityDrifts: () => [] },
       })),
       "daemon",
     );

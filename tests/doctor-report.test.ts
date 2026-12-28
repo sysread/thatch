@@ -20,6 +20,7 @@ let dbPath: string;
 const stubDb: DoctorDb = {
   listStores: () => ["global", "acme/payments"],
   listChatSessions: () => [],
+  listIdentityDrifts: () => [],
 };
 
 function deps(overrides: Partial<DoctorReportDeps> = {}) {

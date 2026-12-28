@@ -634,9 +634,11 @@ Use thatch_store_list then thatch_memory_list to see what's available, then that
 
   if (!hygiene) return base;
 
+  // The report can carry multiple lines (per-store lines plus the drift
+  // notice); each line gets its own tag so every line stays attributed.
   return `${base}
 
-[thatch hygiene] ${hygiene}
+${hygiene.split("\n").map((line) => `[thatch hygiene] ${line}`).join("\n")}
 ${hygieneNudgeDirective(opencodeToolName)}`;
 }
 
@@ -1056,7 +1058,7 @@ Use store_list then memory_list to see what's available, then memory_recall as n
 
   return `${base}
 
-[thatch hygiene] ${hygiene}
+${hygiene.split("\n").map((line) => `[thatch hygiene] ${line}`).join("\n")}
 ${hygieneNudgeDirective(bareToolName)}`;
 }
 

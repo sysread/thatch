@@ -111,7 +111,19 @@ export const hygiene: Subcommand = {
   async run(_args, ctx) {
     const repo = await ctx.defaultStore();
     const worktree = projectDir();
-    const report = await hygieneReport(ctx.db, repo, worktree, repoPathCache(ctx.db));
+    // Same degradation as the reminder's render: the report writes ledger
+    // maintenance (drift prune + verdict cache), so a busy database is a
+    // degraded report, not a stack trace. A failed report prints nothing
+    // on stdout - "Store is healthy." would be a lie.
+    let report: string | null = null;
+    let failed = false;
+    try {
+      report = await hygieneReport(ctx.db, repo, worktree, repoPathCache(ctx.db));
+    } catch (err) {
+      failed = true;
+      console.error(`[thatch] hygiene report failed: ${err}`);
+    }
+    if (failed) return;
     console.log(report ?? "Store is healthy.");
   },
 };

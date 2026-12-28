@@ -341,6 +341,65 @@ repo_paths(
 See [repo-identity.md](repo-identity.md) for the resolution and eviction
 rules.
 
+### identity_drift
+
+```sql
+identity_drift(
+  worktree_path       TEXT PRIMARY KEY,
+  old_slug            TEXT NOT NULL,
+  new_slug            TEXT NOT NULL,
+  detected_at         INTEGER NOT NULL,
+  upstream_slug       TEXT,
+  upstream_checked_at INTEGER,
+  dismissed           INTEGER NOT NULL DEFAULT 0
+)
+```
+
+- The identity-drift ledger: one row per worktree directory whose derived
+  repo slug CHANGED between live resolutions (a renamed, moved, or
+  re-hosted repo). Written by the `repoPathCache` adapter's `noteDrift`
+  when `recordRepoPath` sees the cached row disagree with the fresh
+  derivation - the only detection point, and best-effort (a failed write
+  must never divert identity resolution, which runs inside `detectRepo`'s
+  catch).
+- Read by the session-start hygiene notice (see [hygiene.md](hygiene.md))
+  and the doctor. The render pass is also the maintenance pass: rows whose
+  worktree path no longer exists are pruned, and the current row's
+  upstream verdict is resolved once through GitHub's rename redirect and
+  cached (see [repo-drift.ts](../../../src/repo-drift.ts)).
+- `upstream_slug` is set ONLY for a definitive renamed verdict; `self` and
+  `not-found` stay NULL with `upstream_checked_at` stamped (checked, do not
+  re-resolve), and both stay NULL while unchecked (transport failure -
+  retriable). `setUpstreamVerdict` is UPDATE-only so a render that loses a
+  race with a rename's cleanup cannot resurrect a deleted row.
+- `dismissed = 1` exists solely for `stores rename --force`'s pre-written
+  inverse pair (the paths that keep deriving the old name): the same-pair
+  re-detection preserves it, so the notice those paths would raise stays
+  silent. User-initiated dismissal (`stores rename --dismiss`) DELETES
+  non-dismissed rows only.
+- `renameStore` deletes every row whose `old_slug` matches the renamed
+  store, on every path - a rename resolves the drift it names.
+
+### Store rename
+
+`renameStore(oldName, newName, { inverseDismissPaths? })` repoints every
+slug-bearing surface in ONE `BEGIN IMMEDIATE` transaction: the 10
+store-referencing tables (`entries`, `dedup_pairs`, `memory_tombstones`,
+`predictions`, `prediction_matchers`, `prediction_dedup_pairs`,
+`behaviors`, `behavior_matchers`, `locutus_rules`, `locutus_matchers` -
+7 with FK `REFERENCES stores(name)`, 3 plain), `chat_sessions.project`
+(same slug, different column name - `register()` never updates it on an
+existing row), and `repo_paths.repo_slug` (UPDATE, not DELETE: the rows
+back deleted-worktree recovery). Refusal checks (reserved names both
+directions, no-op, collision, missing) run INSIDE the transaction - a
+pre-transaction check is a TOCTOU window against a concurrent
+`ensureStore` auto-create - and a refusal COMMITS the empty transaction
+(the remember pattern; an early return would leave the transaction
+open). FK order: the new `stores` row is inserted before children are
+repointed; the old row is deleted last. The derivation guard itself is
+the CLI's job (it shells git and must not hold the write lock) - see
+[repo-identity.md](repo-identity.md).
+
 ## Schema migration
 
 `recall_count`, `last_recalled_at`, and `archived` are added to pre-existing databases by an idempotent column migration at init. The migration uses `PRAGMA table_info` to check for the column's existence, then `ALTER TABLE ADD COLUMN` if missing. This handles databases created before these columns existed. A separate init migration normalizes legacy empty-string branch scopes to NULL: such rows passed the `IS NOT NULL` hygiene filters while rendering no branch marker, so they inflated the orphaned-branch list invisibly.

@@ -7,14 +7,17 @@ memories itself — it surfaces problems and lets the agent tend the store.
 
 ## What it does
 
-- Four signals per store: duplicate candidates, prediction duplicate pairs,
-  stale entries, orphaned branch memories
+- Four per-store signals: duplicate candidates, prediction duplicate
+  pairs, stale entries, orphaned branch memories
+- One worktree-scoped signal: the identity-drift notice (a renamed,
+  moved, or re-hosted repo - see [repo-identity.md](repo-identity.md))
 - Covers both stores a session scans: the project store AND global
 - Runs at session start on all three hosts
 - Only non-zero signals are reported (healthy stores stay silent)
 - Per-store failure isolation: a store whose scan throws logs
   `[thatch] hygiene report for <store> failed` to stderr and drops only
-  its own line; the other store still renders
+  its own line; the other store still renders; the drift check degrades
+  the same way (`[thatch] identity-drift check failed`)
 - Standalone `thatch hygiene` CLI command for manual inspection
 
 ## How it works
@@ -26,7 +29,7 @@ report covers both stores. Each store's signals print under their own
 `Store "<name>":` sentence. The orphaned-branch check runs only for the
 project store (the global store has no branch scoping).
 
-### Four signals
+### Four per-store signals
 
 1. **Duplicate candidates** — `db.findDuplicates(store)`: near-duplicate memory
    pairs via cosine >= 0.83 (`DEDUP_PAIR_THRESHOLD`, shared with the
@@ -61,6 +64,20 @@ project store (the global store has no branch scoping).
    are excluded: a branch whose entries are all archived does not appear,
    so the branch list matches the count (`entryCountForBranches` also
    skips archived entries).
+
+### The worktree-scoped signal: identity drift
+
+Per live worktree directory (not per store): when the directory's
+derived repo slug changed since the resolution recorded in the
+`repo_paths` cache, the drift ledger (`identity_drift`, see
+[database.md](database.md) and [repo-identity.md](repo-identity.md))
+has a row, and the report renders one notice line naming both slugs
+and the exact `thatch stores rename` command. The render pass prunes
+rows for directories that no longer exist and resolves the current
+row's upstream verdict once (GitHub's rename redirect; definitive
+verdicts cached, transport failures retried next render). The drift
+check never blocks the store signals: its own try/catch degrades to
+`[thatch] identity-drift check failed` on stderr.
 
 ### When it runs
 

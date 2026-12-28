@@ -43,6 +43,7 @@ import {
   hasThatchInstructionsBlock,
 } from "./setup";
 import { CHAT_STALE_MS, humanAge } from "./chat";
+import { upstreamStateLabel } from "./repo-drift";
 import { detectRepoDetailed, storeResolutionNotice, type RepoPathCache } from "./git";
 import { loadConfig, renderNotificationSection } from "./config";
 import { renderEnvKnobs } from "./env-knobs";
@@ -69,6 +70,14 @@ export interface DoctorFinding {
 export interface DoctorDb {
   listStores(): string[];
   listChatSessions(): { name: string; host_kind: string; last_seen: string }[];
+  listIdentityDrifts(): {
+    worktree_path: string;
+    old_slug: string;
+    new_slug: string;
+    upstream_slug: string | null;
+    upstream_checked_at: number | null;
+    dismissed: number;
+  }[];
   repoPathGet?(worktreePath: string): { worktreePath: string; mainPath: string; repoSlug: string } | null;
 }
 
@@ -226,7 +235,64 @@ export async function commonFindings(deps: DoctorDeps): Promise<DoctorFinding[]>
   findings.push(await projectStoreFinding(deps));
   findings.push(npmUpdateFinding(deps));
   findings.push(await embedDaemonFinding(deps));
+  findings.push(identityDriftFinding(deps));
   return findings;
+}
+
+/**
+ * The identity-drift ledger, read-only: one finding per worktree directory
+ * whose derived repo slug changed (a renamed/moved/re-hosted repo whose
+ * store name no longer matches what the directory derives). No rows - no
+ * finding. `fix` names the command; the doctor never performs it. The
+ * upstream state renders three ways: unchecked (the next session start
+ * resolves it), renamed (GitHub confirmed the canonical name), and
+ * checked-with-no-rename (the old repo still answers under its own name -
+ * `--dismiss` is the off switch). Dismissed rows are counted, not listed:
+ * they never render in the session-start notice and this check only adds
+ * the count for ledger visibility.
+ */
+function identityDriftFinding(deps: DoctorDeps): DoctorFinding {
+  let rows: {
+    worktree_path: string;
+    old_slug: string;
+    new_slug: string;
+    upstream_slug: string | null;
+    upstream_checked_at: number | null;
+    dismissed: number;
+  }[];
+  try {
+    rows = deps.db.listIdentityDrifts();
+  } catch (err) {
+    return {
+      section: "common",
+      check: "identity drift",
+      verdict: "warn",
+      detail: `the drift ledger could not be read: ${err instanceof Error ? err.message : String(err)}`,
+      fix: "check the database file's permissions",
+    };
+  }
+  if (rows.length === 0) {
+    return { section: "common", check: "identity drift", verdict: "pass", detail: "no drift recorded" };
+  }
+  const live = rows.filter((r) => !r.dismissed);
+  const dismissedCount = rows.length - live.length;
+  if (live.length === 0) {
+    return {
+      section: "common",
+      check: "identity drift",
+      verdict: "pass",
+      detail: `${dismissedCount} dismissed drift row${dismissedCount === 1 ? "" : "s"} (never rendered in the session-start notice)`,
+    };
+  }
+  const parts = live.map((r) => `${r.worktree_path}: ${r.old_slug} -> ${r.new_slug} (${upstreamStateLabel(r)})`);
+  const dismissedNote = dismissedCount > 0 ? `; ${dismissedCount} dismissed row${dismissedCount === 1 ? "" : "s"} not shown` : "";
+  return {
+    section: "common",
+    check: "identity drift",
+    verdict: "info",
+    detail: `${live.length} drift row${live.length === 1 ? "" : "s"} pending: ${parts.join("; ")}${dismissedNote}`,
+    fix: `migrate the old store's contents with "thatch stores rename <old> <new>", or silence a false positive with "thatch stores rename --dismiss <old>"`,
+  };
 }
 
 /**

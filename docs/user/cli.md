@@ -23,6 +23,7 @@ command list instead.
 
 ```bash
 thatch stores                  # list all stores
+thatch stores list             # same listing, discoverable as a subcommand
 thatch list [store]            # list memory labels in a store
 thatch show <label> [store]    # display one memory by label
 thatch forget <label> [store]  # delete one memory by label (leaves a tombstone guard)
@@ -30,6 +31,74 @@ thatch search <query> [store]  # semantic search (cosine similarity)
 thatch tombstones [store]      # list the guards left by deletes
 thatch tombstones --clear <label> [store]  # clear one guard, so the same content can be saved again
 ```
+
+Note the two lists: `thatch stores` (and `thatch stores list`) lists
+STORES; `thatch list [store]` lists the MEMORIES inside one store.
+
+## Store management
+
+### Renaming a store
+
+```bash
+thatch stores rename <old> <new>
+```
+
+A store's name comes from your git remote (its `owner/repo` slug). When
+a repo is renamed, moved to another org, or re-hosted, the old store
+keeps its memories. Your checkouts derive the new name from then on,
+and the next memory write creates an empty store under the new name.
+
+The rename moves everything in one transaction: memories, dedup
+records, predictions, behaviors, locutus rules, and all bookkeeping
+that ties the store to chat sessions and checkouts. Afterwards the old
+name is gone as a store. The command refuses if the target name
+already exists (it never merges two stores), and refuses any rename
+involving `global` or `unknown`, whether as the old or the new name.
+
+Sessions already running before the rename keep writing to the old
+name until restarted - those writes re-create the old store, empty.
+Restart them after renaming.
+
+The derivation guard: when this directory's git remote still derives
+the OLD name, the rename would not stick - the old store re-appears,
+empty, on the next write - so the command refuses. When the remote
+derives the NEW name - the repo-rename case - the rename just runs. If
+the command refuses, point this checkout's git remote at the new URL
+first, then run the rename again.
+
+To rename anyway (retiring the old name knowingly), add `--force`.
+For example: move the live project to the new name and keep the old
+name as an empty archive store. The old store still re-appears empty
+on the next write here; the mismatch notice for that (see Identity
+drift below) is silenced in every checkout that still derives the old
+name.
+
+### Identity drift
+
+```bash
+thatch stores rename               # drift diagnosis (renames nothing)
+thatch stores rename --dismiss <old>  # delete live drift notices for <old>
+```
+
+A drift notice is a session-start report line that says your
+directory's repo identity changed: the store name Thatch derives from
+your git remote changed from one check to the next (a renamed, moved,
+or re-hosted repo). The notice names both the old and the new identity
+and the exact rename command.
+
+When Thatch records the notice it checks GitHub first, using the `gh`
+CLI. If the old name still resolves there (GitHub redirects renamed
+repos), the notice suggests `thatch stores rename <old> <canonical>`,
+where `<canonical>` is the name GitHub reports. If the check finds no
+rename (re-hosted off GitHub, the name reclaimed, or `gh` not
+installed), the notice says so and suggests renaming to what this
+directory derives. A successful rename clears the live notices for
+that store.
+
+`--dismiss` deletes a slug's live notices - the off switch for false
+positives (a re-clone elsewhere, a stale detection). Notices written
+by `--force` are already silenced: they never show, and `--dismiss`
+never sees them.
 
 Store defaults to your current git repo (detected from `git remote
 get-url origin`). Use `global` for the shared global store. Use `all`

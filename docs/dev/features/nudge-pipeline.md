@@ -51,7 +51,11 @@ act and forbids parking:
   `src/prompts.ts`, so the wording cannot drift between nudges.
 - The hygiene report is not a per-message tier. It rides the session-start
   reminder, and its instructions (`hygieneNudgeDirective`) say to tend the
-  store right after the user's request. When the user's work runs longer,
+  store right after the user's request. It also carries the worktree-
+  scoped identity-drift notice (a renamed/moved/re-hosted repo's suggested
+  rename command - see [hygiene.md](hygiene.md)); when the report has
+  multiple lines, each line renders with its own `[thatch hygiene]`
+  prefix. When the user's work runs longer,
   the agent dispatches a sub-agent now (in the background where the host
   supports it) and passes it the report.
 - The Cursor extraction nudge already dispatches a sub-agent; its
