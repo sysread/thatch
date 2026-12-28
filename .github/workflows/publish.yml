@@ -15,20 +15,38 @@ permissions:
 jobs:
   # The repo's Releases page (the sidebar "Latest" entry) renders from
   # GitHub Release objects, not git tags - without this job the page shows
-  # only "N tags". Notes are auto-generated (the commits since the previous
-  # tag); the tag remains the release artifact of record, npm the package
-  # surface.
+  # only "N tags". The body is a commit-subject section since the previous
+  # tag PLUS GitHub's auto-generated notes (with --generate-notes, GitHub
+  # APPENDS the generated notes to any body provided, so both survive).
+  # The subject section exists so issue references in landing messages
+  # ("fixes #123") render as links in the release body - the release-loop
+  # checker matches on them; a bare --generate-notes body never contains
+  # them. Commit subjects are untrusted input: they are written to a file
+  # and passed via --notes-file, never interpolated into the shell or
+  # this yaml. The tag remains the release artifact of record, npm the
+  # package surface.
   github-release:
     needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # Full history: the body lists commits since the previous tag, which
+      # needs both tags and the commits between them (default depth 1 has
+      # neither).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Create the GitHub Release for the tag
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && exit 0
-          gh release create "$GITHUB_REF_NAME" --generate-notes --title "$GITHUB_REF_NAME"
+          previous=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          {
+            echo "## Commits since ${previous:-the first tag}"
+            echo
+            git log --format='- %s' "${previous:+$previous..}HEAD"
+          } > release-body.md
+          gh release create "$GITHUB_REF_NAME" --notes-file release-body.md --generate-notes --title "$GITHUB_REF_NAME"
         env:
           GH_TOKEN: ${{ github.token }}
 

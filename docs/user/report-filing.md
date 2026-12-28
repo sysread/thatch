@@ -51,10 +51,14 @@ issue data and matches them locally against your filed reports.
 - When your filed issue is closed, you get a local notification - and,
   when a release just shipped, the notification names that release ("a
   new thatch release (vX) is out and your report #N is closed - it is
-  likely in this release"). When a release's notes reference your issue
-  by number, the notification says so directly - though today's release
-  notes are auto-generated compare links, so that case is rare until the
-  release process changes.
+  likely in this release"). When a release's body references your issue
+  by number, the notification says so directly. Release bodies used to
+  be bare compare links, but the publish workflow now composes each body
+  with a section listing every commit subject since the previous tag, so
+  a landing message that cites `#N` appears in the body and is matched.
+  A landing message is the commit subject the fix landed under. The
+  first release cut after that workflow change is the first one the body
+  match works on.
 
 Notifications follow your [notification settings](notifications.md) -
 `notifications.mode: none` silences the loop too, and every attempt is

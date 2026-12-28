@@ -49,10 +49,13 @@ against two signals:
 - Signal A: a registered issue's state flips to closed (public issue
   API). With a new release since the last check, the message joins the
   two facts; without one, it reports the bare close.
-- Signal B: the release BODY references `#N`. It does not fire on
-  `--generate-notes` bodies (those are bare compare links); it fires
-  when the release workflow publishes commit subjects - a Jeff-gated CI
-  change (Flags for Jeff in the plan).
+- Signal B: the release BODY references `#N`. Release bodies used to be
+  bare `--generate-notes` compare links, so the match never fired. The
+  publish workflow (`.github/workflows/publish.yml`) now composes each
+  body in two parts: a section listing every commit subject since the
+  previous tag, and the generated notes. A fix whose commit subject
+  cites `#N` therefore appears in the body. Signal B activates with the
+  FIRST release cut after that workflow change lands.
 
 ## The state: two tables, one cursor
 
