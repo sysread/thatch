@@ -13,7 +13,8 @@
  * every terminal command whenever claude hadn't recently run).
  *
  * The sections mirror the hosts thatch integrates with:
- * - common: the database and thatch's own version currency
+ * - common: the database, the resolved project store, and thatch's own
+ *   version currency
  * - opencode: the plugin install surfaces, the dev shim, daemon evidence
  * - claude: the plugin or hooks regime, the mod ping, leftover writers
  * - cursor: the standalone-server + hooks integration (there is no plugin
@@ -42,6 +43,7 @@ import {
   hasThatchInstructionsBlock,
 } from "./setup";
 import { CHAT_STALE_MS, humanAge } from "./chat";
+import { detectRepoDetailed, storeResolutionNotice, type RepoPathCache } from "./git";
 import { loadConfig, renderNotificationSection } from "./config";
 import { renderEnvKnobs } from "./env-knobs";
 
@@ -60,10 +62,14 @@ export interface DoctorFinding {
 }
 
 /** The DB surface the doctor reads. A structural slice of ThatchDB so
- *  tests can stub it without opening a database. */
+ *  tests can stub it without opening a database. The optional repoPathGet
+ *  matches ThatchDB's member name exactly (src/db.ts), so a real ThatchDB
+ *  satisfies this slice structurally with no wiring; when it is absent
+ *  (stubs), the project-store check skips cache recovery entirely. */
 export interface DoctorDb {
   listStores(): string[];
   listChatSessions(): { name: string; host_kind: string; last_seen: string }[];
+  repoPathGet?(worktreePath: string): { worktreePath: string; mainPath: string; repoSlug: string } | null;
 }
 
 export interface DoctorDeps {
@@ -165,6 +171,39 @@ function cursorHooksFiles(deps: DoctorDeps): string[] {
 // Common: the database and thatch's own version
 // ---------------------------------------------------------------------------
 
+/**
+ * The project-store check: which store THIS directory's sessions write to,
+ * and how the resolver knows. Detection writes `repo_paths` rows on
+ * success, so the check adapts the cache READ-ONLY: put/evict are no-ops,
+ * and a definitive eviction simply is not persisted here (the next real
+ * session persists it). When the repoPathGet slice is absent (old stubs),
+ * the cache is not consulted at all - a dead directory then honestly
+ * reports the global-store fallback instead of a recovered identity the
+ * doctor cannot verify. Remote resolutions are "pass"; every fallback is
+ * "info", which never moves the exit code (doctorExitCode counts only
+ * "fail").
+ */
+async function projectStoreFinding(deps: DoctorDeps): Promise<DoctorFinding> {
+  const cache: RepoPathCache | undefined = deps.db.repoPathGet
+    ? { get: (p) => deps.db.repoPathGet!(p), put: () => {}, evict: () => {} }
+    : undefined;
+  const detection = await detectRepoDetailed(deps.projectDir, cache);
+  if (detection.method === "remote") {
+    return {
+      section: "common",
+      check: "project store",
+      verdict: "pass",
+      detail: `project store "${detection.slug}" resolved from the origin remote of ${deps.projectDir} (the store row is created on first write)`,
+    };
+  }
+  return {
+    section: "common",
+    check: "project store",
+    verdict: "info",
+    detail: storeResolutionNotice(detection, deps.projectDir) ?? `project store "${detection.slug}" (${detection.method})`,
+  };
+}
+
 export async function commonFindings(deps: DoctorDeps): Promise<DoctorFinding[]> {
   const findings: DoctorFinding[] = [];
   try {
@@ -184,6 +223,7 @@ export async function commonFindings(deps: DoctorDeps): Promise<DoctorFinding[]>
       fix: "check the file's permissions and that no other process holds an exclusive lock on it",
     });
   }
+  findings.push(await projectStoreFinding(deps));
   findings.push(npmUpdateFinding(deps));
   findings.push(await embedDaemonFinding(deps));
   return findings;

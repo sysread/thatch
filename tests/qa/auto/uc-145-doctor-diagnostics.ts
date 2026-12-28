@@ -52,6 +52,12 @@ const useCase: UseCase = {
       console.log(`  FAIL: no database pass line:\n${out1}`);
       return "FAIL";
     }
+    // The fixture repo has a fake origin, so the project-store check
+    // resolves the healthy branch and names the store.
+    if (!out1.includes('[pass] project store: project store "test-org/test-repo" resolved from the origin remote')) {
+      console.log(`  FAIL: no project-store pass line:\n${out1}`);
+      return "FAIL";
+    }
     // Claude and cursor carry no install state in the fixture: their
     // sections collapse to one not-detected line each - information, not
     // alarms (the mixed-host contract: absent hosts are not failures).

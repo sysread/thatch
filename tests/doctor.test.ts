@@ -1,7 +1,8 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
+import { realpathSync } from "node:fs";
 import {
   commonFindings,
   opencodeFindings,
@@ -13,6 +14,7 @@ import {
   type DoctorDeps,
   type DoctorFinding,
 } from "../src/doctor";
+import { ThatchDB } from "../src/db";
 import { setupClaudeCode, setupClaudePluginRegime, setupCursor } from "../src/setup";
 import { writeRegimeMarker, stampModLiveness, modLivenessPath, npmCachePath } from "../src/version-check";
 import { THATCH_BEGIN, THATCH_END } from "../src/setup";
@@ -499,5 +501,67 @@ describe("assembly and exit code", () => {
     const before = existsSync(join(base, "sentinel"));
     await collectDoctorFindings(deps());
     expect(existsSync(join(base, "sentinel"))).toBe(before);
+  });
+});
+
+describe("project store finding", () => {
+  /** git init + optional origin in the given dir. The doctor test env has no
+   *  git helpers of its own; detection only needs the repo and the remote. */
+  async function gitSetup(dir: string, origin: string | null) {
+    const { $ } = await import("bun");
+    await $`git init`.cwd(dir).quiet().nothrow();
+    if (origin) await $`git remote add origin ${origin}`.cwd(dir).quiet().nothrow();
+  }
+
+  test("a repo with an origin remote passes, naming the store", async () => {
+    await gitSetup(proj, "https://github.com/acme/widgets.git");
+    const f = byCheck(await commonFindings(deps()), "project store");
+    expect(f).toHaveLength(1);
+    expect(f[0]!.verdict).toBe("pass");
+    expect(f[0]!.detail).toContain(`project store "acme/widgets" resolved from the origin remote`);
+    // Raw path in the detail - the report collector owns ~-shortening.
+    expect(f[0]!.detail).toContain(proj);
+  });
+
+  test("a repo without a remote reports the directory-derived store as info", async () => {
+    await gitSetup(proj, null);
+    const f = byCheck(await commonFindings(deps()), "project store");
+    expect(f).toHaveLength(1);
+    expect(f[0]!.verdict).toBe("info");
+    expect(f[0]!.detail).toContain("could not read an owner/repo name from the origin remote");
+    expect(f[0]!.detail).toContain(`"${basename(proj)}"`);
+  });
+
+  test("a non-git directory reports the directory-derived fallback as info", async () => {
+    const f = byCheck(await commonFindings(deps()), "project store");
+    expect(f).toHaveLength(1);
+    expect(f[0]!.verdict).toBe("info");
+    expect(f[0]!.detail).toContain("could not derive a project name from git");
+  });
+
+  test("the read-only cache adapter leaves repo_paths rows untouched", async () => {
+    await gitSetup(proj, "https://github.com/acme/widgets.git");
+    const db = new ThatchDB(dbPath);
+    try {
+      // A stale row for the LIVE directory: a real resolution would overwrite
+      // it via recordRepoPath's cache.put; the doctor's no-op adapter must
+      // not, so the row the test planted survives verbatim.
+      const canonical = realpathSync(proj);
+      db.repoPathPut({ worktreePath: canonical, mainPath: canonical, repoSlug: "old/name" });
+      const f = byCheck(await commonFindings(deps({ db })), "project store");
+      expect(f[0]!.verdict).toBe("pass");
+      expect(db.repoPathGet(canonical)?.repoSlug).toBe("old/name");
+    } finally {
+      db.close();
+    }
+  });
+
+  test("stubs without repoPathGet skip cache recovery and stay green", async () => {
+    // The default deps() stub carries no repoPathGet: the finding still
+    // renders (proj is a plain dir -> directory-basename info), proving the
+    // absent-slice path needs no test churn.
+    const f = byCheck(await commonFindings(deps()), "project store");
+    expect(f[0]!.verdict).toBe("info");
+    expect(f[0]!.detail).toContain(`"${basename(proj)}"`);
   });
 });

@@ -44,13 +44,15 @@ from PATH, and the step-2 fall-through when the main checkout's basename is
 empty or literally "unknown"; a directory whose own basename is empty (a
 trailing-slash path) or literally "unknown" degrades to `unknown` instead.
 
-The resolution functions themselves never print. The MCP server -- both the
-standalone server and the Claude Code plugin's bundled server -- is the one
-visibility surface today: at startup it prints one `[thatch]`-prefixed
-stderr line whenever resolution lands anywhere but `remote`
+The resolution functions themselves never print. Two surfaces report
+fallbacks. The MCP server -- both the standalone server and the Claude
+Code plugin's bundled server -- prints one `[thatch]`-prefixed stderr line
+at startup whenever resolution lands anywhere but `remote`
 (`storeResolutionNotice` builds the unprefixed wording in src/git.ts;
 src/mcp.ts adds the prefix and prints it). The line repeats on every server
-start by design; there is no dedup state. The opencode plugin regime
+start by design; there is no dedup state. The doctor's `project store`
+check reports the same resolution on demand (see [doctor.md](doctor.md)).
+The opencode plugin regime
 (src/runtime.ts) deliberately stays silent: init-time console output inside
 the TUI is invisible or garbles the screen (src/debug.ts).
 
