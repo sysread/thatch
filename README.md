@@ -5,15 +5,14 @@
 <!-- DeepWiki badge is vendored (see git history for the experiment note). -->
 
 Persistent memory and working methods for AI coding agents, built for the
-experienced engineer. Thatch tunes itself to how you work: your
-architecture, your standards, your writing style, the things you keep
-correcting. Each session inherits what every session before it learned, so
-your agent starts with context instead of a blank slate. Local by
-default: no API keys, no accounts, and your data stays on your machine.
-The [Privacy](#privacy) section names the one exception. Thatch is an
-opencode v2 plugin (opencode is an open-source AI coding agent), and also
-runs on Claude Code, Cursor, and any other MCP harness (any agent host
-that supports the Model Context Protocol).
+experienced engineer. Thatch tunes itself to how you work: your architecture,
+your standards, your writing style, the things you keep correcting. Each
+session inherits what every session before it learned, so your agent starts
+with context instead of a blank slate. [Local by default](#privacy): no API
+keys, no accounts, and your data stays on your machine. Thatch is an opencode
+v2 plugin (opencode is an open-source AI coding agent), and also runs on Claude
+Code, Cursor, and any other MCP harness (any agent host that supports the Model
+Context Protocol).
 
 > Most AI coding tools are built to keep you out of the loop.
 
