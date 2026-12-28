@@ -130,7 +130,7 @@ stdenv.mkDerivation {
     # to the bun row: the package runs even on a machine with no node and
     # no bun on PATH.
     makeBinaryWrapper "$dest/bin/thatch" $out/bin/thatch \
-      --prefix PATH ${bun}/bin
+      --prefix PATH : ${bun}/bin
 
     runHook postInstall
   '';
