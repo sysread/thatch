@@ -294,6 +294,10 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
   // Stored POLICY state: the cooldown timestamp and the consecutive
   // failure counter. The one-time-note set below is presentation state.
   #cooldownUntil = 0;
+  /** The original failure's first line, set when the cooldown arms and
+   *  replayed by the row-2 fail-fast: a bare "in cooldown" error with the
+   *  cause swallowed is a diagnostic dead end. */
+  #cooldownCause: string | null = null;
   #failures = 0;
   #notedReasons = new Set<string>();
   // The knob-off branch's in-process model, constructed once.
@@ -362,9 +366,12 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
    *  and nothing contacts the supervisor inside the window. Each row picks
    *  its own duration: rows 4 and 5 always the short window; row 6
    *  escalates to the starvation window once the failure threshold is
-   *  reached. */
-  async #armCooldown(ms: number): Promise<void> {
+   *  reached. The cause string is the original failure; only its first
+   *  line is carried (multi-line error bodies do not belong in a one-line
+   *  degrade message). */
+  async #armCooldown(ms: number, cause: string): Promise<void> {
     this.#cooldownUntil = this.#now() + ms;
+    this.#cooldownCause = cause.split("\n", 1)[0]!;
     try {
       const supervisor = await import("./supervisor");
       supervisor.resetSpawnMemo(this.#socketPath);
@@ -379,12 +386,13 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
    *  cooldown - no counter increment (the counter counts embed-stage
    *  failures, D8's domain). */
   async #mismatch(daemonModel: string): Promise<EmbeddingUnavailableError> {
+    const detail = `the embed daemon serves "${daemonModel}", not "${this.name}" (model mismatch)`;
     this.#noteOnce(
       `mismatch-${daemonModel}`,
       `the embed daemon serves "${daemonModel}", not "${this.name}" (model mismatch); failing fast until it changes back`,
     );
-    await this.#armCooldown(this.#cooldownMs);
-    return new EmbeddingUnavailableError(`the embed daemon serves "${daemonModel}", not "${this.name}" (model mismatch)`);
+    await this.#armCooldown(this.#cooldownMs, detail);
+    return new EmbeddingUnavailableError(detail);
   }
 
   async #embed(kind: "query" | "passage", text: string): Promise<Float32Array> {
@@ -396,7 +404,12 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
     // Row 2: inside a cooldown, fail fast - no socket contact, so a
     // starved daemon receives no embed requests and can idle out.
     if (this.#now() < this.#cooldownUntil) {
-      throw new EmbeddingUnavailableError("the embed daemon is in cooldown after a failed embed");
+      const cause = this.#cooldownCause;
+      throw new EmbeddingUnavailableError(
+        cause
+          ? `the embed daemon is in cooldown after a failed embed (${cause})`
+          : "the embed daemon is in cooldown after a failed embed",
+      );
     }
 
     // Row 5 probe: connect + hello.
@@ -427,7 +440,7 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
           "spawn-failed",
           `the embed daemon could not be started (${message}); failing fast before the next re-probe`,
         );
-        await this.#armCooldown(this.#cooldownMs);
+        await this.#armCooldown(this.#cooldownMs, message);
         throw new EmbeddingUnavailableError(`the embed daemon could not be started (${message})`);
       }
       if (spawned === "running") {
@@ -452,7 +465,7 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
         "spawn-failed",
         `the embed daemon could not be started (${reProbeReason ?? probed.reason}); failing fast before the next re-probe`,
       );
-      await this.#armCooldown(this.#cooldownMs);
+      await this.#armCooldown(this.#cooldownMs, reProbeReason ?? probed.reason);
       throw new EmbeddingUnavailableError(`the embed daemon could not be started (${reProbeReason ?? probed.reason})`);
     }
 
@@ -504,7 +517,7 @@ export class RemoteEmbeddingModel implements EmbeddingModel {
           `the embed daemon kept failing (${this.#failureThreshold} consecutive failures); failing fast for ${Math.round(STARVATION_COOLDOWN_MS / 60_000)} minutes so it can idle out and be replaced`,
         );
       }
-      await this.#armCooldown(escalated ? STARVATION_COOLDOWN_MS : this.#cooldownMs);
+      await this.#armCooldown(escalated ? STARVATION_COOLDOWN_MS : this.#cooldownMs, message);
       throw new EmbeddingUnavailableError(`the embed failed (${cause}: ${message})`);
     }
   }

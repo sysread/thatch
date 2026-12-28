@@ -1,4 +1,6 @@
 import { describe, test, expect, beforeEach } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureDaemonRunning, _resetForTesting, resetSpawnMemo, type ProbeResult, type SupervisorDeps } from "../../src/embed-daemon/supervisor";
 import pkg from "../../package.json";
@@ -168,6 +170,89 @@ describe("default spawn command derivation (D1)", () => {
       // source entry and starts at the package root.
       expect(entry.endsWith(join("bin", "thatch.ts"))).toBe(true);
     });
+  });
+
+  test("the derivation never consults argv[1] (the serve-process shape)", async () => {
+    // In the serve-hosted plugin regime argv[1] is opencode's server
+    // entry, not thatch's bin; the derivation must ignore it and walk up
+    // from this module instead.
+    const original = process.argv[1];
+    process.argv[1] = "/opencode/serve/entry.ts";
+    try {
+      const deps = derivationDeps({ findBun: () => null });
+      await ensureDaemonRunning(deps);
+    } finally {
+      process.argv[1] = original;
+    }
+    expect(spawnCalls[0]![1]!.endsWith(join("bin", "thatch.ts"))).toBe(true);
+  });
+});
+
+describe("the daemon's spawn log (stderr capture)", () => {
+  test("the spawn receives the log path beside the socket", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "thatch-spawn-log-"));
+    const seen: Array<string | null> = [];
+    const { deps } = fakeDeps({
+      socketPath: join(dir, "cache", "embed.sock"),
+      spawn: (_cmd: string[], logPath: string | null) => {
+        seen.push(logPath);
+      },
+    });
+    await ensureDaemonRunning(deps);
+    expect(seen[0]).toBe(join(dir, "cache", "embed-daemon.log"));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("the default spawn captures the daemon's stderr in the log, creating the cache dir", async () => {
+    // The log path's dir is absent on purpose: a first-ever spawn cannot
+    // rely on the daemon having created it (the daemon mkdirs only before
+    // binding, after the spawn).
+    const dir = mkdtempSync(join(tmpdir(), "thatch-spawn-log-"));
+    const socketPath = join(dir, "cache", "embed.sock");
+    const logPath = join(dir, "cache", "embed-daemon.log");
+    // No injected spawn: the DEFAULT spawn's fs wiring is the subject.
+    const deps: SupervisorDeps = {
+      socketPath,
+      probe: async () => ({ ok: false, reason: "connect failed (ENOENT)" }),
+      spawnCommand: () => ["/bin/sh", "-c", "echo daemon-stdout; echo daemon-boom >&2"],
+      waitTimeoutMs: 50,
+      pollIntervalMs: 5,
+    };
+    await ensureDaemonRunning(deps);
+    // The detached child owns no exit signal; poll for its output.
+    let content = "";
+    for (let i = 0; i < 100; i++) {
+      content = readFileSync(logPath, "utf8");
+      if (content.includes("daemon-boom")) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(content).toContain("daemon-boom");
+    expect(content).toContain("daemon-stdout");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("the log is truncated at every spawn attempt", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "thatch-spawn-log-"));
+    const logPath = join(dir, "embed-daemon.log");
+    writeFileSync(logPath, "stale content from a previous spawn\n");
+    // No injected spawn: the DEFAULT spawn's truncation is the subject.
+    const deps: SupervisorDeps = {
+      socketPath: join(dir, "embed.sock"),
+      probe: async () => ({ ok: false, reason: "connect failed (ENOENT)" }),
+      spawnCommand: () => ["/bin/sh", "-c", "echo fresh-run"],
+      waitTimeoutMs: 50,
+      pollIntervalMs: 5,
+    };
+    await ensureDaemonRunning(deps);
+    let content = "";
+    for (let i = 0; i < 100; i++) {
+      content = readFileSync(logPath, "utf8");
+      if (content.includes("fresh-run")) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(content).toContain("fresh-run");
+    expect(content).not.toContain("stale content");
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

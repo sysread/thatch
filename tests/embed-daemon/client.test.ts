@@ -214,8 +214,11 @@ describe("RemoteEmbeddingModel", () => {
     expect(model.state).toBe("cooldown");
     expect(notes.join("\n")).toContain("could not be started");
     expect(spawns).toBe(1);
-    // Row 2 inside the window: fail fast, no spawn attempt.
-    await expect(model.queryEmbed("b")).rejects.toThrow(EmbeddingUnavailableError);
+    // Row 2 inside the window: fail fast, no spawn attempt, and the
+    // error names the original failure (the swallowed-cause dead end).
+    await expect(model.queryEmbed("b")).rejects.toThrow(
+      "the embed daemon is in cooldown after a failed embed (connect failed (ENOENT))",
+    );
     expect(spawns).toBe(1);
     // Expiry: row 5 re-probes and re-spawns (the memo was reset at arm time).
     now.value += 61_000;
@@ -262,6 +265,28 @@ describe("RemoteEmbeddingModel", () => {
     daemon.embedError = null;
     now.value += 61_000;
     expect([...await model.queryEmbed("d")]).toEqual([1, 2, 3]);
+  });
+
+  test("row 2's cooldown error carries the original failure's first line", async () => {
+    const daemon = new FakeDaemon();
+    const { model, now } = build({ daemon });
+    expect([...await model.queryEmbed("a")]).toEqual([1, 2, 3]);
+    // A multi-line daemon error: only its first line may ride the
+    // cooldown fail-fast.
+    daemon.embedError = "boom: model exploded\nsecond line of the body";
+    await expect(model.queryEmbed("b")).rejects.toThrow("boom: model exploded");
+    expect(model.state).toBe("cooldown");
+    await expect(model.queryEmbed("c")).rejects.toThrow(
+      "the embed daemon is in cooldown after a failed embed (boom: model exploded)",
+    );
+    // The error body's second line is suppressed, not replayed.
+    const caught = await model.queryEmbed("d").catch((err) => err);
+    expect(caught).toBeInstanceOf(EmbeddingUnavailableError);
+    expect((caught as Error).message).not.toContain("second line");
+    // A healed daemon clears the posture (the stale cause never resurfaces).
+    daemon.embedError = null;
+    now.value += 61_000;
+    expect([...await model.queryEmbed("e")]).toEqual([1, 2, 3]);
   });
 
   test("row 6 escalation: three failures across cooldown cycles arm the 30-minute starvation window", async () => {

@@ -392,6 +392,11 @@ loses the single-owner sqlite lock and exits 0 quietly.
 and if the daemon misbehaves, that switch is the escape hatch: embeds ride
 out daemon blips silently instead of failing fast.
 
+When a spawned daemon will not start, its own output lands in
+`embed-daemon.log` beside its socket (in the daemon's cache directory,
+`/tmp/thatch-<your-uid>/thatch-...` on unix). Each spawn attempt truncates
+the file, so it always holds the latest attempt's output.
+
 ## Environment variables
 
 Only a subset of the knobs is listed here. `config_get`'s `environment`

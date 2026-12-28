@@ -30,7 +30,7 @@
  * process across all test files.
  */
 import { existsSync } from "node:fs";
-import { accessSync, constants } from "node:fs";
+import { accessSync, closeSync, constants, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,8 +49,10 @@ export interface SupervisorDeps {
    *  bun running the shipped TS source from the package root, else the
    *  caller's own runtime with a package-rooted entry. */
   spawnCommand?: () => string[];
-  /** Performs the spawn. Default: detached, stdio ignored, env inherited. */
-  spawn?: (cmd: string[]) => void;
+  /** Performs the spawn. Default: detached, env inherited; the daemon's
+   *  own stdout+stderr land in a log file beside the socket (the second
+   *  argument), or are ignored when the log file cannot be opened. */
+  spawn?: (cmd: string[], logPath: string | null) => void;
   /** The connect probe (a hello handshake). Default: a real socket client. */
   probe?: () => Promise<ProbeResult>;
   /** How long to wait for the socket after spawning. */
@@ -134,11 +136,28 @@ function deriveSpawnCommand(deps: SupervisorDeps): string[] {
   return [process.execPath, process.argv[1] ?? "", "embed-daemon"];
 }
 
-function defaultSpawn(cmd: string[]): void {
+function defaultSpawn(cmd: string[], logPath: string | null): void {
+  // The daemon's own stdout+stderr (bind failures, model-load errors) land
+  // in a log file beside the socket, truncated at every spawn: stdio
+  // 'ignore' made a daemon that died at startup undiagnosable. The dir may
+  // not exist yet on a first-ever spawn (the daemon creates it only before
+  // binding), so the supervisor creates it too. An fs failure degrades to
+  // 'ignore' instead of blocking the spawn - the log is diagnostics, never
+  // a precondition.
+  let out: number | "ignore" = "ignore";
+  if (logPath) {
+    try {
+      mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+      out = openSync(logPath, "w");
+    } catch {
+      out = "ignore";
+    }
+  }
   const proc = nodeSpawn(cmd[0]!, cmd.slice(1), {
     detached: true,
-    stdio: "ignore",
+    stdio: ["ignore", out, out],
   });
+  if (typeof out === "number") closeSync(out);
   proc.unref();
 }
 
@@ -244,7 +263,9 @@ async function runOnce(deps: SupervisorDeps): Promise<SupervisorOutcome> {
   if ((await probe()).ok) return "running";
 
   const cmd = (deps.spawnCommand ?? (() => deriveSpawnCommand(deps)))();
-  (deps.spawn ?? defaultSpawn)(cmd);
+  // The daemon's log lives beside the socket (the daemon's cache dir);
+  // the default spawn truncates it on every attempt.
+  (deps.spawn ?? defaultSpawn)(cmd, join(dirname(deps.socketPath), "embed-daemon.log"));
 
   const waitTimeoutMs = deps.waitTimeoutMs ?? 2000;
   const pollIntervalMs = deps.pollIntervalMs ?? 50;
