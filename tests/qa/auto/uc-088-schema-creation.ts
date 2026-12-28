@@ -30,6 +30,8 @@ const EXPECTED_TABLES = [
   "locutus_edges",
   "locutus_provenance",
   "notify_journal",
+  "filed_reports",
+  "release_check_state",
 ];
 
 const useCase: UseCase = {

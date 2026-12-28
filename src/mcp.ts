@@ -21,6 +21,7 @@ import { createPluginLifecycle } from "./claude-plugin/lifecycle";
 import { maintainStableCliSymlink } from "./cli-bin";
 import { seedDefaultBehaviors } from "./seed-behaviors";
 import { writeVersionFile, removeVersionFile, startVersionChecker, stopVersionChecker, getVersionChecker, readModLiveness, readRegimeMarker, MOD_LIVENESS_STALE_MS, standaloneRegimeHost } from "./version-check";
+import { startReleaseReportCheck, stopReleaseReportCheck } from "./release-reports";
 import pkg from "../package.json";
 
 // ---------------------------------------------------------------------------
@@ -328,6 +329,7 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
     db,
     model,
     defaultStore: repo,
+    dbPath,
     extractionPayloadProvider,
     drainExtractionQueue,
     // Every notify_user delivery attempt from this server lands in the
@@ -512,6 +514,15 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
     startVersionChecker(dbPath);
   }
 
+  // The release-report loop (issue #35): runs in BOTH modes - unlike the
+  // version checker above, nothing here touches version/skew state (the
+  // reason bundled mode is excluded there), and skipping it here would
+  // leave Claude-plugin-only installs - the shape the doctor tool serves -
+  // with no release loop. The claim-then-notify dedup keeps the two
+  // processes (this server + the opencode plugin, when both run) from
+  // double-notifying.
+  startReleaseReportCheck(db);
+
   // The disabled-mod warning (bundled mode): RE-EVALUATED PER tools/call,
   // not once at startup. A stamp fresh at startup can go stale mid-life
   // (the disableAllHooks case the detector exists for), and a stale stamp
@@ -533,6 +544,7 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
     db,
     dbPath,
     stopVersionChecker,
+    stopReleaseReportCheck,
     // Bundled mode never wrote the version file - removing it here would
     // delete the STAMP a live standalone server owns (same shared path).
     removeVersionFile: mode === "standalone" ? removeVersionFile : () => {},
@@ -642,6 +654,7 @@ export function createMcpTeardown(deps: {
   db: { close(): void };
   dbPath: string;
   stopVersionChecker: () => void;
+  stopReleaseReportCheck?: () => void;
   removeVersionFile: (dbPath: string) => void;
 }): (reason: string) => Promise<void> {
   let inFlight: Promise<void> | undefined;
@@ -666,6 +679,11 @@ export function createMcpTeardown(deps: {
       deps.stopVersionChecker();
     } catch (err) {
       console.error(`[thatch] MCP version-checker stop failed: ${err}`);
+    }
+    try {
+      deps.stopReleaseReportCheck?.();
+    } catch (err) {
+      console.error(`[thatch] MCP release-check stop failed: ${err}`);
     }
     try {
       deps.removeVersionFile(deps.dbPath);

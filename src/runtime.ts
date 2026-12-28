@@ -38,6 +38,7 @@ import { maintainStableCliSymlink } from "./cli-bin";
 import { hygieneReport } from "./hygiene";
 import { seedDefaultBehaviors } from "./seed-behaviors";
 import { startVersionChecker, stopVersionChecker, getVersionChecker, readOnDiskVersion, compareSemver } from "./version-check";
+import { startReleaseReportCheck, stopReleaseReportCheck } from "./release-reports";
 import { WatcherRegistry, ghApiRun, ghAvailable, runWatchedCommand, watcherTarget, withCwdFallback, type Watcher, type WatcherEvent } from "./watchers";
 import { watcherNotificationNudge, watcherRearmNotice, watcherDeathNotice, chatNotificationNudge, chatEchoText } from "./prompts";
 import { ChatPoller, createWakeGate, EXTRACTION_CHILD_TITLE, hostedSessionIds, isDefaultSessionTitle, isMachinerySessionTitle, nowIso, unexpiredGraceRehosts } from "./chat";
@@ -419,6 +420,13 @@ export async function createRuntime(input: {
   // The on-disk version check (readOnDiskVersion) catches the case where
   // the user ran `npm update` but hasn't restarted opencode yet.
   startVersionChecker(dbPath);
+
+  // The release-report loop (issue #35): daily check that filed reports
+  // shipped. Both processes run it - unlike the version checker, whose
+  // bundled-mode exclusion above protects the skew story, nothing here
+  // writes version state, and the claim-then-notify dedup makes the two
+  // processes' races safe. Fire-and-forget; never blocks startup.
+  startReleaseReportCheck(db);
 
   // The running version, frozen at module load time. Compared against the
   // on-disk package.json version on each chat.message to detect post-upgrade
@@ -2119,6 +2127,7 @@ export async function createRuntime(input: {
   return {
     coreContext: buildCoreContext(db, model, repo, {
       openTabs: chatOpenTabsProvider(() => db.chatTabClosures()),
+      dbPath,
       extractionPayloadProvider: (targetID: string, fetcherID?: string): string | null => {
         // A fetcher identity turns the fetch into the delivery record: the
         // claimed entries stay accepted, and THAT fetcher's completion
@@ -3212,6 +3221,7 @@ export async function createRuntime(input: {
     dispose: async () => {
       disposed = true;
       stopVersionChecker();
+      stopReleaseReportCheck();
       if (strandSweepTimer) clearInterval(strandSweepTimer);
       watchers.dispose();
       chatPoller.dispose();

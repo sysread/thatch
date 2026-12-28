@@ -98,11 +98,26 @@ flag: an empty branch name is never a git ref.
 thatch hygiene                 # print the hygiene report
 thatch reminder [--json]       # print the session-start reminder
 thatch doctor                  # check environment setup for every host
+thatch doctor report           # the checks plus the environment fact sheet
+thatch notifications           # read the notification journal back
 ```
 
 `hygiene` prints the standalone hygiene report (duplicate candidates,
 stale entries, orphaned branch memories). See
 [hygiene.md](hygiene.md).
+
+`doctor report` is the paste-target version of the doctor's data: the
+same findings plus an environment fact sheet (version, OS and
+architecture, runtime, install shape, database path, the notifications
+config section, the `THATCH_*` knobs), with your home directory
+shortened to `~` everywhere. It is what the report-filing skills
+([report-filing.md](report-filing.md)) put in a filed report's
+ENVIRONMENT section, and it posts nothing anywhere by itself.
+
+`notifications` prints the notification journal - every delivery
+attempt (tool calls, alerts, the release loop's notices, and attempts
+silenced by `THATCH_NO_NOTIFY`), newest last. See
+[notifications.md](notifications.md).
 
 `reminder` prints the full session-start reminder including the
 hygiene report. The `--json` flag wraps the output as

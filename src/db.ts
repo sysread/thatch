@@ -719,6 +719,37 @@ export class ThatchDB {
       )
     `);
 
+    // The filed-report registry: one row per issue the user's agent filed
+    // through the report-filing skills (number/url/title are the tracker's
+    // PUBLIC fields - the registry never stores anything private, and it
+    // never leaves the machine). The release-check loop matches new
+    // releases against these rows. Upsert-ignored on number: a re-file or
+    // a retry after a partial run records nothing twice.
+    this.#db.run(`
+      CREATE TABLE IF NOT EXISTS filed_reports (
+        number    INTEGER PRIMARY KEY,
+        url       TEXT NOT NULL,
+        title     TEXT NOT NULL,
+        filed_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+      )
+    `);
+
+    // The release check's cursor (single row, id pinned to 1): the daily
+    // cap timestamp, the last release id seen, and the filed issues the
+    // user has already been notified about. Deliberately NOT runtime_state
+    // (the plugin's rehydration sweep deletes unknown-kind rows from dead
+    // pids, and the cursor must survive restarts) and NOT the tmp cache
+    // (reapers and divergent TMPDIR - the regime-marker comment's rule:
+    // durable state lives beside the DB).
+    this.#db.run(`
+      CREATE TABLE IF NOT EXISTS release_check_state (
+        id                    INTEGER PRIMARY KEY CHECK (id = 1),
+        checked_at            INTEGER NOT NULL DEFAULT 0,
+        last_seen_release_id  INTEGER NOT NULL DEFAULT 0,
+        notified_issue_ids    TEXT NOT NULL DEFAULT '[]'
+      )
+    `);
+
     this.#migrateColumns();
     this.#migrateEmptyBranchScope();
     this.#migrateChatNameCollation();
@@ -1538,6 +1569,120 @@ export class ThatchDB {
       message: r.message as string,
       outcome: r.outcome as NotifyJournalRow["outcome"],
     }));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Filed-report registry (the report-filing skills' local record)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Records a filed report. INSERT OR IGNORE on the issue number: a
+   * re-file or a retry after a partial run is a no-op, not an error.
+   * `filed_at` is the database's stamp, not the caller's.
+   */
+  recordFiledReport(report: { number: number; url: string; title: string }): void {
+    this.#db.run(
+      "INSERT OR IGNORE INTO filed_reports (number, url, title) VALUES (?, ?, ?)",
+      [report.number, report.url, report.title],
+    );
+  }
+
+  /** Every registered report, oldest first - the release check's match set. */
+  listFiledReports(): { number: number; url: string; title: string; filed_at: string }[] {
+    return (this.#db
+      .query("SELECT number, url, title, filed_at FROM filed_reports ORDER BY number ASC")
+      .all() as any[]).map((r) => ({
+      number: r.number as number,
+      url: r.url as string,
+      title: r.title as string,
+      filed_at: r.filed_at as string,
+    }));
+  }
+
+  /** The release check's cursor, or null before the first check runs.
+   *  ALSO returns null when the row's notified list is corrupt JSON - the
+   *  claim path then re-seeds from an empty list, so the one possible
+   *  failure mode is a single re-notification, never a wedged loop (the
+   *  upsert rewrites the row valid on the same call). Only
+   *  saveReleaseCheckState writes this row; corruption means an external
+   *  actor touched the DB. */
+  getReleaseCheckState(): { checkedAt: number; lastSeenReleaseId: number; notifiedIssueIds: number[] } | null {
+    const row = this.#db
+      .query("SELECT checked_at, last_seen_release_id, notified_issue_ids FROM release_check_state WHERE id = 1")
+      .get() as any;
+    if (!row) return null;
+    try {
+      return {
+        checkedAt: row.checked_at as number,
+        lastSeenReleaseId: row.last_seen_release_id as number,
+        notifiedIssueIds: JSON.parse(row.notified_issue_ids as string) as number[],
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The release check's one atomic operation: advance the cursor and claim
+   * the given issues' notifications in a single transaction. Returns the
+   * issues that were NOT already notified - the caller's fresh claims.
+   * Calling it with an empty issueIds list just advances the cursor
+   * (the seed and no-match paths) while preserving the ledger.
+   *
+   * Write-lock-first: BEGIN IMMEDIATE takes the write lock BEFORE the
+   * cursor read (the rememberEntry rule - bun's transaction() wrapper
+   * begins deferred, which would let a second racing process snapshot the
+   * read and then die on a snapshot conflict at write time, instead of
+   * reaching the clean claimed-elsewhere outcome). The opencode plugin and
+   * the standalone server run this against one DB; the rollback catch
+   * tolerates there being no transaction to roll back.
+   */
+  claimReleaseNotifications(update: { checkedAt: number; lastSeenReleaseId: number; issueIds: number[] }): number[] {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.#db
+        .query("SELECT last_seen_release_id, notified_issue_ids FROM release_check_state WHERE id = 1")
+        .get() as any;
+      let notified: number[] = [];
+      if (row) {
+        try {
+          notified = JSON.parse(row.notified_issue_ids as string) as number[];
+        } catch {
+          notified = []; // corrupt row: degrade to empty (see getReleaseCheckState)
+        }
+      }
+      const notifiedSet = new Set(notified);
+      const fresh = update.issueIds.filter((n) => !notifiedSet.has(n));
+      for (const n of fresh) notifiedSet.add(n);
+      this.#db.run(
+        `INSERT INTO release_check_state (id, checked_at, last_seen_release_id, notified_issue_ids)
+         VALUES (1, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET checked_at = excluded.checked_at, last_seen_release_id = excluded.last_seen_release_id, notified_issue_ids = excluded.notified_issue_ids`,
+        [update.checkedAt, Math.max(update.lastSeenReleaseId, row ? (row.last_seen_release_id as number) : 0), JSON.stringify([...notifiedSet])],
+      );
+      this.#db.exec("COMMIT");
+      return fresh;
+    } catch (err) {
+      try {
+        this.#db.exec("ROLLBACK");
+      } catch {
+        // No transaction to roll back - the BEGIN itself was the casualty.
+      }
+      throw err;
+    }
+  }
+
+  /** Overwrites the cursor outright. The release check's own paths go
+   *  through claimReleaseNotifications (the transactional merge); this
+   *  direct setter exists for fixtures and repairs. The single-row
+   *  constraint (id = 1) makes every write an upsert. */
+  saveReleaseCheckState(state: { checkedAt: number; lastSeenReleaseId: number; notifiedIssueIds: number[] }): void {
+    this.#db.run(
+      `INSERT INTO release_check_state (id, checked_at, last_seen_release_id, notified_issue_ids)
+       VALUES (1, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET checked_at = excluded.checked_at, last_seen_release_id = excluded.last_seen_release_id, notified_issue_ids = excluded.notified_issue_ids`,
+      [state.checkedAt, state.lastSeenReleaseId, JSON.stringify(state.notifiedIssueIds)],
+    );
   }
 
   // ---------------------------------------------------------------------------

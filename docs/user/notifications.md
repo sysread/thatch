@@ -86,8 +86,9 @@ your terminal app has notification permission.
 
 ## The notification journal
 
-Every delivery attempt -- the `notify_user` tool, the automatic alerts, and
-attempts silenced by `THATCH_NO_NOTIFY` -- is recorded in a journal inside
+Every delivery attempt -- the `notify_user` tool, the automatic alerts, the
+release loop's "your report shipped" notices, and attempts silenced by
+`THATCH_NO_NOTIFY` -- is recorded in a journal inside
 thatch's database. The journal exists because a desktop banner is write-only:
 its text cannot be selected or copied, and it disappears. The journal's text
 stays.

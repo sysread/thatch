@@ -25,6 +25,7 @@ This README is the overview. Each feature has its own guide:
 - [deduplication.md](deduplication.md): duplicate detection and resolution
 - [commands.md](commands.md): `/thatch/*` slash commands (on-demand actions and wrap-ups)
 - [skills.md](skills.md): structured workflow skills
+- [report-filing.md](report-filing.md): file a thatch bug report or feature request through your agent (with the release-notification loop)
 - [code-review.md](code-review.md): multi-agent code review pipeline
 - [setup.md](setup.md): installation and configuration
 - [doctor.md](doctor.md): environment diagnostics (`thatch doctor`)
@@ -216,6 +217,8 @@ Stores are created automatically. No setup required.
 | Tool | What it does |
 |------|-------------|
 | `thatch_notify_user` | Notify the user out-of-band: desktop banner and/or spoken voice. Use for long-running outcomes worth interrupting for (CI results, deploys, watcher events). A `tone` argument adds the announcement prefix ("Amaze! Amaze!" / "Sad sad sad"); the spoken line is a few words, hard-capped at 140 characters. macOS and Linux. |
+| `thatch_doctor` | Run the full environment diagnostics and return the fact sheet as JSON: every doctor finding, plus environment facts (thatch version, OS and architecture, JS runtime, install shape, database path), the notifications config section, and the `THATCH_*` environment knobs. Read-only; posts nothing anywhere; home paths arrive shortened to `~`. The ENVIRONMENT header the report-filing skills use. |
+| `thatch_record_filed_report` | Record a report just filed to the sysread/thatch tracker (through the report-filing skills), so a later release that ships it notifies the user locally. Pass the issue number and URL, and the title exactly as filed. |
 
 See [notifications.md](notifications.md) for the full behavior and
 configuration. Every delivery attempt is journaled;

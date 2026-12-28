@@ -72,6 +72,7 @@ execution directly via bun assertions. These are fast and run in parallel.
 | UC-147 | notification-journal | notify journal rows record every delivery attempt and outcome |
 | UC-148 | prediction-find-duplicates | `prediction_find_duplicates` enumerates pending pairs with ids; hygiene line names ids inline under the cap |
 | UC-149 | memory-tombstone-scope | deletion guards govern creation only: overwrite onto a live row passes, guards stand until the CLI clear |
+| UC-171 | doctor-report | `thatch doctor report`: findings + the environment fact sheet, ~-shortened everywhere, allowlisted config projection; bare doctor unchanged; unknown child gets the help page |
 | UC-150 | watcher-persistence-matrix | a watch survives reload, restart resume, and a worktree re-home; the strand sweep reclaims gone sessions' rows |
 | UC-151 | embed-daemon-share-fallback | two MCP servers on one DB+model share one daemon (hello pid); daemon death degrades the boot-spawner cleanly while a fresh-memo prober recovers in-request; the cooldown expiry heals without a restart |
 | UC-155 | coordinate-command | the /thatch/coordinate command + thatch-coordinate skill pair: registration, thin-couch command rendering, MCP prompt parity, and the lifecycle's load-bearing markers (opener, precedence ladder, cross-reference) |

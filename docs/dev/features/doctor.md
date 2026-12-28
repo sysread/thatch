@@ -94,6 +94,22 @@ even with claude uninstalled, because any session whose cwd is under
 
 ## Interactions with other features
 
+- The report collector
+  ([report-filing.md](report-filing.md)): `collectDoctorReport`
+  (src/doctor.ts) wraps `collectDoctorFindings` and adds the environment
+  fact sheet - install shape (its own `DoctorInstallShape` type,
+  classified from the module's own location against the
+  cache-layout markers cli-bin.ts documents, plus node's `/lib/node_modules/`
+  prefix convention for the global/local split), the knob table (renderEnvKnobs over
+  the reporting process's env), and the allowlisted config projection
+  (the notifications section via the same render function config_get
+  uses). It is the engine behind `thatch doctor report` and the
+  `thatch_doctor` tool. The collector owns the ~-shortening: the doctor
+  tool returns collector output as JSON, so a path that survived the
+  collector would reach the tool surface raw. Bare `thatch doctor`
+  (the classic check) keeps absolute paths - it is local debugging
+  output, not a paste artifact.
+
 - Setup ([setup.md](setup.md)): the doctor's claude section reuses the
   setup resolvers (`claudeConfigDir`, `cursorConfigDir`, `checkSetup`
   with the forced-host argument), the mixed-source guard's file

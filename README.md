@@ -228,17 +228,19 @@ Protocol - the same memory, skills, and slash commands on every host
 Skills cover memory workflows, code review that runs several specialist
 reviewers and merges their findings, plan refinement that audits a plan's
 evidence and internal consistency, bug-report intake (triage, source
-verification, routing), walkthroughs of features and changes, knowledge
-export (everything the system knows about a topic, compiled into one file
-for handoff), and drafting tasks. Slash commands handle on-demand
-actions: coordinating other sessions, cleaning up the memory store,
-reviewing your own or another author's work, and pre-exit or
-pre-compaction checklists. Most slash commands install on opencode and
+verification, routing), filing bug reports and feature requests about
+thatch itself (privacy-allowlisted, consent-gated, with a local
+notification when a release ships your report), walkthroughs of features
+and changes, knowledge export (everything the system knows about a topic,
+compiled into one file for handoff), and drafting tasks. Slash commands
+handle on-demand actions: coordinating other sessions, cleaning up the
+memory store, reviewing your own or another author's work, and pre-exit
+or pre-compaction checklists. Most slash commands install on opencode and
 Claude Code; Cursor surfaces them as MCP prompts (`/thatch/extract` and
 `/thatch/whois` are opencode-only). `thatch doctor` checks every host's
-install in
-one read-only sweep and prints a verdict plus a fix line for anything
-that needs action.
+install in one read-only sweep and prints a verdict plus a fix line for
+anything that needs action; `thatch doctor report` adds the environment
+fact sheet a report needs.
 
 ## Privacy
 

@@ -11,8 +11,8 @@ setupToolDefsHarness();
 
 describe("TOOL_DEFS", () => {
   test("exports the full tool catalog", () => {
-    // 46 shared + session_tab_open (main) + the four plugin-regime tools.
-    expect(TOOL_DEFS.length).toBe(51);
+    // 48 shared + session_tab_open (main) + the four plugin-regime tools.
+    expect(TOOL_DEFS.length).toBe(53);
     const names = TOOL_DEFS.map((t) => t.name);
     expect(names).toEqual([
       "memory_remember",
@@ -46,6 +46,8 @@ describe("TOOL_DEFS", () => {
       "config_get",
       "config_set",
       "notify_user",
+      "record_filed_report",
+      "doctor",
       "get_session_info",
       "exit",
       "compact",

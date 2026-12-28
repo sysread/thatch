@@ -23,6 +23,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import pkg from "../package.json";
 import { compareSemver, readRegimeMarker, readModLiveness, MOD_LIVENESS_STALE_MS, npmCachePath } from "./version-check";
 import { spawnSync, which } from "./runtime-ops";
@@ -41,6 +42,8 @@ import {
   hasThatchInstructionsBlock,
 } from "./setup";
 import { CHAT_STALE_MS, humanAge } from "./chat";
+import { loadConfig, renderNotificationSection } from "./config";
+import { renderEnvKnobs } from "./env-knobs";
 
 export type DoctorVerdict = "pass" | "warn" | "fail" | "info";
 export type DoctorSection = "common" | "opencode" | "claude" | "cursor";
@@ -962,4 +965,140 @@ export async function collectDoctorFindings(deps: DoctorDeps): Promise<DoctorFin
  *  so `thatch doctor && ...` gates on real breakage only. */
 export function doctorExitCode(findings: DoctorFinding[]): number {
   return findings.some((f) => f.verdict === "fail") ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Doctor report: the full fact sheet behind `thatch doctor report` and the
+// doctor tool. Where the checks above answer "is the install healthy", the
+// report answers "describe this install" - the paste-target artifact the
+// report-filing skills put in a report's ENVIRONMENT section, so privacy is
+// built in: only allowlisted config sections render, and the user's home
+// directory is shortened to ~ in every string the collector returns.
+// ---------------------------------------------------------------------------
+
+/** How the running thatch was installed. Extends the UpdateInstall
+ *  vocabulary (src/prompts.ts) with the shapes the fact sheet needs but the
+ *  update remedy does not (claude-plugin, nix, dev-checkout); the two types
+ *  stay separate so widening this one cannot leak a shape into the npm
+ *  update advice. */
+export type DoctorInstallShape =
+  | "opencode-plugin"
+  | "claude-plugin"
+  | "npm-global"
+  | "npm-local"
+  | "nix"
+  | "dev-checkout"
+  | "npm-unknown";
+
+export interface DoctorReportEnv {
+  /** The running package's version (package.json beside the module). */
+  thatchVersion: string;
+  os: string;
+  arch: string;
+  /** "bun X" or "node Y" - the runtime executing the report. */
+  runtime: string;
+  installShape: DoctorInstallShape;
+  /** The DB path, home-shortened like every other path in the report. */
+  dbPath: string;
+  /** The project directory the project-scoped checks evaluated against -
+   *  the MCP server's spawn cwd can differ from the user's actual
+   *  project, and a "not detected" line needs this to be attributable. */
+  projectDir: string;
+}
+
+export interface DoctorReport {
+  findings: DoctorFinding[];
+  env: DoctorReportEnv;
+  /** The THATCH_* knob table (the presentation-only "environment" section),
+   *  rendered from the reporting process's env - knobs are read at call
+   *  time, so the values reflect THIS process's environment. */
+  knobs: string;
+  /** The allowlisted config projection: the notifications section only (v1
+   *  allowlist), rendered by the same function config_get uses. Section
+   *  values outside the allowlist never appear; the `file:` footer is a
+   *  path and is deliberately absent. */
+  config: string;
+  /** Which process environment the values reflect - the doctor tool sees
+   *  the host session's env, the CLI sees the user's shell, and for a
+   *  "notifications don't work" report the difference IS the diagnosis. */
+  provenance: string;
+}
+
+export interface DoctorReportDeps extends DoctorDeps {
+  /** The env the knobs render from; defaults to process.env. Injectable
+   *  so tests stay deterministic. */
+  env?: Record<string, string | undefined>;
+  /** The install shape; defaults to detecting it from this module's own
+   *  URL. Injectable for tests. */
+  installShape?: DoctorInstallShape;
+  /** "bun X" / "node Y"; defaults from process.versions. */
+  runtime?: string;
+  /** Provenance label for the env values; defaults to the CLI surface. */
+  surface?: string;
+  /** The module URL the shape is detected from; defaults to this module
+   *  (the running dist or source tree). Injectable for tests. */
+  moduleUrl?: string;
+}
+
+/** Replaces the user's home directory with "~" everywhere in report text.
+ *  The match is anchored: home must be followed by "/" or end the string,
+ *  so a sibling directory that merely shares the prefix ("/home/jeff.ober2")
+ *  is never shortened to "~2". Regex (not split/join) so the anchor is a
+ *  look-ahead; the home is regex-escaped first. */
+export function shortenHome(text: string, home: string): string {
+  if (!home || home === "/") return text;
+  const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`${escaped}(?=/|$)`, "g"), "~");
+}
+
+/** Classifies the install shape from the module's own location. The markers
+ *  mirror the layouts cli-bin.ts documents for the launcher search; the
+ *  npm-global/npm-local split is node's prefix convention (global installs
+ *  live under <prefix>/lib/node_modules). Source-tree runs (bun executing
+ *  the .ts directly) read as dev-checkout. */
+export function detectInstallShape(moduleUrl: string, env: Record<string, string | undefined> = process.env): DoctorInstallShape {
+  const p = moduleUrl.startsWith("file://") ? fileURLToPath(moduleUrl) : moduleUrl;
+  if (p.includes("/nix/store/")) return "nix";
+  if (/\/opencode\/(npm|packages)\//.test(p)) return "opencode-plugin";
+  const claudeCache = join(env.CLAUDE_CONFIG_DIR ?? join(env.HOME ?? "", ".claude"), "plugins", "cache");
+  if (p.includes(claudeCache)) return "claude-plugin";
+  if (p.includes("/node_modules/@jeffober/thatch/")) return p.includes("/lib/node_modules/") ? "npm-global" : "npm-local";
+  if (p.endsWith(".ts") || p.includes("/src/")) return "dev-checkout";
+  return "npm-unknown";
+}
+
+/** Runs the checks, then assembles the fact sheet. Shortening happens HERE,
+ *  not in the renderers: the doctor tool returns collector output as JSON,
+ *  so a path that survives the collector reaches the tool surface raw. */
+export async function collectDoctorReport(deps: DoctorReportDeps): Promise<DoctorReport> {
+  const env = deps.env ?? process.env;
+  const home = deps.home;
+  const shorten = (s: string) => shortenHome(s, home);
+
+  const findings = (await collectDoctorFindings(deps)).map((f) => ({ ...f, detail: shorten(f.detail), ...(f.fix ? { fix: shorten(f.fix) } : {}) }));
+
+  const runtime =
+    deps.runtime ?? (process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.versions.node ?? ""}`);
+  const installShape = deps.installShape ?? detectInstallShape(deps.moduleUrl ?? import.meta.url, env);
+
+  const loaded = loadConfig(deps.dbPath);
+  const configLines: string[] = [];
+  if (loaded.warning) configLines.push(`[warning] ${loaded.warning}`, "");
+  configLines.push(renderNotificationSection(loaded.config.notifications));
+
+  return {
+    findings,
+    env: {
+      thatchVersion: pkg.version,
+      os: process.platform,
+      arch: process.arch,
+      runtime,
+      installShape,
+      dbPath: shorten(deps.dbPath),
+      projectDir: shorten(deps.projectDir),
+    },
+    knobs: shorten(renderEnvKnobs(env)),
+    config: shorten(configLines.join("\n")),
+    provenance: deps.surface ?? "thatch CLI (shell environment)",
+  };
 }

@@ -78,8 +78,10 @@ export function claudeVersionOutput(): string | null {
 /** The thatch DB path, resolved the same way bin/thatch and the MCP server
  *  do (THATCH_DB_PATH override, else under the config home). The regime
  *  marker is BESIDE the db (dirname) - deliberately not version-check's
- *  tmp cacheDir (a reboot must not erase the regime story). */
-function thatchDbPath(homeDir: string): string {
+ *  tmp cacheDir (a reboot must not erase the regime story). Exported for
+ *  the doctor tool, whose CoreContext carries no dbPath (only the CLI
+ *  dispatcher opens the db and passes one down). */
+export function thatchDbPath(homeDir: string): string {
   return process.env.THATCH_DB_PATH ?? join(process.env.XDG_CONFIG_HOME ?? join(homeDir, ".config"), "thatch", "thatch.db");
 }
 

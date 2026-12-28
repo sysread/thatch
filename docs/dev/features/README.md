@@ -33,6 +33,7 @@ system, see [../skills.md](../skills.md). For non-obvious invariants, see
 | [notifications.md](notifications.md) | Out-of-band notification (banner + voice) and the user config file |
 | [setup.md](setup.md) | Setup system (markers, checkSetup, auto-refresh, binary resolution) |
 | [doctor.md](doctor.md) | Environment diagnostics (the read-only doctor command and its check engine) |
+| [report-filing.md](report-filing.md) | Report filing and the release loop (the two filing skills, the registry, the daily release check) |
 | [cli.md](cli.md) | CLI (subcommands, environment variables) |
 | [database.md](database.md) | Database (schema, migrations, WAL) |
 | [qa-system.md](qa-system.md) | QA system (automatable vs live, mise tasks) |

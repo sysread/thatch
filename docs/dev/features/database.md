@@ -23,6 +23,13 @@ The tables fall into these groups:
 
 The prediction and behavior engines share the same four-table shape (matchers, items, edges, provenance) with different table names. They are separate because the semantics differ: predictions model what the user wants; behaviors model what the LLM should do.
 
+The report-filing feature adds two single-purpose tables
+([report-filing.md](report-filing.md)): `filed_reports` (one row per
+issue the user's agent filed - the tracker's public fields only) and
+`release_check_state` (the release loop's cursor: the daily-cap stamp,
+the last release id seen, and the issues already notified about; a
+single row, id pinned to 1).
+
 ## Memory tables
 
 ### stores

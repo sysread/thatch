@@ -79,6 +79,7 @@ describe("plugin entry", () => {
       "thatch_config_get",
       "thatch_config_set",
       "thatch_dedup_mark_checked",
+      "thatch_doctor",
       "thatch_exit",
       "thatch_extraction_done",
       "thatch_find_duplicates",
@@ -100,6 +101,7 @@ describe("plugin entry", () => {
       "thatch_prediction_mark_checked",
       "thatch_prediction_query",
       "thatch_prediction_update",
+      "thatch_record_filed_report",
       "thatch_session_get",
       "thatch_session_search",
       // opencode-only: the session-tab bridge rides host surfaces MCP lacks.

@@ -92,6 +92,8 @@ function loadSharedSkills(): SkillDef[] {
     "thatch-clear-writing",
     "thatch-editorial",
     "thatch-coordinate",
+    "thatch-report-thatch-bug",
+    "thatch-request-thatch-feature",
   ];
   return names.map((name) => ({ name, content: loadSkillFile(name) }));
 }

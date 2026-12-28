@@ -37,6 +37,37 @@ claude
 The exit code is 0 when no check failed and 1 when any check failed
 (warnings do not affect it), so scripts can gate on real breakage.
 
+## The report: `thatch doctor report`
+
+```bash
+thatch doctor report
+```
+
+The same checks, plus the environment fact sheet: thatch version, OS and
+architecture, the JS runtime, the install shape (npm global or local,
+opencode plugin cache, Claude plugin cache, nix, a dev checkout, or
+unknown), the database
+path, the notifications config section, and every `THATCH_*` environment
+knob with its call-time value.
+
+The fact sheet is built for pasting into a report about thatch - the
+report-filing skills put it in a filed issue's ENVIRONMENT section:
+
+- Your home directory is shortened to `~` in every path the report
+  prints, findings included.
+- Only allowlisted config sections render (notifications; the knob
+  table). Nothing else from your config can appear.
+- A provenance line says which process environment the values reflect.
+  For THIS command the answer is always your shell; the distinction
+  matters when an agent builds the sheet with the `thatch_doctor` tool
+  instead - the tool sees the host session's environment, and the
+  difference can be the diagnosis (a knob set in one and not the other).
+
+The report is read-only like the doctor, and it posts nothing anywhere
+by itself. The `thatch_doctor` tool gives agent sessions the same data
+as JSON on every host - including hosts where the `thatch` CLI is not
+on your PATH.
+
 ## What it checks
 
 **Common**: the database answers a query; the installed thatch version

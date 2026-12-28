@@ -194,6 +194,7 @@ Tools: thatch_memory_remember, thatch_memory_recall, thatch_memory_list,
         thatch_behavior_delete, thatch_locutus_update, thatch_locutus_list,
         thatch_locutus_delete, thatch_locutus_query, thatch_config_get,
         thatch_config_set,
+        thatch_doctor, thatch_record_filed_report,
         thatch_notify_user, thatch_get_session_info,
         thatch_session_search, thatch_session_get,
         thatch_watch_create, thatch_watch_branch_create,
@@ -267,6 +268,8 @@ workflows. The host auto-discovers them, but reach for them proactively:
 - \`thatch-pr-description\` - draft a PR description with SYNOPSIS / PURPOSE / DESCRIPTION / WALK-THROUGH / NOTES, using bold and italic emphasis on the phrases that carry the meaning. Runs a thatch-editorial cold read on the finished body before submitting.
 - \`thatch-ticket-description\` - draft a ticket, issue, or work item (Linear or Jira) with clear sections and bold/italic emphasis for scanning. Runs a thatch-editorial cold read on the finished ticket before filing.
 - \`thatch-bug-intake\` - coordinate incoming bug reports: triage, verify each claim against the source, route to a filed issue or a coordinated fix, close the loop with the reporter.
+- \`thatch-report-thatch-bug\` - file a bug report about the thatch plugin itself to sysread/thatch: verify against the installed version, draft from the privacy allowlist, get the user's consent to the exact text, file with gh, record it for the release-notification loop. NEVER for other software.
+- \`thatch-request-thatch-feature\` - file a feature request about the thatch plugin itself to sysread/thatch: document the unmet need (no implementation plan, no acceptance criteria), verify the gap, draft from the privacy allowlist, get the user's consent, file with gh, record it for the release-notification loop. NEVER for other software.
 - \`thatch-coordinate\` - coordinate a mission as a working coordinator session: survey the project, break the mission brief into units, present the breakdown, dispatch and supervise delegate sessions, and land the work by the convention the project itself defines.
 - \`thatch-split-overlarge-pr\` - split already-completed work from an overlarge PR into human-reviewable, release-safe PRs targeting main.
 - \`thatch-review-response\` - respond to code review on the user's own PR. Triage findings, fix bugs one by one, reply on each thread, then post a top-level summary comment.
@@ -725,7 +728,7 @@ wake-up delivery is opencode-only, so check chat_status or your inbox each turn.
 
 Thatch provides persistent memory across ${host} sessions. Use it to persist
 knowledge so future sessions can build on what you've already learned.
-Tools are prefixed in ${host}: ${["memory_remember", "memory_recall", "memory_list", "memory_show", "memory_forget", "store_list", "find_duplicates", "dedup_mark_checked", "extraction_done", "get_extraction_payload", "prediction_query", "prediction_update", "prediction_list", "prediction_delete", "prediction_mark_checked", "prediction_find_duplicates", "behavior_codify", "behavior_feedback", "behavior_list", "behavior_delete", "locutus_update", "locutus_list", "locutus_delete", "locutus_query", "config_get", "config_set", "notify_user", "chat_register", "chat_list", "chat_send", "chat_read", "chat_unregister", "chat_broadcast", "chat_status"].map((n) => `\`${toolNamer(n)}\``).join(",\n")}. Bare names
+Tools are prefixed in ${host}: ${["memory_remember", "memory_recall", "memory_list", "memory_show", "memory_forget", "store_list", "find_duplicates", "dedup_mark_checked", "extraction_done", "get_extraction_payload", "prediction_query", "prediction_update", "prediction_list", "prediction_delete", "prediction_mark_checked", "prediction_find_duplicates", "behavior_codify", "behavior_feedback", "behavior_list", "behavior_delete", "locutus_update", "locutus_list", "locutus_delete", "locutus_query", "config_get", "config_set", "doctor", "record_filed_report", "notify_user", "chat_register", "chat_list", "chat_send", "chat_read", "chat_unregister", "chat_broadcast", "chat_status"].map((n) => `\`${toolNamer(n)}\``).join(",\n")}. Bare names
 used below for readability. ${availabilitySection}
 Argument shapes (one JSON object argument, never a bare positional string):
 - \`memory_remember\` with \`{"content": "..."}\` - content carries the information; label is optional (derived from the content's first heading or line)
@@ -786,6 +789,8 @@ workflows. The host auto-discovers them, but reach for them proactively:
 - \`thatch-pr-description\` - draft a PR description with SYNOPSIS / PURPOSE / DESCRIPTION / WALK-THROUGH / NOTES, using bold and italic emphasis on the phrases that carry the meaning. Runs a thatch-editorial cold read on the finished body before submitting.
 - \`thatch-ticket-description\` - draft a ticket, issue, or work item (Linear or Jira) with clear sections and bold/italic emphasis for scanning. Runs a thatch-editorial cold read on the finished ticket before filing.
 - \`thatch-bug-intake\` - coordinate incoming bug reports: triage, verify each claim against the source, route to a filed issue or a coordinated fix, close the loop with the reporter.
+- \`thatch-report-thatch-bug\` - file a bug report about the thatch plugin itself to sysread/thatch: verify against the installed version, draft from the privacy allowlist, get the user's consent to the exact text, file with gh, record it for the release-notification loop. NEVER for other software.
+- \`thatch-request-thatch-feature\` - file a feature request about the thatch plugin itself to sysread/thatch: document the unmet need (no implementation plan, no acceptance criteria), verify the gap, draft from the privacy allowlist, get the user's consent, file with gh, record it for the release-notification loop. NEVER for other software.
 - \`thatch-coordinate\` - coordinate a mission as a working coordinator session: survey the project, break the mission brief into units, present the breakdown, dispatch and supervise delegate sessions, and land the work by the convention the project itself defines.
 - \`thatch-split-overlarge-pr\` - split already-completed work from an overlarge PR into human-reviewable, release-safe PRs targeting main.
 - \`thatch-review-response\` - respond to code review on the user's own PR. Triage findings, fix bugs one by one, reply on each thread, then post a top-level summary comment.

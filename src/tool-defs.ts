@@ -31,6 +31,9 @@ import {
   type ConfigSection,
 } from "./config";
 import { renderEnvKnobs } from "./env-knobs";
+import { collectDoctorReport } from "./doctor";
+import { thatchDbPath } from "./setup";
+import { homedir } from "node:os";
 import { sendNotification, defaultSpawner, DEFAULT_VOICE, SPOKEN_LINE_MAX, TONE_PREFIXES, type NotifyChannel, type NotifyJournalEntry, type NotifyJournalWriter, type NotifyTone, type Spawner } from "./notify";
 import { predictionVerb, locutusVerb, formatWhenLine, disclosureLine, chatInboxFrame } from "./prompts";
 import { resolveOpencodeDbPath, SessionDB, SessionSchemaError, partToTimelineEntry, partToFullJson, messageToFullJson } from "./session-db";
@@ -205,6 +208,12 @@ export interface CoreContext {
   db: ThatchDB;
   model: EmbeddingModel;
   defaultStore: string;
+  /** The DB path THIS context's db was opened at - the same derivation
+   *  both constructors run. The doctor tool reports against it; a tool
+   *  re-deriving from env could hash a different tmp dir (a trailing
+   *  slash in XDG_CONFIG_HOME changes the cache key) and probe a daemon
+   *  socket the running server knows nothing about. */
+  dbPath?: string;
   /** Fetches a session's extraction payload for a fetcher. Returns the
    *  serialized JSON payload (same shape as buildExtractionPayload), or
    *  null when no interactions are queued. With a fetcherID, the fetch is
@@ -2603,6 +2612,64 @@ const notifyUserDef: ToolDef = {
 
 
 /**
+ * The registry writer for the report-filing skills: records a filed report
+ * (the tracker's own public fields - number, URL, public title) so the
+ * release-report loop can match later releases against it. Nothing private
+ * is accepted, let alone stored; the registry never leaves the machine.
+ */
+const recordFiledReportDef: ToolDef = {
+  name: "record_filed_report",
+  description:
+    "Record a report you just FILED to the sysread/thatch tracker (through " +
+    "thatch-report-thatch-bug or thatch-request-thatch-feature), so a later " +
+    "release that ships it can notify the user locally. Pass the issue " +
+    "number (it parses from the URL gh printed) and the URL, plus the title " +
+    "exactly as filed. Re-recording the same number is a no-op.",
+  args: {
+    number: z.number().int().positive().describe("The filed issue's number."),
+    url: z.string().url().describe("The filed issue's URL (gh prints it on create)."),
+    title: z.string().min(1).describe("The title exactly as filed."),
+  },
+  async execute(args, ctx) {
+    ctx.db.recordFiledReport({ number: args.number as number, url: args.url as string, title: args.title as string });
+    return `Recorded report #${args.number}. The user will be notified locally when a later thatch release ships it.`;
+  },
+};
+
+/**
+ * The doctor tool: the full fact sheet (findings + environment) as JSON.
+ * Shared across hosts - it needs no host session context, so MCP hosts get
+ * it too. The ENVIRONMENT header the report-filing skills paste, and the
+ * first check when something about the thatch install looks broken.
+ */
+const doctorDef: ToolDef = {
+  name: "doctor",
+  description:
+    "Run thatch's read-only environment diagnostics and return the fact sheet as JSON: " +
+    "every doctor finding (pass/warn/fail/info per check), plus environment facts " +
+    "(thatch version, OS and architecture, JS runtime, install shape, database path), " +
+    "the notifications config section, and the THATCH_* environment knobs. " +
+    "Nothing is posted anywhere. Use it as the ENVIRONMENT header the report-filing " +
+    "skills (thatch-report-thatch-bug / thatch-request-thatch-feature) put in a filed " +
+    "report, and whenever something about the thatch install looks broken. " +
+    "Costs real work: it spawns version probes and may load the embedding daemon's model. " +
+    "Home-directory paths arrive shortened to ~. Values reflect THIS host session's " +
+    "process environment, which can differ from the user's shell (that difference " +
+    "can be the diagnosis).",
+  args: {},
+  async execute(_args, ctx) {
+    const report = await collectDoctorReport({
+      db: ctx.db,
+      dbPath: ctx.dbPath ?? thatchDbPath(process.env.HOME ?? homedir()),
+      projectDir: ctx.projectDir ?? process.cwd(),
+      home: process.env.HOME ?? homedir(),
+      surface: "thatch_doctor tool (host session environment)",
+    });
+    return JSON.stringify(report, null, 2);
+  },
+};
+
+/**
  * Reports the calling session's identity. opencode does not surface its
  * session ID to the model, so the model cannot learn it any other way -
  * for session archaeology against opencode.db (the extraction tools no
@@ -4260,6 +4327,8 @@ export const TOOL_DEFS: ToolDef[] = [
   configGetDef,
   configSetDef,
   notifyUserDef,
+  recordFiledReportDef,
+  doctorDef,
   getSessionInfoDef,
   exitDef,
   compactDef,
@@ -4293,6 +4362,7 @@ export interface CoreContextExtensions {
   pluginChatWake?: CoreContext["pluginChatWake"];
   watcherRegistry?: WatcherRegistry;
   projectDir?: string;
+  dbPath?: string;
   openTabs?: CoreContext["openTabs"];
   wrapUpGreenlight?: CoreContext["wrapUpGreenlight"];
   wrapUpCompactGreenlight?: CoreContext["wrapUpCompactGreenlight"];
@@ -4319,6 +4389,7 @@ export function buildCoreContext(
     db,
     model,
     defaultStore,
+    dbPath: extensions?.dbPath,
     extractionPayloadProvider: extensions?.extractionPayloadProvider,
     drainExtractionQueue: extensions?.drainExtractionQueue,
     extractionTargetResolver: extensions?.extractionTargetResolver,

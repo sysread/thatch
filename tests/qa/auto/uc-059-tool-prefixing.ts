@@ -66,6 +66,8 @@ const useCase: UseCase = {
       "locutus_query",
       "config_get",
       "config_set",
+      "doctor",
+      "record_filed_report",
       "notify_user",
       "get_session_info",
       "exit",
