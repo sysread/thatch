@@ -92,7 +92,13 @@ Namespaces list their children; the deepest resolved command wins for a help fla
 - DB opened once by the dispatcher after help handling, closed when
   `run()` returns (except `mcp` and `chat tail`, which close it
   themselves).
-- Stores default to git remote detected by `detectRepo()`; "unknown" (no git repo, or a deleted project directory with no cache entry) degrades to "global". "global" is the shared store. "all" (search only) means project + global.
+- Stores default to git remote detected by `detectRepo()`. `detectRepo()`
+  is the slug-only wrapper over `detectRepoDetailed()`, which also reports
+  the resolution branch: `remote`, `checkout-basename`, `directory-basename`,
+  `cache`, or `unknown`.
+- "unknown" (no git repo, or a deleted project directory with no cache
+  entry) degrades to "global". "global" is the shared store. "all" (search
+  only) means project + global.
 
 ## remember
 

@@ -325,10 +325,11 @@ repo_paths(
   directory was alive. Read after the directory is deleted -- the recovery
   and validation rules live in [repo-identity.md](repo-identity.md).
 - Written by `detectRepo` on successful remote or common-dir resolution,
-  never from the basename fallback. Rows are evicted only on definitive
-  invalidation (the main checkout exists but is no longer the recorded
-  repo); a missing main checkout keeps the row, since a re-clone may be in
-  progress.
+  never from the directory-basename fallback (the `checkout-basename`
+  branch DOES record -- only the step-3 directory basename does not). Rows
+  are evicted only on definitive invalidation (the main checkout exists but
+  is no longer the recorded repo); a missing main checkout keeps the row,
+  since a re-clone may be in progress.
 
 See [repo-identity.md](repo-identity.md) for the resolution and eviction
 rules.

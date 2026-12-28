@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, rmSync, mkdirSync, realpathSync, symlinkSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
-import { detectRepo, listBranches, resolveMainCheckout, resolveSpawnCwd, type RepoPathCache, type RepoPathRow } from "../src/git";
+import { detectRepo, detectRepoDetailed, listBranches, resolveMainCheckout, resolveSpawnCwd, type RepoPathCache, type RepoPathRow } from "../src/git";
 
 let cwd: string;
 let origCwd: string;
@@ -67,8 +67,39 @@ describe("detectRepo", () => {
 
   test("falls back to directory basename outside git", async () => {
     const repo = await detectRepo(cwd);
-    // No git repo at all — should use CWD basename
+    // No git repo at all: the CWD basename is the only identity available.
     expect(repo).toBe(basename(cwd));
+  });
+
+  test("detectRepoDetailed resolves the remote method", async () => {
+    await gitInit();
+    await shell("git remote add origin https://github.com/anomalyco/thatch.git");
+    expect(await detectRepoDetailed(cwd)).toEqual({ slug: "anomalyco/thatch", method: "remote" });
+  });
+
+  test("detectRepoDetailed: no remote falls back to the checkout basename", async () => {
+    await gitInit();
+    // Plain repo: the main checkout IS cwd, so step 2's basename is the
+    // directory name (the same path the existing step-2 test above exercises).
+    expect(await detectRepoDetailed(cwd)).toEqual({ slug: basename(cwd), method: "checkout-basename" });
+  });
+
+  test("detectRepoDetailed: outside a git repo falls back to the directory basename", async () => {
+    expect(await detectRepoDetailed(cwd)).toEqual({ slug: basename(cwd), method: "directory-basename" });
+  });
+
+  test("detectRepoDetailed: a trailing-slash directory degrades to unknown, not a directory basename", async () => {
+    expect(await detectRepoDetailed(`${cwd}/`)).toEqual({ slug: "unknown", method: "unknown" });
+  });
+
+  test("detectRepoDetailed: the cache never wins for a live directory", async () => {
+    await gitInit();
+    const cache = memoryCache();
+    cache.put({ worktreePath: realpathSync(cwd), mainPath: realpathSync(cwd), repoSlug: "stale/wrong" });
+    // Live resolution runs steps 1-2 and overwrites the stale row; the cache
+    // is consulted only when the directory is gone.
+    expect(await detectRepoDetailed(cwd, cache)).toEqual({ slug: basename(cwd), method: "checkout-basename" });
+    expect(cache.rows.get(realpathSync(cwd))?.repoSlug).toBe(basename(cwd));
   });
 });
 
@@ -177,6 +208,36 @@ describe("worktree deletion recovery", () => {
     // "unknown", never the branch-shaped basename of the dead directory.
     expect(await detectRepo(worktree, cache)).toBe("acme/widgets");
     expect(await detectRepo(worktree)).toBe("unknown");
+  });
+
+  test("detectRepoDetailed reports the cache method when identity recovers", async () => {
+    await setupMainRepo();
+    await addWorktree();
+    const cache = memoryCache();
+    expect(await detectRepo(worktree, cache)).toBe("acme/widgets");
+    rmSync(worktree, { recursive: true, force: true });
+    expect(await detectRepoDetailed(worktree, cache)).toEqual({ slug: "acme/widgets", method: "cache" });
+  });
+
+  test("detectRepoDetailed: a dead directory whose cached main checkout is gone degrades to unknown", async () => {
+    await setupMainRepo();
+    await addWorktree();
+    const cache = memoryCache();
+    expect(await detectRepo(worktree, cache)).toBe("acme/widgets");
+    rmSync(mainRepo, { recursive: true, force: true });
+    rmSync(worktree, { recursive: true, force: true });
+    // validateMainPath KEEPS the row (transient: a re-clone may be in
+    // progress), but findValidRow serves only VALID rows, so detection is
+    // "unknown" while the row survives for a later attempt.
+    expect(await detectRepoDetailed(worktree, cache)).toEqual({ slug: "unknown", method: "unknown" });
+    expect(cache.rows.size).toBe(1);
+  });
+
+  test("detectRepoDetailed: a dead directory with no cache row is unknown", async () => {
+    await setupMainRepo();
+    await addWorktree();
+    rmSync(worktree, { recursive: true, force: true });
+    expect(await detectRepoDetailed(worktree, memoryCache())).toEqual({ slug: "unknown", method: "unknown" });
   });
 
   test("an existing non-git directory still resolves to its basename", async () => {

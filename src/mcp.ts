@@ -4,7 +4,7 @@ import { ThatchDB, repoPathCache } from "./db";
 import { mcpSessionID } from "./chat";
 import { resolveEmbeddingModel } from "./embed-daemon/client";
 import { DEFAULT_EMBEDDING_MODEL } from "./embeddings";
-import { detectRepo } from "./git";
+import { detectRepoDetailed, storeResolutionNotice } from "./git";
 import { checkSetup, setupClaudeCode, setupCursor } from "./setup";
 import { TOOL_DEFS, trimHostContext, type CoreContext, type HostToolContext, type ToolDef } from "./tool-defs";
 import { deepPassthrough } from "./tool-schema";
@@ -193,21 +193,31 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
     console.error(`[thatch] stable CLI symlink maintenance failed: ${err}`);
   }
 
-  // The DB must exist before identity detection: detectRepo consults the
-  // repo_paths cache when the project directory is gone (deleted worktree).
+  // The DB must exist before identity detection: identity detection consults
+  // the repo_paths cache when the project directory is gone (deleted worktree).
   const db: ThatchDB = new ThatchDB(dbPath, {
     chatOpenTabs: chatOpenTabsProvider(() => db.chatTabClosures()),
     // Stale-but-resumable broadcast recipients (the same opencode.db
     // point lookup the directory re-verification uses).
     chatResumableSessions: resumableSessionIds,
   });
-  const detected = await detectRepo(projectDir, repoPathCache(db));
+  const detected = await detectRepoDetailed(projectDir, repoPathCache(db));
+  // A fallback resolution (no origin remote, no usable origin slug, no git
+  // identity, cache-recovered dead directory, or unknown) is silent everywhere
+  // else in the product. Report it here, on the stderr startup channel - this
+  // is the one site that does - so the fallback store name is visible from the
+  // first session. The opencode plugin regime stays silent by design:
+  // init-time console output garbles its TUI (see src/debug.ts).
+  const notice = storeResolutionNotice(detected, projectDir);
+  if (notice) {
+    console.error(`[thatch] ${notice}`);
+  }
   // unknown-to-global, matching the hook's mapping (bin/thatch): chat
   // registration must follow the same store the tools would read, and
   // resolveStore degrades both spellings to the global store anyway. The
   // alignment keeps hook-registered and server-registered rows comparable
   // by project - which the `as` identity binding depends on.
-  const repo = detected === "unknown" ? "global" : detected;
+  const repo = detected.slug === "unknown" ? "global" : detected.slug;
   // The daemon resolver (issue #26 + the rethink): direct construction
   // replaced. The wrapper runs the remote-only policy per embed (probe,
   // spawn, or the clean degrade) - a session served by a healthy daemon

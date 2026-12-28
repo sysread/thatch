@@ -3,11 +3,12 @@
 ## What it does
 
 Every thatch surface keys memory on a repo identity string (the "project
-store"). Identity is resolved once per process at init by `detectRepo()`,
-then threaded as the default store to tools, prompts, nudges, and chat
-registration. This feature covers how identity is resolved, and how it
-survives the deletion of the directory identity was resolved from -- the
-worktree-merged-and-cleaned-up case.
+store"). Identity is resolved once per process at init by
+`detectRepoDetailed()` (with `detectRepo()` as the slug-only wrapper most
+callers consume), then threaded as the default store to tools, prompts,
+nudges, and chat registration. This feature covers how identity is
+resolved, and how it survives the deletion of the directory identity was
+resolved from -- the worktree-merged-and-cleaned-up case.
 
 The same resolution also decides where git subprocesses spawn: watchers
 and branch listing run `git`/`bash` with `cwd` set to the project
@@ -15,7 +16,7 @@ directory, which stops working when that directory is deleted.
 
 ## How it works
 
-### Resolution chain (`detectRepo`, src/git.ts)
+### Resolution chain (`detectRepoDetailed`, src/git.ts)
 
 1. Parse `owner/repo` from `git remote get-url origin`.
 2. Fall back to the basename of the main checkout, resolved from
@@ -31,6 +32,58 @@ directory, which stops working when that directory is deleted.
 
 Callers treat `"unknown"` as unknown identity: the tool layer maps it to
 the global store, and the CLI's `defaultStore()` applies the same mapping.
+
+### Resolution methods and the startup notice
+
+`detectRepoDetailed` returns the identity AND the branch that produced it
+(`RepoDetectionMethod`: `remote`, `checkout-basename`, `directory-basename`,
+`cache`, `unknown`). `checkout-basename` covers both "no origin remote" and
+"an origin URL that parses to nothing" -- step 1 falls through on either.
+`directory-basename` covers non-git directories, bare repos, git missing
+from PATH, and the step-2 fall-through when the main checkout's basename is
+empty or literally "unknown"; a directory whose own basename is empty (a
+trailing-slash path) or literally "unknown" degrades to `unknown` instead.
+
+The resolution functions themselves never print. The MCP server -- both the
+standalone server and the Claude Code plugin's bundled server -- is the one
+visibility surface today: at startup it prints one `[thatch]`-prefixed
+stderr line whenever resolution lands anywhere but `remote`
+(`storeResolutionNotice` builds the unprefixed wording in src/git.ts;
+src/mcp.ts adds the prefix and prints it). The line repeats on every server
+start by design; there is no dedup state. The opencode plugin regime
+(src/runtime.ts) deliberately stays silent: init-time console output inside
+the TUI is invisible or garbles the screen (src/debug.ts).
+
+Resolvers that stay silent on fallbacks: the CLI's `defaultStore()`
+(src/cli/context.ts), the hooks (src/cli/hooks.ts -- per prompt, with a
+real cache, so hooks persist rows AND evictions), the hook-commands
+(src/cli/commands/hook-commands.ts), and session-tab registration
+(src/opencode/v2.ts, which passes no cache at all).
+
+Detection is not side-effect-free: a successful step-1/step-2 resolution
+writes a `repo_paths` row (`recordRepoPath`), and cache validation evicts
+rows on definitive failure. A consumer that must stay read-only should
+adapt the cache with no-op `put`/`evict` and read only.
+
+## Tests
+
+- `tests/git.test.ts` -- `parseGitUrl` formats and the
+  `storeResolutionNotice` wording per method (including the unprefixed
+  contract and the global-store mapping).
+- `tests/git-integration.test.ts` -- the resolution chain per method:
+  remote, checkout-basename, directory-basename, the trailing-slash
+  degradation, live-directory cache precedence, and the dead-directory
+  cache/unknown cases.
+- `tests/mcp-boot.test.ts` -- the stderr notice over a real server boot:
+  present on a fallback boot, absent on a remote-resolved boot.
+
+## QA coverage
+
+- `tests/qa/auto/uc-170-mcp-startup-store-notice.ts` -- boots the real
+  server from a remote-less fixture repo and asserts the notice, and from a
+  remote-bearing one and asserts silence.
+- `tests/qa/auto/uc-107-worktree-deletion-recovery.ts` -- the deletion
+  recovery chain end to end against a real database.
 
 ### The `repo_paths` cache (src/db.ts)
 
@@ -107,5 +160,8 @@ either. Consumers:
 - `src/db.ts` -- `repo_paths` table, accessors, `repoPathCache` adapter
 - `src/runtime.ts` -- plugin init order (DB before detection), identity from
   the session directory, watcher runner wrapper
-- `src/mcp.ts` -- MCP server init order
-- `bin/thatch` -- CLI `defaultStore()` and hook-line identity resolution
+- `src/mcp.ts` -- MCP server init order, startup resolution notice
+- `src/cli/context.ts` -- CLI `defaultStore()` (the slug-only
+  `detectRepoDetailed` view) and project-directory resolution
+- `src/cli/hooks.ts`, `src/cli/commands/hook-commands.ts` -- hook-line
+  identity resolution

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { parseGitUrl } from "../src/git";
+import { parseGitUrl, storeResolutionNotice, type RepoDetection } from "../src/git";
 
 describe("parseGitUrl", () => {
   test("SSH shorthand: git@github.com:owner/repo.git", () => {
@@ -52,5 +52,36 @@ describe("parseGitUrl", () => {
 
   test("handles trailing whitespace", () => {
     expect(parseGitUrl("  git@github.com:owner/repo.git  ")).toBe("owner/repo");
+  });
+});
+
+describe("storeResolutionNotice", () => {
+  const dir = "/some/project";
+
+  test("remote resolves to null - the healthy path produces no notice", () => {
+    expect(storeResolutionNotice({ slug: "acme/widgets", method: "remote" }, dir)).toBeNull();
+  });
+
+  test("checkout-basename names the origin remote, not the directory", () => {
+    const notice = storeResolutionNotice({ slug: "widgets", method: "checkout-basename" }, dir) as string;
+    expect(notice).toBe(`could not read an owner/repo name from the origin remote; using the directory-derived store "widgets"`);
+    expect(notice).not.toContain("[thatch]");
+  });
+
+  test("directory-basename stays neutral about the cause (git may be missing, not just absent)", () => {
+    const notice = storeResolutionNotice({ slug: "project", method: "directory-basename" }, dir) as string;
+    expect(notice).toBe(`could not derive a project name from git for ${dir}; using the directory-derived store "project"`);
+    expect(notice).not.toContain("not a git repo");
+  });
+
+  test("cache names the recovery source and the dead directory", () => {
+    expect(storeResolutionNotice({ slug: "acme/widgets", method: "cache" }, dir)).toBe(
+      `project directory ${dir} no longer exists; store "acme/widgets" recovered from the repo_paths cache`,
+    );
+  });
+
+  test("unknown owns the global-store mapping in its wording", () => {
+    const d: RepoDetection = { slug: "unknown", method: "unknown" };
+    expect(storeResolutionNotice(d, dir)).toBe(`could not identify a project for ${dir}; using the global store`);
   });
 });

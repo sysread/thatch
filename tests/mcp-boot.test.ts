@@ -121,4 +121,48 @@ describe("MCP server boot (characterization)", () => {
       rmSync(sandbox, { recursive: true, force: true });
     }
   }, 60000);
+
+  test("fallback identity resolution prints the one-line startup notice on stderr", async () => {
+    // The sandbox's CLAUDE_PROJECT_DIR is never created, so resolution falls
+    // through remote -> checkout-basename -> dead-dir cache -> "unknown" and
+    // the notice reports the global-store fallback to the operator.
+    const sandbox = mkdtempSync(join(tmpdir(), "thatch-mcp-boot-"));
+    const server = bootServer(["--bundled"], sandboxEnv(sandbox));
+    try {
+      const init = await server.request("initialize", {});
+      expect(init.result?.serverInfo?.name).toBe("thatch");
+    } finally {
+      await server.close();
+      const stderr = await server.stderrText();
+      const notices = stderr.split("\n").filter((l) => l.includes("could not identify a project for"));
+      expect(notices.length).toBe(1);
+      expect(stderr).toContain("[thatch] could not identify a project for");
+      expect(stderr).toContain("using the global store");
+      rmSync(sandbox, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("a remote-resolved project prints no startup notice", async () => {
+    const sandbox = mkdtempSync(join(tmpdir(), "thatch-mcp-boot-"));
+    // A REAL git repo with an origin remote as the project dir: resolution
+    // takes the healthy "remote" branch, which must stay silent.
+    const project = join(sandbox, "project");
+    mkdirSync(project, { recursive: true });
+    const { $ } = await import("bun");
+    for (const cmd of ["init", "config user.email test@example.com", "config user.name Test"]) {
+      await $`git ${{ raw: cmd }}`.cwd(project).quiet();
+    }
+    await $`git remote add origin https://github.com/acme/widgets.git`.cwd(project).quiet();
+    const server = bootServer(["--bundled"], sandboxEnv(sandbox));
+    try {
+      const init = await server.request("initialize", {});
+      expect(init.result?.serverInfo?.name).toBe("thatch");
+    } finally {
+      await server.close();
+      const stderr = await server.stderrText();
+      expect(stderr).not.toContain("directory-derived store");
+      expect(stderr).not.toContain("using the global store");
+      rmSync(sandbox, { recursive: true, force: true });
+    }
+  }, 60000);
 });

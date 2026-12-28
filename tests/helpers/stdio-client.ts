@@ -14,6 +14,11 @@ import { dropUndefinedEnv } from "./env";
 export interface StdioJsonRpcClient {
   proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   request: (method: string, params?: Record<string, unknown>, timeoutMs?: number) => Promise<Record<string, any>>;
+  /** The server's stderr, collected from spawn until the pipe closes (the
+   *  process is dead after `close()`), so tests can assert on startup
+   *  diagnostics - the `[thatch]` notice channel - without touching the
+   *  stdout JSON-RPC stream. */
+  stderrText: () => Promise<string>;
   close: () => Promise<void>;
 }
 
@@ -48,10 +53,22 @@ export function bootStdioJsonRpcClient(
   let buf = "";
   let idSeq = 1;
 
+  // Drain stderr from spawn so the pipe never fills and blocks the server;
+  // stderrText() serves the collected text once the process is dead (the
+  // pipe closes on exit, including the kill path - the same promise shape
+  // tests/qa/runner.ts drives across SIGTERM/SIGKILL).
+  const stderrTextPromise = new Response(proc.stderr).text();
+
   const request = async (method: string, params: Record<string, unknown> = {}, timeoutMs = opts.requestTimeoutMs ?? 20_000): Promise<Record<string, any>> => {
     const id = idSeq++;
-    proc.stdin.write(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"));
-    proc.stdin.flush();
+    try {
+      proc.stdin.write(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"));
+      proc.stdin.flush();
+    } catch {
+      // The server died before this request; the read loop below surfaces it
+      // through the same fail() contract instead of an escaped EPIPE-style throw.
+      return fail(`server closed before answering ${method} (id ${id})`);
+    }
     const deadline = Date.now() + timeoutMs;
     const poll = async (): Promise<Record<string, any>> => {
       if (Date.now() > deadline) {
@@ -81,6 +98,9 @@ export function bootStdioJsonRpcClient(
   return {
     proc,
     request,
+    stderrText: async () => {
+      return await stderrTextPromise;
+    },
     close: async () => {
       reader.cancel().catch(() => {});
       // Close stdin so a server that exits on stdin close can; then kill

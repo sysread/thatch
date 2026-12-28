@@ -196,8 +196,10 @@ async function findValidRow(dir: string, cache: RepoPathCache): Promise<RepoPath
  * Records a successful identity resolution. Keyed on the REALPATH of the
  * directory (it exists now - this is the only moment canonicalization is
  * possible); read-then-maybe-write skips the row-relevant git spawn when the
- * cache already agrees. Never called for the basename fallback: caching that
- * output would store the exact wrong identity this cache exists to fix.
+ * cache already agrees. Called only from the remote and checkout-basename
+ * branches of detectRepoDetailed (steps 1-2 of the chain) - the
+ * directory-basename fallback never records: caching that output would store
+ * the exact wrong identity this cache exists to fix.
  */
 async function recordRepoPath(dir: string, slug: string, cache?: RepoPathCache): Promise<void> {
   if (!cache) return;
@@ -233,22 +235,40 @@ export async function resolveSpawnCwd(dir: string, cache?: RepoPathCache): Promi
 }
 
 /**
- * Resolves the canonical repository identity from the given directory.
+ * How the resolver arrived at a repo identity. "remote" is the healthy path;
+ * every other value marks a fallback the startup notice surfaces to the user
+ * (a doctor project-store check is planned to surface them too).
+ */
+export type RepoDetectionMethod =
+  | "remote" // owner/repo parsed from the origin remote
+  | "checkout-basename" // step 1 fell through: no origin remote, or its URL parsed to nothing; the name is the main checkout's basename
+  | "directory-basename" // step 3's basename: not a git repo, bare repo, git missing from PATH (spawnSync yields exitCode null, not a throw), or the step-2 result was an empty or literally-"unknown" basename
+  | "cache" // repo_paths row served for a deleted directory
+  | "unknown"; // nothing identifiable -> callers degrade to the global store
+
+export interface RepoDetection {
+  slug: string;
+  method: RepoDetectionMethod;
+}
+
+/**
+ * Resolves the canonical repository identity from the given directory,
+ * reporting WHICH branch of the resolution chain produced it.
  *
  * Resolution chain:
- * 1. Parse `owner/repo` from `git remote get-url origin`
+ * 1. Parse `owner/repo` from `git remote get-url origin` -> "remote"
  * 2. Fall back to the basename of the main checkout (resolved from the
  *    absolute git-common-dir, so this is worktree-safe: the common dir
- *    lives in the main checkout, not the worktree)
- * 3. Fall back to the directory basename
+ *    lives in the main checkout, not the worktree) -> "checkout-basename"
+ * 3. Fall back to the directory basename -> "directory-basename"
  *
- * When the directory no longer exists (deleted worktree), steps 1-2 spawn
- * -reject and the cache is consulted for the identity it recorded while the
- * directory was alive; a miss returns "unknown" rather than a plausible
- * wrong name, because resolveStore degrades "unknown" to the global store
- * but a branch-shaped store name silently mis-targets memories.
+ * When the directory no longer exists (deleted worktree), the step-1 and
+ * step-2 probes fail and the cache is consulted for the identity it recorded
+ * while the directory was alive -> "cache"; a miss returns "unknown" rather
+ * than a plausible wrong name, because resolveStore degrades "unknown" to the
+ * global store but a branch-shaped store name silently mis-targets memories.
  */
-export async function detectRepo(cwd?: string, cache?: RepoPathCache): Promise<string> {
+export async function detectRepoDetailed(cwd?: string, cache?: RepoPathCache): Promise<RepoDetection> {
   const dir = cwd ?? process.env.CURSOR_PROJECT_DIR ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
 
   try {
@@ -257,7 +277,7 @@ export async function detectRepo(cwd?: string, cache?: RepoPathCache): Promise<s
       const parsed = parseGitUrl(remote.stdout.toString());
       if (parsed) {
         await recordRepoPath(dir, parsed, cache);
-        return parsed;
+        return { slug: parsed, method: "remote" };
       }
     }
   } catch {
@@ -270,7 +290,7 @@ export async function detectRepo(cwd?: string, cache?: RepoPathCache): Promise<s
       const name = basename(main);
       if (name !== "" && name !== "unknown") {
         await recordRepoPath(dir, name, cache);
-        return name;
+        return { slug: name, method: "checkout-basename" };
       }
     }
   } catch {
@@ -279,10 +299,52 @@ export async function detectRepo(cwd?: string, cache?: RepoPathCache): Promise<s
 
   if (!pathExists(dir)) {
     const row = cache ? await findValidRow(dir, cache) : null;
-    return row?.repoSlug ?? "unknown";
+    return row ? { slug: row.repoSlug, method: "cache" } : { slug: "unknown", method: "unknown" };
   }
 
-  return dir.split("/").pop() || "unknown";
+  const name = dir.split("/").pop() || "";
+  if (name === "" || name === "unknown") {
+    // A trailing-slash path or a literally-"unknown" basename would mint a
+    // store nobody can address deliberately; degrade to the unknown identity
+    // (callers map it to the global store) rather than a plausible wrong name.
+    return { slug: "unknown", method: "unknown" };
+  }
+  return { slug: name, method: "directory-basename" };
+}
+
+/**
+ * The slug-only view of detectRepoDetailed, for callers that only consume
+ * the identity string. detectRepoDetailed is the single execution
+ * path: this wrapper never re-derives, so resolution semantics (including
+ * cache writes) cannot drift between the two entry points.
+ */
+export async function detectRepo(cwd?: string, cache?: RepoPathCache): Promise<string> {
+  return (await detectRepoDetailed(cwd, cache)).slug;
+}
+
+/**
+ * The user-facing explanation for a non-remote detection: WHY the store name
+ * came from the directory (or cache, or global fallback) instead of an origin
+ * remote. Returns null for "remote" - the healthy path must not produce
+ * notice text. The returned sentence is UNPREFIXED; the delivery site adds
+ * the `[thatch] ` prefix (the codebase convention: builders stay unprefixed,
+ * console sites add it). A planned doctor project-store check reuses this
+ * wording in its detail, which is why the text must not carry an MCP-server
+ * prefix.
+ */
+export function storeResolutionNotice(detection: RepoDetection, dir: string): string | null {
+  switch (detection.method) {
+    case "remote":
+      return null;
+    case "checkout-basename":
+      return `could not read an owner/repo name from the origin remote; using the directory-derived store "${detection.slug}"`;
+    case "directory-basename":
+      return `could not derive a project name from git for ${dir}; using the directory-derived store "${detection.slug}"`;
+    case "cache":
+      return `project directory ${dir} no longer exists; store "${detection.slug}" recovered from the repo_paths cache`;
+    case "unknown":
+      return `could not identify a project for ${dir}; using the global store`;
+  }
 }
 
 /**

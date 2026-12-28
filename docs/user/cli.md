@@ -401,6 +401,19 @@ project directory in this order: `THATCH_PROJECT_DIR`, then
 `CURSOR_PROJECT_DIR`, then `CLAUDE_PROJECT_DIR`, then the working
 directory.
 
+Thatch keeps memories in named stores, and each project gets its own
+store. When the directory that chain selects is a git repo with an
+`owner/repo` remote, the project store takes that `owner/repo` name and
+the server starts quietly. When git cannot provide that name - the repo
+has no remotes at all, its `origin` URL has no owner/repo pair, the
+directory is outside any repo, or a pinned directory (`THATCH_PROJECT_DIR`,
+see the table below) is gone - the server prints one `[thatch]` line on
+startup. The line names the store it will use and where that name came
+from: the directory's own name, or a name thatch cached on an earlier run
+in that directory. When nothing identifies the project, the line names the
+shared `global` store instead. The line repeats on every server start by
+design; a repo with a usable remote prints nothing.
+
 | Variable | Default | What it controls |
 |----------|---------|-----------------|
 | `THATCH_DB_PATH` | `~/.config/thatch/thatch.db` | SQLite database path |
