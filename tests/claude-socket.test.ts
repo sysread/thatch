@@ -12,6 +12,7 @@ import {
   type SocketWakeLoopDeps,
   type PostResult,
 } from "../src/claude-socket";
+import { silenceConsoleError } from "./mocks/console-error";
 
 let dir: string;
 let dbPath: string;
@@ -158,7 +159,7 @@ describe("createSocketWakeLoop", () => {
     expect(db.chatWakeCount(mcpSessionID("claude-ses-1"), "")).toBe(1);
     expect(db.pendingChatNotifications([mcpSessionID("claude-ses-1")], "").length).toBe(1);
     // Confirm (any forward - here complete): stamped, in-flight cleared.
-    h.loop.handleForward("complete");
+    await silenceConsoleError(async () => h.loop.handleForward("complete"));
     expect(db.pendingChatNotifications([mcpSessionID("claude-ses-1")], "").length).toBe(0);
   });
 
@@ -175,7 +176,7 @@ describe("createSocketWakeLoop", () => {
     (db as unknown as { markChatDelivered: (ids: number[]) => void }).markChatDelivered = () => {
       throw new Error("disk on fire");
     };
-    h.loop.handleForward("complete");
+    await silenceConsoleError(async () => h.loop.handleForward("complete"));
     (db as unknown as { markChatDelivered: (ids: number[]) => void }).markChatDelivered = orig;
     // The in-flight set cleared: the NEXT poll posts again (no wedge).
     await h.loop.poll();
@@ -194,11 +195,11 @@ describe("createSocketWakeLoop", () => {
     await h.loop.poll();
     expect(h.loop.disabled).toBe(false);
     t = 100; // past the confirm window, no forward
-    await h.loop.poll(); // first swallow: rows return to pending, then the SAME cycle re-posts the fresh rows
+    await silenceConsoleError(async () => h.loop.poll()); // first swallow: rows return to pending, then the SAME cycle re-posts the fresh rows
     expect(h.loop.disabled).toBe(false);
     expect(h.posts.length).toBe(2);
     t = 200;
-    await h.loop.poll(); // second expiry -> DISABLED
+    await silenceConsoleError(async () => h.loop.poll()); // second expiry -> DISABLED
     expect(h.loop.disabled).toBe(true);
     await h.loop.poll();
     expect(h.posts.length).toBe(2); // no more posts, ever
@@ -239,7 +240,7 @@ describe("createSocketWakeLoop", () => {
     await h.loop.poll();
     expect(h.loop.disabled).toBe(false);
     t = 20;
-    await h.loop.poll();
+    await silenceConsoleError(async () => h.loop.poll());
     expect(h.loop.disabled).toBe(true); // 3 transients, no confirm between
   });
 
@@ -260,7 +261,7 @@ describe("createSocketWakeLoop", () => {
     t = 120_000;
     await h.loop.poll();
     await h.loop.poll();
-    await h.loop.poll();
+    await silenceConsoleError(async () => h.loop.poll());
     expect(h.loop.disabled).toBe(true); // post-grace ENOENTs count
   });
 
@@ -271,7 +272,7 @@ describe("createSocketWakeLoop", () => {
       socketPath: "/tmp/unused.sock",
       post: async () => ({ ok: false, kind: "hard", code: "ECONNREFUSED" }),
     });
-    await h.loop.poll();
+    await silenceConsoleError(async () => h.loop.poll());
     expect(h.loop.disabled).toBe(true);
   });
 
@@ -321,7 +322,7 @@ describe("createSocketWakeLoop", () => {
     seedMail("claude-ses-1");
     const h = makeLoop({ rawHostId: "claude-ses-1", socketPath: "/tmp/unused.sock" });
     await h.loop.poll();
-    h.loop.handleForward("complete");
+    await silenceConsoleError(async () => h.loop.handleForward("complete"));
     const row = db.runtimeStateGet("claude_socket", "claude-ses-1");
     expect(row).not.toBeNull();
     expect(JSON.stringify(row)).not.toContain("tok-abc123");
@@ -331,14 +332,14 @@ describe("createSocketWakeLoop", () => {
     seedMail("claude-ses-1");
     const h1 = makeLoop({ rawHostId: "claude-ses-1", socketPath: "/tmp/unused.sock" });
     await h1.loop.poll();
-    h1.loop.handleForward("complete");
+    await silenceConsoleError(async () => h1.loop.handleForward("complete"));
     expect(db.runtimeStateGet("claude_socket", "claude-ses-1")).not.toBeNull();
     // A NEW instance (fresh in-memory state, same db) re-anchors and
     // re-journals on the next confirmed post.
     db.sendChatMessage("ses_a", "claude-a0001", "more mail");
     const h2 = makeLoop({ rawHostId: "claude-ses-1", socketPath: "/tmp/unused.sock" });
     await h2.loop.poll();
-    h2.loop.handleForward("complete");
+    await silenceConsoleError(async () => h2.loop.handleForward("complete"));
     const row = db.runtimeStateGet("claude_socket", "claude-ses-1");
     expect(row).not.toBeNull();
     expect((row!.value as { socket: string }).socket).toBe("/tmp/unused.sock");
@@ -349,7 +350,7 @@ describe("createSocketWakeLoop", () => {
     // A confirmed post first (the row exists)...
     const okPost = makeLoop({ rawHostId: "claude-ses-1", socketPath: "/tmp/unused.sock" });
     await okPost.loop.poll();
-    okPost.loop.handleForward("complete");
+    await silenceConsoleError(async () => okPost.loop.handleForward("complete"));
     expect(db.runtimeStateGet("claude_socket", "claude-ses-1")).not.toBeNull();
     // ...then a NEW mail's batch swallows twice -> disable -> row deleted.
     db.sendChatMessage("ses_a", "claude-a0001", "second mail");
@@ -363,9 +364,9 @@ describe("createSocketWakeLoop", () => {
     t = 1000;
     await h.loop.poll(); // post ok, in-flight
     t = 2000;
-    await h.loop.poll(); // expiry: swallow 1, re-post
+    await silenceConsoleError(async () => h.loop.poll()); // expiry: swallow 1, re-post
     t = 3000;
-    await h.loop.poll(); // expiry: swallow 2 -> DISABLED
+    await silenceConsoleError(async () => h.loop.poll()); // expiry: swallow 2 -> DISABLED
     expect(h.loop.disabled).toBe(true);
     expect(db.runtimeStateGet("claude_socket", "claude-ses-1")).toBeNull();
   });
