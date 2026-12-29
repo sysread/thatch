@@ -55,6 +55,16 @@ describe("plugin mod: prompt.submit", () => {
     expect(out.text).toBe("fix the parser");
   });
 
+  test("an MCP error RESULT carries no stage context either (the same error-is-not-text rule)", async () => {
+    const harness = installModsHarness({
+      instructions: "I",
+      stageResponse: { content: [{ type: "text", text: "Tool error: disk I/O error" }], isError: true },
+    });
+    registerMod(harness.register, options);
+    const out = await harness.runPromptSubmit({ text: "fix the parser" });
+    expect(out.context).toBeUndefined();
+  });
+
   test("preserves context an earlier hook appended", async () => {
     const harness = installModsHarness({ instructions: "I", stageResponse: { text: "nudge" } });
     registerMod(harness.register, options);
@@ -76,6 +86,9 @@ describe("readStageText: the response envelope is a QA pin", () => {
   });
   test("MCP content-block array", () => {
     expect(readStageText([{ type: "text", text: "nudge" }])).toBe("nudge");
+  });
+  test("MCP error result degrades to empty (never wake text)", () => {
+    expect(readStageText({ content: [{ type: "text", text: "Tool error: disk I/O error" }], isError: true })).toBe("");
   });
   test("null and junk degrade to empty", () => {
     expect(readStageText(null)).toBe("");
@@ -255,6 +268,35 @@ describe("plugin mod: chat wake (Step C)", () => {
     registerMod(harness.register, options);
     await harness.run("session.start", {});
     await harness.clockTicks[0]!(); // lifecycle default: { text: "" }
+    expect(harness.submittedPrompts).toEqual([]);
+  });
+
+  // The wedged-server case (2026-12-29): a bundled-server error returns
+  // an isError RESULT (not a throw) whose content text is the error prose.
+  // Reading that prose as wake text submitted it as a turn - every failed
+  // poll started a new turn, an unbounded loop. An error result is never
+  // wake text: the poll degrades to the quiet-poll branch and the cycle
+  // continues.
+  test("an MCP error RESULT is never wake text - no turn, the poll continues", async () => {
+    const harness = installModsHarness({ instructions: "I", stageResponse: "" });
+    registerMod(harness.register, options);
+    await harness.run("session.start", {});
+    const wedged = { content: [{ type: "text", text: "Tool error: disk I/O error" }], isError: true };
+    harness.setChatWakeResponse(wedged, "[thatch] chat: unread message for you");
+    await harness.clockTicks[0]!();
+    expect(harness.submittedPrompts).toEqual([]);
+    expect(harness.logged).toEqual([]); // quiet: the call did not fail, it errored
+    // The next beat's healthy response still delivers.
+    await harness.clockTicks[0]!();
+    expect(harness.submittedPrompts).toEqual(["[thatch] chat: unread message for you"]);
+  });
+
+  test("the watcher poll treats an error RESULT as empty too", async () => {
+    const harness = installModsHarness({ instructions: "I", stageResponse: "" });
+    registerMod(harness.register, options);
+    await harness.run("session.start", {});
+    harness.setWatchPollResponse({ content: [{ type: "text", text: "Tool error: disk I/O error" }], isError: true });
+    await harness.clockTicks[0]!();
     expect(harness.submittedPrompts).toEqual([]);
   });
 });

@@ -225,6 +225,13 @@ function readLifecycleResult(res: unknown): { text: string; wrapup?: "compact" |
  * Tolerant reader for the stage tool's response: the tool returns text,
  * and the mods API's exact response envelope is a QA pin. Accepts a bare
  * string, { text }, { result }, or an MCP content-block array.
+ *
+ * An MCP error result ({ isError: true }) reads as EMPTY: the error's
+ * prose ("Tool error: ...") is never stage or wake text. The poll path
+ * submits non-empty reads as a turn via $.prompt.submit - reading an
+ * error string as wake text turned every failed poll into a new turn
+ * (an unbounded turn loop), so errors must degrade to the quiet-poll
+ * branch, not to text.
  */
 export function readStageText(res: unknown): string {
   if (typeof res === "string") return res;
@@ -233,6 +240,10 @@ export function readStageText(res: unknown): string {
     return res.map((b) => (typeof b === "object" && b !== null && "text" in b ? String((b as { text: unknown }).text) : "")).join("");
   }
   const obj = res as Record<string, unknown>;
+  // The MCP error result: { content, isError: true }. Checked before the
+  // content unwrap - the error's prose rides in content, and it is
+  // exactly the text that must NOT become a wake turn.
+  if (obj.isError === true) return "";
   for (const key of ["text", "result"]) {
     const v = obj[key];
     if (typeof v === "string") return v;
