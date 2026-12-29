@@ -3,7 +3,7 @@ import { peekQueue, getMissedCount, incrementMissedCount, queueFilePath } from "
 import { stampModLiveness } from "./version-check";
 import { escalationLevel, extractionNudge, claudeInlineExtraction, claudeWriteNudge, claudeRecallNudge, predictionNudge, behaviorNudge, locutusNudge, mcpToolName, chatNotificationNudge, type ToolNamer } from "./prompts";
 import { loadConfig, locutusEnabled } from "./config";
-import { mcpChatHookLine, mcpSessionID, isoMinutesAgo, renderChatParticipant, CHAT_CLI_SENDER, CHAT_RENUDGE_MINUTES } from "./chat";
+import { mcpChatHookLine, mcpSessionID, isoMinutesAgo, renderChatParticipant, CHAT_CLI_SENDER, CHAT_RENUDGE_MINUTES, CHAT_MAX_NUDGES_PER_HOUR } from "./chat";
 import type { ThatchDB } from "./db";
 
 /**
@@ -265,24 +265,137 @@ export async function computePluginStage(
  * this). Same re-nudge window and delivered stamps as chat-notify: the
  * window (not model obedience) bounds repeats, and a poll that finds
  * nothing returns "".
+ *
+ * The gather-vs-stamp split (gatherChatWake) is the socket-wake seam:
+ * the socket loop gathers, POSTS, and stamps only on confirmation, while
+ * this function keeps the mod poll's stamp-before-return contract. Both
+ * run in this process, so the shared lock serializes them.
  */
-export function computePluginChatWake(db: ThatchDB, hostSessionID: string): string {
-  const anchor = mcpSessionID(hostSessionID);
-  if (!db.findChatSession(anchor)) return "";
-  const pending = db
-    .pendingChatNotifications([anchor], isoMinutesAgo(CHAT_RENUDGE_MINUTES))
-    .filter((m) => m.to_session === anchor);
-  if (pending.length === 0) return "";
-  const senders = [...new Set(pending.map((m) => renderChatParticipant(m.from_name, m.from_session)))];
-  const userRows = pending.filter((m) => m.from_session === CHAT_CLI_SENDER);
-  // Stamp before returning: the re-nudge window (not model obedience)
-  // bounds repeats when the mail goes ignored.
-  db.markChatDelivered(pending.map((m) => m.id));
-  return chatNotificationNudge(senders, pending.length, {
-    fromUser: userRows.length > 0,
-    mixed: userRows.length > 0 && userRows.length < pending.length,
+export function computePluginChatWake(db: ThatchDB, hostSessionID: string): Promise<string> {
+  return withChatWakeLock(() => {
+    const g = gatherChatWake(db, hostSessionID, { excludeIds: chatWakeInFlight });
+    if (!g.text) return "";
+    g.recordSend();
+    // Stamp before returning: the re-nudge window (not model obedience)
+    // bounds repeats when the mail goes ignored.
+    g.stamp();
+    return g.text;
   });
 }
+
+// ---------------------------------------------------------------------------
+// The chat-wake shared machinery: the lock, the gather, the in-flight
+// registry. One server process owns every Claude-side wake pull channel -
+// the mod's poll (an MCP call into this process), the socket wake loop (a
+// timer), and (for the CLI process, locklessly) the chat-notify hook - so
+// the budget and the double-delivery guard live HERE, not in the callers.
+// ---------------------------------------------------------------------------
+
+/** Module-scoped delivery lock: serializes the mod poll against the
+ *  socket wake loop. Both execute in this same server process and pull
+ *  the same pending window; without the lock, two pullers double-deliver
+ *  the same mail (each stamps after the other's check). Chain-shaped so
+ *  callers queue instead of failing. */
+let chatWakeChain: Promise<unknown> = Promise.resolve();
+
+export function withChatWakeLock<T>(fn: () => Promise<T> | T): Promise<T> {
+  const run = chatWakeChain.then(fn);
+  chatWakeChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/** The in-flight registry: rows this process has posted to the socket but
+ *  whose confirming forward has not arrived. Every gather EXCLUDES them -
+ *  the poll must not re-deliver a batch the loop is waiting on. In-memory
+ *  by design: a reload loses it and the rows re-gather (at-least-once,
+ *  bounded by the re-nudge window) - the durable thing is the delivered
+ *  stamp, never written until confirmation. */
+const chatWakeInFlight = new Set<number>();
+
+export function markChatWakeInFlight(ids: number[]): void {
+  for (const id of ids) chatWakeInFlight.add(id);
+}
+
+export function clearChatWakeInFlight(ids: number[]): void {
+  for (const id of ids) chatWakeInFlight.delete(id);
+}
+
+/** A read-only view for gatherers that want the registry as their
+ *  excludeIds set (the socket loop passes it on every gather). */
+export function snapshotChatWakeInFlight(): ReadonlySet<number> {
+  return chatWakeInFlight;
+}
+
+/** One gathered chat-wake batch: the rendered nudge text ("" = nothing to
+ *  deliver), the ids whose send this gather authorizes, and the two
+ *  write-backs the caller fires at ITS send moment (the poll: now; the
+ *  socket loop: post time for the send, confirmation for the stamp). */
+export interface ChatWakeGather {
+  text: string;
+  ids: number[];
+  stamp: () => void;
+  recordSend: () => void;
+}
+
+/**
+ * The shared chat-wake gather: the pending window for ONE anchor
+ * (hashing the raw host id - the DB keys rows by the hashed mcp
+ * identity), the budget split (the cap binds re-nudges only - a row's
+ * first delivery is the recipient's actual inbox and always delivers,
+ * so a busy hub never goes mail-deaf; a batch mixing fresh and held
+ * rows posts the fresh subset), and the rendered nudge. Budget rows
+ * write at the caller's send time, never here - a broken stamp path
+ * must not disarm the brake.
+ */
+export function gatherChatWake(db: ThatchDB, hostSessionID: string, opts: { excludeIds?: ReadonlySet<number> } = {}): ChatWakeGather {
+  const anchor = mcpSessionID(hostSessionID);
+  if (!db.findChatSession(anchor)) return emptyGather();
+  const pending = db
+    .pendingChatNotifications([anchor], isoMinutesAgo(CHAT_RENUDGE_MINUTES))
+    .filter((m) => m.to_session === anchor && !(opts.excludeIds ?? new Set()).has(m.id));
+  if (pending.length === 0) return emptyGather();
+  // The fresh/held split: fresh = never delivered (first delivery -
+  // always delivers); held = already delivered inside the window
+  // (re-nudges - the cap binds them).
+  const fresh = pending.filter((m) => m.delivered_at === null);
+  const held = pending.length - fresh.length;
+  const budget = CHAT_MAX_NUDGES_PER_HOUR - db.chatWakeCount(anchor, isoMinutesAgo(60));
+  const deliverRows = held > 0 && budget <= 0 ? fresh : pending;
+  if (deliverRows.length === 0) {
+    // Budget-held: the log names the cap once per hour per anchor (the
+    // poller's diagnostic rule) - the loop gathers every 2s and a spent
+    // cap would otherwise spam.
+    const now = Date.now();
+    if (now - (lastBudgetLogAt.get(anchor) ?? 0) > 3_600_000) {
+      lastBudgetLogAt.set(anchor, now);
+      console.error(`[thatch] chat wake budget exhausted for ${anchor}: holding ${held} re-nudge message(s); never-delivered mail still delivers`);
+    }
+    return emptyGather();
+  }
+  const senders = [...new Set(deliverRows.map((m) => renderChatParticipant(m.from_name, m.from_session)))];
+  const userRows = deliverRows.filter((m) => m.from_session === CHAT_CLI_SENDER);
+  const text = chatNotificationNudge(senders, deliverRows.length, {
+    fromUser: userRows.length > 0,
+    mixed: userRows.length > 0 && userRows.length < deliverRows.length,
+  });
+  const ids = deliverRows.map((m) => m.id);
+  return {
+    text,
+    ids,
+    stamp: () => db.markChatDelivered(ids),
+    recordSend: () => db.recordChatWake(anchor),
+  };
+}
+
+function emptyGather(): ChatWakeGather {
+  return { text: "", ids: [], stamp: () => {}, recordSend: () => {} };
+}
+
+/** The budget log's once-per-hour-per-anchor rate limiter. */
+const lastBudgetLogAt = new Map<string, number>();
 
 /**
  * The OWN-SESSION watcher rehydrate: re-arms only the rows THIS session

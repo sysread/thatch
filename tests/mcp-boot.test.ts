@@ -2,6 +2,7 @@ import { describe, test, expect } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as net from "node:net";
 import { bootStdioJsonRpcClient } from "./helpers/stdio-client";
 // Characterization test for the MCP server boot path. No test booted
 // runMcpServer as a real subprocess before this one (unit coverage stopped
@@ -35,6 +36,97 @@ function sandboxEnv(sandbox: string): Record<string, string> {
     PATH: process.env.PATH ?? "",
   };
 }
+
+describe("socket wake wiring (the env -> loop -> post chain, end to end)", () => {
+  test("a bundled server with the messaging env arms the loop and posts pending mail to the socket", async () => {
+    // The module-level unit tests cannot see the WIRING (the safe-to-
+    // modify audit's point): this boots the REAL server in bundled mode
+    // with the messaging env set, seeds pending mail for the env-declared
+    // session, and waits for the post to arrive on a fake UDS.
+    const sandbox = mkdtempSync(join(tmpdir(), "thatch-mcp-boot-"));
+    const sockPath = join(sandbox, "inbox.sock");
+    const lines: string[] = [];
+    let resolveGot: (lines: string[]) => void;
+    const got = new Promise<string[]>((r) => (resolveGot = r));
+    const server = net.createServer((sock) => {
+      let buf = "";
+      sock.on("data", (d) => {
+        buf += d.toString();
+        let idx: number;
+        while ((idx = buf.indexOf("\n")) >= 0) {
+          lines.push(buf.slice(0, idx));
+          buf = buf.slice(idx + 1);
+          resolveGot(lines);
+        }
+      });
+      sock.on("error", () => {});
+    });
+    server.listen(sockPath);
+    const mcp = bootServer(["--bundled"], {
+      ...sandboxEnv(sandbox),
+      CLAUDE_CODE_MESSAGING_SOCKET: sockPath,
+      CLAUDE_CODE_MESSAGING_TOKEN: "wiring-test-token",
+      CLAUDE_CODE_SESSION_ID: "wiring-test-session",
+    });
+    try {
+      await mcp.request("initialize", {});
+      // Seed mail for the env-declared session (the loop's env-fallback
+      // anchor), hashed the way the hook registers mcp rows. The server
+      // process owns the db; a second raw connection is the fixture
+      // pattern (chat-harness).
+      const { Database } = await import("bun:sqlite");
+      const { mcpSessionID } = await import("../src/chat");
+      const raw = new Database(join(sandbox, "thatch.db"));
+      raw.run(
+        "INSERT INTO chat_sessions (session_id, name, topic, project, host_kind, registered_at, last_seen, auto, worktree) VALUES (?, ?, ?, ?, 'mcp', ?, ?, 0, '')",
+        [mcpSessionID("wiring-test-session"), "claude-a0001", null, "p", new Date().toISOString(), new Date().toISOString()],
+      );
+      raw.run(
+        "INSERT INTO chat_messages (from_session, to_session, body, created_at) VALUES (?, ?, ?, ?)",
+        ["ses_peer", mcpSessionID("wiring-test-session"), "wiring test body", new Date().toISOString()],
+      );
+      raw.close();
+      const received = await Promise.race([
+        got,
+        new Promise<string[]>((_, reject) => setTimeout(() => reject(new Error("the socket wake loop never posted (wiring broken)")), 15000)),
+      ]);
+      // The wire shape: optional auth line + the user-message line. The
+      // auth line legitimately CARRIES the token (the host's own doc
+      // example); hygiene means the token never reaches LOGS or the
+      // JOURNAL - so assert the user-message line is token-free and
+      // check the journal + stderr separately.
+      expect(received.some((l) => l.includes('"type":"user"'))).toBe(true);
+      const userLine = received.find((l) => l.includes('"type":"user"'))!;
+      expect(userLine).not.toContain("wiring-test-token");
+      // The confirm wiring: the pluginLifecycle dispatch feeds the loop
+      // (the socketWakeForward seam) - a "complete" forward through the
+      // REAL dispatch path stamps delivered_at.
+      await mcp.request("tools/call", {
+        name: "plugin_lifecycle",
+        arguments: { event: "complete", session_id: "wiring-test-session" },
+      });
+      const rawDb = new Database(join(sandbox, "thatch.db"));
+      const stamped = rawDb
+        .query("SELECT delivered_at FROM chat_messages WHERE to_session = ?")
+        .get(mcpSessionID("wiring-test-session")) as { delivered_at: string | null } | null;
+      // The journal row: presence + path, never the token.
+      const journal = rawDb.query("SELECT value FROM runtime_state WHERE kind = 'claude_socket'").get() as { value: string } | null;
+      rawDb.close();
+      expect(stamped?.delivered_at ?? null).not.toBeNull();
+      expect(journal === null || !journal.value.includes("wiring-test-token")).toBe(true);
+    } finally {
+      mcp.proc.stdin.end();
+      server.close();
+      await mcp.close();
+      // The stderr channel (safe to read only after the process died -
+      // stderrText waits for the pipe to close): failures name the
+      // socket, never the token.
+      const stderr = await mcp.stderrText();
+      expect(stderr).not.toContain("wiring-test-token");
+      rmSync(sandbox, { recursive: true, force: true });
+    }
+  }, 30000);
+});
 
 describe("MCP server boot (characterization)", () => {
   test("boots over stdio, answers initialize, lists tools, dispatches a tool round trip", async () => {

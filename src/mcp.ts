@@ -16,6 +16,7 @@ import { peekQueue, consumeQueue, resetMissedCount } from "./extract-queue";
 import { buildExtractionPayload } from "./extraction";
 import { WatcherRegistry, ghApiRun } from "./watchers";
 import { computePluginStage, computePluginChatWake, rehydrateOwnWatchers } from "./flush";
+import { createSocketWakeLoop, socketWakeCadenceMs } from "./claude-socket";
 import { pluginToolName, type UpdateInstall } from "./prompts";
 import { createPluginLifecycle } from "./claude-plugin/lifecycle";
 import { maintainStableCliSymlink } from "./cli-bin";
@@ -325,6 +326,26 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
   const lifecycle = mode === "bundled"
     ? createPluginLifecycle({ db, model, repo, dbPath, watchers: watchers ?? undefined })
     : null;
+  // The socket wake loop (bundled mode only): the fast wake channel.
+  // DORMANT until an anchor exists; the mod's 30s poll is untouched.
+  // The env fallback reads the spawn-time session id (stale after a
+  // fork - the fork window is a documented known window; the next stage
+  // call re-anchors).
+  let socketWakeForward: ((kind: string) => void) | null = null;
+  const socketWake = mode === "bundled"
+    ? createSocketWakeLoop({
+        db,
+        projectDir,
+        anchor: () => rawSessionByPid.get(process.ppid) ?? process.env.CLAUDE_CODE_SESSION_ID ?? null,
+        socketPath: () => process.env.CLAUDE_CODE_MESSAGING_SOCKET,
+        token: () => process.env.CLAUDE_CODE_MESSAGING_TOKEN,
+        onForward: (handle) => {
+          socketWakeForward = handle;
+        },
+        cadenceMs: socketWakeCadenceMs(process.env.THATCH_CLAUDE_SOCKET_WAKE_MS),
+      })
+    : null;
+  if (socketWake) socketWake.start();
   const ctx: CoreContext = {
     db,
     model,
@@ -352,7 +373,12 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
             }
             return computePluginStage({ db, model, repo, dbPath, toolNamer: pluginToolName }, prompt, sessionID, transcriptPath);
           },
-          pluginLifecycle: (event) => lifecycle!.handle(event),
+          pluginLifecycle: (event) => {
+            // Every forward feeds the socket wake loop's activity map and
+            // confirmation (the alerts machine is untouched).
+            socketWakeForward?.(event.event);
+            return lifecycle!.handle(event);
+          },
           pluginChatWake: (sessionID: string) => computePluginChatWake(db, sessionID),
           // Host-owned extraction resolution for the bundled regime: the
           // queue here is keyed by the RAW host session id (the lifecycle
@@ -545,6 +571,9 @@ export async function runMcpServer(mode: McpServerMode = "standalone"): Promise<
     dbPath,
     stopVersionChecker,
     stopReleaseReportCheck,
+    // The socket wake loop (bundled mode only): its unref'd interval
+    // must not keep firing during graceful teardown.
+    stopSocketWake: () => socketWake?.stop(),
     // Bundled mode never wrote the version file - removing it here would
     // delete the STAMP a live standalone server owns (same shared path).
     removeVersionFile: mode === "standalone" ? removeVersionFile : () => {},
@@ -655,6 +684,10 @@ export function createMcpTeardown(deps: {
   dbPath: string;
   stopVersionChecker: () => void;
   stopReleaseReportCheck?: () => void;
+  /** The socket wake loop's stop (its unref'd interval would otherwise
+   *  keep firing during graceful teardown - the version checker's own
+   *  precedent). */
+  stopSocketWake?: () => void;
   removeVersionFile: (dbPath: string) => void;
 }): (reason: string) => Promise<void> {
   let inFlight: Promise<void> | undefined;
@@ -670,6 +703,11 @@ export function createMcpTeardown(deps: {
     // block the remaining ones (the sideband throwing on an
     // already-unlinked socket used to skip the model disposal and the
     // db close entirely).
+    try {
+      deps.stopSocketWake?.();
+    } catch (err) {
+      console.error(`[thatch] socket wake stop failed: ${err}`);
+    }
     try {
       deps.sideband.stop();
     } catch (err) {

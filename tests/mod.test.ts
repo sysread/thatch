@@ -212,6 +212,30 @@ describe("plugin mod: chat wake (Step C)", () => {
     expect(harness.lifecycleCalls.find((c) => c.event === "busy")?.wake).toBe(true);
   });
 
+  test("a socket-delivered wake (session.receive) marks the same provenance, never consuming", async () => {
+    const harness = installModsHarness({ instructions: "I", stageResponse: "" });
+    registerMod(harness.register, options);
+    await harness.run("session.start", {});
+    // The host delivers the wake nudge as an incoming message: the
+    // delivery's text carries the nudge prefix (defensive substring
+    // match - the exact field is a QA pin). The handler must NOT consume:
+    // the wake text must reach the model.
+    const result = await harness.run("session.receive", { event: { text: "[thatch] Chat: 1 unread message from alice-a0001.\nCall thatch_chat_read to read your inbox." } });
+    expect(result).not.toBeNull();
+    expect((result as { consumed?: unknown }).consumed).toBeUndefined();
+    await harness.run("turn.start", { agentId: undefined });
+    expect(harness.lifecycleCalls.find((c) => c.event === "busy")?.wake).toBe(true);
+  });
+
+  test("a NON-wake session.receive message sets no provenance", async () => {
+    const harness = installModsHarness({ instructions: "I", stageResponse: "" });
+    registerMod(harness.register, options);
+    await harness.run("session.start", {});
+    await harness.run("session.receive", { event: { text: "hey, what's the status over there?" } });
+    await harness.run("turn.start", { agentId: undefined });
+    expect(harness.lifecycleCalls.find((c) => c.event === "busy")?.wake).toBe(false);
+  });
+
   test("a refused submission is held and retried from turn.complete", async () => {
     const harness = installModsHarness({ instructions: "I", stageResponse: "" });
     registerMod(harness.register, options);

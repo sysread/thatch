@@ -255,7 +255,7 @@ export interface CoreContext {
    *  ($.prompt.submit) - the proactive delivery settings hooks never
    *  had. Same re-nudge window and delivered stamps as the fallback
    *  regime's chat-notify. Absent on the standalone server. */
-  pluginChatWake?: (sessionID: string) => string;
+  pluginChatWake?: (sessionID: string) => string | Promise<string>;
   /** Drains a session's extraction queue. On the MCP path this deletes the
    *  file-backed queue and resets the missed-nudge counter. On the opencode
    *  path this is unused (the tool.execute.after hook handles drain via
@@ -4291,7 +4291,7 @@ const pluginChatWakeDef: ToolDef = {
     if (!ctx.pluginChatWake) {
       return "Plugin chat wake is not available on this server.";
     }
-    return ctx.pluginChatWake(args.session_id as string);
+    return await ctx.pluginChatWake(args.session_id as string);
   },
 };
 

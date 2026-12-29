@@ -7,15 +7,9 @@
  */
 import { repoPathCache } from "../../db";
 import { detectRepo } from "../../git";
-import {
-  mcpSessionID,
-  CHAT_RENUDGE_MINUTES,
-  CHAT_CLI_SENDER,
-  renderChatParticipant,
-  isoMinutesAgo,
-} from "../../chat";
+import { mcpSessionID } from "../../chat";
+import { gatherChatWake } from "../../flush";
 import { chatEnabled, loadConfig, locutusEnabled } from "../../config";
-import { chatNotificationNudge } from "../../prompts";
 import { createHookHelpers } from "../hooks";
 import { stdinText } from "../../runtime-ops";
 import type { Subcommand } from "../types";
@@ -322,31 +316,27 @@ export const chatNotify: Subcommand = {
       // fires (the prompt hooks anchored the conversation), and minting
       // rows from contexts we do not understand is how the throwaway
       // sessionStart identities happened.
-      const anchor = mcpSessionID(claudeID ?? cursorID!);
-      if (!ctx.db.findChatSession(anchor)) {
+      const rawID = claudeID ?? cursorID!;
+      if (!ctx.db.findChatSession(mcpSessionID(rawID))) {
         console.log("{}");
         return;
       }
-      const pending = ctx.db
-        .pendingChatNotifications([anchor], isoMinutesAgo(CHAT_RENUDGE_MINUTES))
-        .filter((m) => m.to_session === anchor);
-      if (pending.length === 0) {
+      // The SHARED gather (the socket-wake seam): same budget split and
+      // send-time rule as the mod poll and the socket loop - the hook is
+      // the third Claude-side wake channel and inherits the cap (a mixed
+      // install can no longer route re-nudges past it). No cross-process
+      // lock here: the CLI process cannot share the server's chain, the
+      // documented mixed-install window.
+      const g = gatherChatWake(ctx.db, rawID);
+      if (!g.text) {
         console.log("{}");
         return;
       }
-      const senders = [
-        ...new Set(pending.map((m) => renderChatParticipant(m.from_name, m.from_session))),
-      ];
-      // Same sender-kind rule as the poller's nudge: CLI-sent rows are the
-      // user's own words, not agent mail.
-      const userRows = pending.filter((m) => m.from_session === CHAT_CLI_SENDER);
+      g.recordSend();
       // Stamp before emitting: the re-nudge window (not the model's
       // obedience) bounds repeats when the mail goes ignored.
-      ctx.db.markChatDelivered(pending.map((m) => m.id));
-      const nudge = chatNotificationNudge(senders, pending.length, {
-        fromUser: userRows.length > 0,
-        mixed: userRows.length > 0 && userRows.length < pending.length,
-      });
+      g.stamp();
+      const nudge = g.text;
       console.log(
         JSON.stringify(
           claudeID

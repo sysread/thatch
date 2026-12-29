@@ -2,13 +2,16 @@ import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { detectFlushHost, buildExtractionStage, buildSidebandNudgeParts, computePluginStage, type FlushPayload } from "../src/flush";
+import { detectFlushHost, buildExtractionStage, buildSidebandNudgeParts, computePluginStage, computePluginChatWake, type FlushPayload } from "../src/flush";
 import { pluginToolName } from "../src/prompts";
+import { mcpSessionID } from "../src/chat";
 import type { ToolInteraction } from "../src/extraction";
 import { ThatchDB } from "../src/db";
 import { MockEmbeddingModel } from "./mocks/embeddings";
 import { saveConfig } from "../src/config";
 import { SidebandServer, sidebandSocketPath } from "../src/sideband";
+import { makeChatDbFixture, disposeChatDbFixture } from "./mocks/chat-harness";
+import { Database } from "bun:sqlite";
 
 let dir: string;
 let originalQueueDir: string | undefined;
@@ -157,6 +160,53 @@ describe("rehydrateOwnWatchers (the hijack fix)", () => {
     expect(touched).toEqual(["rearm:own-session", "hydrate:own-session"]);
     // The foreign rows' shapes are never even parsed - the filter is the
     // session id alone.
+  });
+});
+
+describe("computePluginChatWake (characterization - the socket-wake split refactors this)", () => {
+  // The safe-to-modify audit found ZERO direct coverage on this function;
+  // the gather-vs-stamp split must not silently change the mod poll's
+  // contract ("returns text, stamps"). These tests pin today's behavior
+  // BEFORE the split; the split's caller adjusts them deliberately.
+  let cDbDir: string;
+  let cDbPath: string;
+  let cDb: ThatchDB;
+  let cRaw: Database;
+
+  beforeEach(() => {
+    ({ dbDir: cDbDir, dbPath: cDbPath, db: cDb, raw: cRaw } = makeChatDbFixture(() => new Set()));
+  });
+
+  afterEach(() => {
+    disposeChatDbFixture({ dbDir: cDbDir, dbPath: cDbPath, db: cDb, raw: cRaw, openTabsFixture: null });
+  });
+
+  test("no registered session returns empty", async () => {
+    expect(await computePluginChatWake(cDb, "no-such-session")).toBe("");
+  });
+
+  test("pending mail returns the nudge and stamps delivered; the immediate re-poll returns empty", async () => {
+    // The hook registers mcp rows under the HASHED id (chatHookLine ->
+    // mcpSessionID(hookSessionID)); computePluginChatWake resolves the
+    // same anchor. Seed exactly that shape.
+    const anchor = mcpSessionID("claude-ses-1");
+    cDb.registerChatSession(anchor, "p", null, "mcp", "claude");
+    cDb.registerChatSession("ses_a", "p", null, "opencode", "alice");
+    cDb.sendChatMessage("ses_a", "claude-a0001", "hello");
+    const text = await computePluginChatWake(cDb, "claude-ses-1");
+    expect(text).toContain("[thatch] Chat: 1 unread message from ");
+    expect(text).toContain("thatch_chat_read");
+    // Stamped: the immediate second poll finds nothing (the re-nudge
+    // window bounds repeats).
+    expect(await computePluginChatWake(cDb, "claude-ses-1")).toBe("");
+  });
+
+  test("mail to a DIFFERENT session does not leak into this wake", async () => {
+    cDb.registerChatSession(mcpSessionID("claude-ses-2"), "p", null, "mcp", "c2");
+    cDb.registerChatSession(mcpSessionID("claude-ses-3"), "p", null, "mcp", "c3");
+    cDb.registerChatSession("ses_a", "p", null, "opencode", "alice");
+    cDb.sendChatMessage("ses_a", "c3-a0001", "not mine");
+    expect(await computePluginChatWake(cDb, "claude-ses-2")).toBe("");
   });
 });
 

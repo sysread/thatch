@@ -225,17 +225,36 @@ identity for the conversation, and the model uses the returned name from
 there. That identity does not survive a compacted context - re-register
 then, or stay with the hook setup that re-anchors it.
 
-**Delivery model.** opencode and Claude Code's plugin regime can start a
-turn when mail arrives while you are away (the chat-wake poller). The
-other paths surface mail at their hook points, and both wake the agent
-when a turn ends:
+**Delivery model.** Mail wakes your agent on every host, but the timing
+differs. opencode and Claude Code (when running thatch's plugin regime -
+the native Claude Code integration `thatch setup --claude` installs) can
+start a turn while you are away. Claude Code's fast path and its
+fallback:
 
-- **Cursor** checks the mailbox when a turn ends (the `stop` hook): unread
-  mail is auto-submitted as a follow-up message, so the agent reads it
-  without you typing anything. The notification is a pointer (sender
-  names + count, never message bodies); bodies flow only through the
-  framed `chat_read`. A loop cap bounds consecutive follow-ups, and an
-  aborted or errored turn is never auto-continued.
+- **Claude Code (plugin regime)**: pending mail goes straight to the
+  session's inbox socket, and an idle session starts a turn on it in
+  about a second. Delivery is confirmed the honest way: the fast path
+  waits for the session to actually run a turn before it counts the mail
+  as delivered. If Claude Code's own `crossSessionInbound` setting (in
+  your Claude Code settings; your organization can also set it) is
+  `refuse` or `hold`, the socket silently drops those posts - so after
+  two posts that produced no turn, the fast path switches itself off and
+  the chat-wake poller (the 30-second poll that checks the mailbox and
+  starts a turn) takes over. You keep delivery; you lose the speed.
+  When several messages arrive back to back, each wake announces every
+  message waiting, and the next wake waits for the previous one to
+  finish - so under constant mail the fast path delivers about as often
+  as the 30-second poll would.
+- **opencode** wakes the same way through its own session API - that is
+  the path the Claude Code fast path imitates.
+- **Cursor and Claude Code's hooks regime** check the mailbox when a turn
+  ends: unread mail arrives as a turn-end reminder and the turn
+  continues so the agent reads it without you typing anything. What the
+  agent receives is a pointer - sender names and a count, never message
+  bodies; the agent pulls the bodies itself through `chat_read`, which
+  renders other sessions' mail as framed, untrusted content. A cap
+  bounds how many of these turn-end continuations can fire in a row, and
+  an aborted or errored turn is never auto-continued.
 - **Claude Code** also checks at turn end (the `Stop` hook): unread mail
   arrives as a Stop-hook reminder and the turn continues so the agent
   reads it. The host's own loop protections plus the delivered stamp

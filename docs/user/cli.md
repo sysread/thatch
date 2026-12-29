@@ -521,6 +521,7 @@ the resolved store and how it was resolved.
 | `THATCH_PREDICTION_THRESHOLD` | `0.60` | Similarity threshold for prediction auto-fire and the prediction_query tool floor |
 | `THATCH_BEHAVIOR_THRESHOLD` | `0.60` | Similarity threshold for behavior auto-fire |
 | `THATCH_CHAT_WAKE_SPREAD_MS` | `5000` | Window over which one cycle's chat wake prompts spread out (0 = all at once) |
+| `THATCH_CLAUDE_SOCKET_WAKE_MS` | `2000` | Cadence of the Claude Code plugin's socket wake loop (0 = off; the mod's 30s poll carries delivery) |
 | `CLAUDE_PROJECT_DIR` | (falls through) | Claude Code project directory (used when `THATCH_PROJECT_DIR` and `CURSOR_PROJECT_DIR` are unset) |
 | `CURSOR_PROJECT_DIR` | (falls through) | Cursor project directory (used when `THATCH_PROJECT_DIR` is unset) |
 | `THATCH_WATCH_DEATH_MINUTES` | `120` | Pending-age threshold before a dead session's watchers are cancelled and announced |

@@ -558,6 +558,31 @@ export function registerMod(on: ModRegistrar, options: ThatchModOptions): void {
 
     return next(e);
   });
+  // The socket wake's provenance: the host TELLS the mod a message
+  // arrived. The delivery whose text carries the wake nudge's stable
+  // prefix sets the same flag the poll path sets on submit-accepted -
+  // a REAL event replacing the poll's best-effort inference for the
+  // socket path (the poll's own flag stays for its own path; either
+  // source sets it, turn.start consumes it). NOT load-bearing for
+  // delivery: the server-side post-then-confirm owns that. Never
+  // consume - returning { consumed } would withhold the wake from the
+  // model. The event's payload shape on a socket-posted message is a QA
+  // pin; the substring match over the delivery's text fields is the
+  // defensive posture until pinned.
+  on("session.receive", {}, async (_, e, next) => {
+    const texts: string[] = [];
+    for (const candidate of [e?.event, e?.message, e]) {
+      const t = typeof candidate === "object" && candidate !== null
+        ? ((candidate as { text?: unknown }).text ?? (candidate as { content?: unknown }).content)
+        : candidate;
+      if (typeof t === "string") texts.push(t);
+    }
+    if (texts.some((t) => t.includes("[thatch] Chat:"))) {
+      wakeInFlight = true;
+    }
+    return next(e);
+  });
+
   on("command.run", { command: "thatch_compact" }, async ($) => {
     return await armWrapup($, options, "compact");
   });

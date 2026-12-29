@@ -128,6 +128,12 @@ export const ENV_KNOBS: EnvKnob[] = [
     default: "5000",
   },
   {
+    name: "THATCH_CLAUDE_SOCKET_WAKE_MS",
+    description:
+      "Cadence in milliseconds of the Claude Code plugin's socket wake loop (the bundled server's fast chat-wake channel); 0 disables the loop and the mod's 30s poll carries delivery alone (clamped to 500..30000).",
+    default: "2000",
+  },
+  {
     name: "THATCH_CHILD_RECONCILE_MS",
     description: "How often the runtime reconciles background extraction child sessions, in milliseconds.",
     default: "10000",

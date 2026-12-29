@@ -799,13 +799,69 @@ Chat works on every host. Earlier designs for the MCP path - a JSONL
 temp-file inbox, a socket or daemon - were rejected: the DB already is the
 inbox, and MCP hosts cannot hold connections across turns, so both
 degenerate to the turn-granularity polling the tools already provide. The
-wake analog is the existing hook channel.
+wake analog is the existing hook channel. (Since v2.1.224 Claude Code
+also binds a per-session inbox socket; the plugin regime now uses it as a
+WAKE channel, not an inbox - see the socket wake section below. The DB
+stays the inbox; the socket only starts the turn.)
 
 | Host        | Send/receive | New-mail signal                                        | Echo bubbles |
 |-------------|--------------|--------------------------------------------------------|--------------|
 | opencode    | yes          | synthetic wake (idle-gated)                          | yes          |
-| claude code | yes          | Stop-hook reminder at turn end + flush-tools hook line | no           |
+| claude code | yes          | socket wake (fast path) + mod poll; Stop-hook reminder at turn end (hooks regime) | no |
 | cursor      | yes          | flush-tools hook line + chat-notify follow-up at turn end | no        |
+
+## The Claude Code socket wake (plugin regime)
+
+The mod's 30s poll is the Claude Code wake fallback; the FAST path is the
+session's own inbox socket. The bundled MCP server is a child of the
+session's Claude process, so it holds three things no other thatch
+process has: the session's identity (the stage call anchors server ppid
+-> session id), the messaging env
+(`CLAUDE_CODE_MESSAGING_SOCKET`/`_TOKEN`, which the MCP subprocess
+inherits - live-verified v2.1.330), and the host's own-child delivery
+bypass. When pending mail exists, it posts the same wake nudge the poll
+would submit straight to the socket; a post to an idle session starts a
+new turn in about a second (live-verified).
+
+The mechanism exists because the host ACCEPTS the post's bytes and then
+silently drops them when `crossSessionInbound` is `refuse` (or an
+explicit `hold`) - a poster cannot distinguish accepted-and-delivered
+from accepted-and-dropped. So the loop never stamps mail delivered at
+post time:
+
+- Posted rows sit in-flight until ANY lifecycle forward arrives from the
+  session (a live conversation the post reached); only then do they
+  stamp. A received `session-end` forward cancels the batch without
+  counting - a real end is not a channel failure.
+- A confirm window (30s) that expires with no forward counts a swallow:
+  a refuse/hold drop, a user interrupt, or a slow host - all
+  indistinguishable from the poster's side. The SECOND swallow with no
+  confirmed post in between disables the loop for the process lifetime
+  (one stderr line); the mod's poll carries delivery from then on. A
+  server restart re-arms.
+- The wire format: an optional auth line
+  (`{"type":"auth","token":"<token>"}`) then
+  `{"type":"user","message":{"role":"user","content":"<text>"}}`. The
+  token lives in the server's env only - never logged, never journaled.
+  The journal row (`claude_socket` in runtime_state, keyed by the raw
+  session id) records the socket path for other readers; it is
+  best-effort by contract (the rehydration sweeps may delete it) and
+  never gates behavior.
+
+The wake budget (`chat_wakes`, the shared 6/hour cap with the
+first-delivery exemption) is enforced on the Claude side by the SHARED
+gather helper all three Claude-side wake channels call - the mod poll,
+the socket loop, and the hooks regime's `chat-notify` Stop hook. Under a
+spent budget a mixed batch delivers its fresh rows and holds the
+re-nudges, exactly the opencode poller's split. Before this change the
+Claude paths recorded no budget at all; re-nudges on them can now be
+budget-held where they previously always flowed.
+
+Cadence: `THATCH_CLAUDE_SOCKET_WAKE_MS` (default 2000, 0 disables,
+clamped 500..30000). Under continuously arriving mail the one-in-flight
+rule caps the fast channel at one batch per confirm window - steady-state
+throughput equals the poll's; the fast path's win is the first mail after
+a quiet stretch.
 
 MCP identity is anchored by the host hook: `chatHookLine(sessionID)` in
 `bin/thatch` ensure-registers `mcp_<sha256(host session id)[0:12]>` at
