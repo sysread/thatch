@@ -65,6 +65,9 @@ jobs:
       - run: bunx tsc -p tsconfig.check.json
       - run: bun test tests/*.test.ts
       - run: bunx markdownlint-cli2
+      # Mirrors ci.yml's linkguard job: the tag push did not trigger
+      # ci.yml, so the publish gate re-runs the full check set.
+      - run: bun bin/linkguard.ts
 
   publish:
     needs: test

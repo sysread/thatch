@@ -77,6 +77,7 @@ execution directly via bun assertions. These are fast and run in parallel.
 | UC-150 | watcher-persistence-matrix | a watch survives reload, restart resume, and a worktree re-home; the strand sweep reclaims gone sessions' rows |
 | UC-151 | embed-daemon-share-fallback | two MCP servers on one DB+model share one daemon (hello pid); daemon death degrades the boot-spawner cleanly while a fresh-memo prober recovers in-request; the cooldown expiry heals without a restart |
 | UC-155 | coordinate-command | the /thatch/coordinate command + thatch-coordinate skill pair: registration, thin-couch command rendering, MCP prompt parity, and the lifecycle's load-bearing markers (opener, precedence ladder, cross-reference) |
+| UC-091 | ci-gate | `mise run check` exits 0 on a clean tree and ci.yml runs the same gate checks (typecheck, tests, markdownlint, linkguard) on pushes to main and PRs targeting main |
 
 ### Live use cases
 

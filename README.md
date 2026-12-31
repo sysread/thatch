@@ -259,7 +259,7 @@ itself: no PR comment text, no logs.
 
 ```bash
 bun install
-mise run check     # typecheck + bun test + markdownlint (the CI gate)
+mise run check     # typecheck + bun test + markdownlint + linkguard (the CI gate)
 ```
 
 On Nix, `nix develop` drops you into a shell with bun, mise, and node

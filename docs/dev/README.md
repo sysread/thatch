@@ -461,7 +461,7 @@ behavior cycle (agent-driven, self-graded)
 ```bash
 bun install        # deps
 bun test           # full suite; no network, no real config dirs
-mise run check     # typecheck + bun test + markdownlint (the CI gate)
+mise run check     # typecheck + bun test + markdownlint + linkguard (the CI gate)
 opencode           # self-host via opencode.json plugin path (see root README)
 ```
 
@@ -507,6 +507,7 @@ authenticate through GitHub's OIDC exchange instead. Prerequisites:
   deliberately sets **no `registry-url`**, which would write a
   token-expecting `.npmrc` that preempts the OIDC exchange.
 
-CI (`.github/workflows/ci.yml`) runs `tsc` (typecheck), `bun test`, and
-`markdownlint-cli2` on every push/PR to `main` — the never-merge-broken
+CI (`.github/workflows/ci.yml`) runs `tsc` (typecheck), `bun test`,
+`markdownlint-cli2`, and `bin/linkguard.ts` (internal links and anchors) on
+pushes to `main` and PRs targeting `main` — the never-merge-broken
 guard before a release.

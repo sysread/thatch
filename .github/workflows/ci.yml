@@ -27,6 +27,19 @@ jobs:
       - run: bun test tests/*.test.ts
       - run: bunx markdownlint-cli2
 
+  # Linkguard: validates every internal link and anchor in README.md and
+  # docs/**/*.md (the broken-links class PR #38 fixed - idea by
+  # Aws-Abdulsattar). Stdlib only, so no bun install; joins the `test`
+  # summary's needs list below so a broken link blocks the required check.
+  linkguard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - run: bun bin/linkguard.ts
+
   # The node floor leg (node 22.13, the oldest runtime with node:sqlite
   # unflagged): typecheck the repo against the SAME dependency version
   # surface the bun legs use (every dep pinned to its bun.lock-resolved
@@ -57,7 +70,7 @@ jobs:
   # go green over a red gate. The step then fails unless every leg
   # succeeded.
   test:
-    needs: [test-matrix, node-floor]
+    needs: [test-matrix, node-floor, linkguard]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:

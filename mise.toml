@@ -37,9 +37,13 @@ run = "bunx tsc -p tsconfig.check.json"
 description = "Lint markdown docs (README.md + docs/, excluding docs/plans)"
 run = "bunx markdownlint-cli2"
 
+[tasks.linkguard]
+description = "Check internal links and anchors in README.md + docs/**/*.md"
+run = "bun bin/linkguard.ts"
+
 [tasks.check]
-description = "Typecheck, run tests, and lint markdown docs"
-run = "bunx tsc -p tsconfig.check.json && bun test tests/*.test.ts && bunx markdownlint-cli2"
+description = "Typecheck, run tests, lint markdown docs, and check internal links"
+run = "bunx tsc -p tsconfig.check.json && bun test tests/*.test.ts && bunx markdownlint-cli2 && bun bin/linkguard.ts"
 
 [tasks.release]
 description = "Bump version, commit, tag, and push (args: patch|minor|major)"

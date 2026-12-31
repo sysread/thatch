@@ -5,14 +5,15 @@ import { registerUseCase, type UseCase, type QaContext } from "../runner";
  * UC-091: CI gate.
  *
  * Automatable: runs `mise run check` from the repo root and verifies
- * it exits 0. The check runs typecheck, tests, and markdownlint.
+ * it exits 0. The check runs typecheck, tests, markdownlint, and the
+ * linkguard internal-link check.
  */
 
 const useCase: UseCase = {
   name: "UC-091-ci-gate",
   preconditions: [
     "- A clean checkout of the main branch (no uncommitted changes)",
-    "- Bun 1.3.14 installed (pinned via mise)",
+    "- Bun 1.4.2 installed (pinned via mise)",
     "- mise installed and configured",
   ].join("\n"),
   steps: [
@@ -20,14 +21,16 @@ const useCase: UseCase = {
     "2. Verify the typecheck step passes (bunx tsc -p tsconfig.check.json).",
     "3. Verify the test step passes (bun test).",
     "4. Verify the markdownlint step passes (bunx markdownlint-cli2).",
-    "5. Check .github/workflows/ci.yml and verify the same jobs run on push/PR to main.",
+    "5. Verify the linkguard step passes (bun bin/linkguard.ts).",
+    "6. Check .github/workflows/ci.yml and verify the same jobs run on push/PR to main.",
   ].join("\n"),
   expected: [
     "- mise run check exits 0 on a clean main branch.",
     "- Typecheck passes with zero errors.",
     "- All unit tests pass.",
     "- Markdownlint passes.",
-    "- CI runs the same three jobs on push/PR to main.",
+    "- Linkguard passes (no broken internal links or anchors).",
+    "- CI runs the same four jobs on push/PR to main.",
   ].join("\n"),
 
   async run(ctx: QaContext) {
@@ -62,6 +65,14 @@ const useCase: UseCase = {
     }
     if (!ciContent.includes("markdownlint")) {
       console.log("  FAIL: CI workflow missing markdownlint step");
+      return "FAIL";
+    }
+    if (!ciContent.includes("linkguard")) {
+      console.log("  FAIL: CI workflow missing linkguard job");
+      return "FAIL";
+    }
+    if (!ciContent.includes("bin/linkguard.ts")) {
+      console.log("  FAIL: CI workflow does not run bin/linkguard.ts");
       return "FAIL";
     }
 
