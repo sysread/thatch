@@ -13,7 +13,7 @@ guide is [../../user/report-filing.md](../../user/report-filing.md).
 ## Design: three surfaces, one contract
 
 - The skills (artifacts/skills/, registered in
-  [src/skills.ts](../../src/skills.ts)) are installed unconditionally -
+  [src/skills.ts](../../../src/skills.ts)) are installed unconditionally -
   every host gets both: one for bugs, one for feature requests, never a
   type branch inside a skill (the same rule the CLI's namespace registry
   follows). Their shared spine:
@@ -37,10 +37,10 @@ guide is [../../user/report-filing.md](../../user/report-filing.md).
 **The doctor surfaces** ([doctor.md](doctor.md)):
 `thatch doctor report` (the namespace child) and the shared
 `thatch_doctor` tool both render `collectDoctorReport` from
-[src/doctor.ts](../../src/doctor.ts) - one collector, two renderers,
+[src/doctor.ts](../../../src/doctor.ts) - one collector, two renderers,
 same data, home paths shortened by the collector.
 
-**The release loop** ([src/release-reports.ts](../../src/release-reports.ts)):
+**The release loop** ([src/release-reports.ts](../../../src/release-reports.ts)):
 a daily check in both long-running processes (the opencode plugin and
 the MCP server, in either regime - wired OUTSIDE the standalone gate,
 whose skew rationale does not transfer). It matches the registry

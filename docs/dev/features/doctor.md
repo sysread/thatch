@@ -26,7 +26,7 @@ MCP server warned "you are in the plugin regime, remove the standalone
 entry" whenever claude's regime marker read plugin - including servers
 spawned by OTHER MCP hosts (an opencode manual MCP config, the gemini
 cli), whose sessions had nothing to do with claude's regime. The fix
-([standaloneRegimeHost](../../src/version-check.ts)): the server
+([standaloneRegimeHost](../../../src/version-check.ts)): the server
 resolves its host from spawn-env evidence only (CURSOR_PROJECT_DIR for
 Cursor; CLAUDE_CODE_SESSION_ID / CLAUDE_PROJECT_DIR for Claude Code) and
 reads no host's regime marker without it.
@@ -121,7 +121,7 @@ even with claude uninstalled, because any session whose cwd is under
 - Version check ([sideband.md](sideband.md) context,
   [cli.md](cli.md)): the mod-liveness stamp, the regime marker, the npm
   cache, and `MOD_LIVENESS_STALE_MS` all live in
-  [src/version-check.ts](../../src/version-check.ts); the doctor is a
+  [src/version-check.ts](../../../src/version-check.ts); the doctor is a
   reader, never a writer.
 - Cross-session chat ([cross-session-chat.md](cross-session-chat.md)):
   the opencode daemon check reads the chat registry's opencode rows and
