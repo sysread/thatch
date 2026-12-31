@@ -91,7 +91,10 @@ timed-out accepted entries to pending:
    gates re-triggering while a child runs
 2. Peeks the buffer to count pending interactions
 3. Creates a child session via
-   `session.create({ title: "thatch-extraction" })` (top-level in the project directory; the runtime records the parent link)
+   `session.create({ title: "thatch-extraction", parentID })` - a true
+   subagent child of the triggering parent, so the mobile/web
+   conversation list (parentID=null filter) never shows it; the runtime
+   also records the parent link eagerly (idempotent with the event's)
 4. The `session.created` event fires, populating `childToParent` and
    `parentSnapshots` (a snapshot of the full pending buffer at dispatch
    time — journal-recovery data only; claims subsumed the snapshot drain)

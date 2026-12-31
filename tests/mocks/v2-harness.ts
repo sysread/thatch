@@ -72,6 +72,9 @@ export interface V2HarnessOptions {
   omitRpc?: boolean;
   /** The id session.create returns (the extraction/child session). */
   childID?: string;
+  /** Override session.create's return (recorded first) - e.g. a
+   * server-semantics emulation that echoes parentID. */
+  create?: (input: any) => Promise<any>;
   /** Override session.get's return (recorded first). */
   get?: (input: any) => Promise<any>;
   /** Override session.context's return (recorded first) - e.g. canned
@@ -174,6 +177,7 @@ export function makeV2Harness(dir: string, options?: V2HarnessOptions): V2Harnes
       create: async (input: any) => {
         calls.create.push(input);
         flowLog.push("create");
+        if (options?.create) return options.create(input);
         return { id: childID };
       },
       move: async (input: any) => {

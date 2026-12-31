@@ -3,6 +3,7 @@ import { setup } from "../src/opencode/v2";
 import {
   addedTools,
   contextHook,
+  currentHarness,
   makeContext,
   promptHook,
   queueEvent,
@@ -76,7 +77,9 @@ describe("opencode v2 adapter", () => {
     // The whole opencode v2 lifecycle through the real adapter, with the
     // model passing NO session ids anywhere: parent work buffers -> parent
     // idle (session.execution.succeeded) creates the child via
-    // sessionCreate (childToParent set eagerly - v2 create has no parentID)
+    // sessionCreate with the parent's id in the create input (a true
+    // subagent child; the eager childToParent set guards the gap before
+    // the session.created event pumps)
     // -> the child fetches with no id (auto-resolves to the parent via
     // childToParent) -> the child acks with no id -> the parent's buffer is
     // drained. No prompt-hook injection ever carried an extraction nudge.
@@ -93,7 +96,8 @@ describe("opencode v2 adapter", () => {
       result: { content: "abc123 real work" },
     });
 
-    // Parent idle: the plugin creates the extraction child itself.
+    // Parent idle: the plugin creates the extraction child itself, as a
+    // true child (the create input carries the parent's session id).
     await queueEvent({
       type: "session.execution.succeeded",
       location: { directory: SESSION_DIR },
@@ -202,5 +206,120 @@ describe("opencode v2 adapter", () => {
     await queueEvent({ type: "session.execution.succeeded", data: { sessionID: "v2-test-child" } });
     await waitFor("child deleted", () => sessionRemoveCalls.length === 1);
     expect(sessionRemoveCalls[0]).toEqual({ sessionID: "v2-test-child" });
+  });
+
+  test("extraction child is a true child: native event linkage dedupes with the eager set", async () => {
+    // The full lifecycle with the session.created event carrying the
+    // parent natively (the server publishes info.parentID for a true
+    // child, translateEvent maps it). The event's set and the eager set
+    // in triggerExtraction write the same mapping - the observable
+    // contract is exactly-once drain: the child's no-id fetch retargets
+    // once, the ack completes the claim once, and nothing requeues (a
+    // double-set that clobbered the snapshot would drain twice or leave
+    // the buffer half-consumed).
+    const context = makeContext();
+    cleanup = (await setup(context as any)) as () => Promise<void>;
+    const fetchTool = addedTools.find((t) => t.name === "thatch_get_extraction_payload")!;
+
+    await toolAfterHook!({
+      tool: "bash",
+      sessionID: "ses_v2_native_link",
+      input: { command: "git status" },
+      status: "completed",
+      result: { content: "native-link-work" },
+    });
+    await queueEvent({
+      type: "session.execution.succeeded",
+      location: { directory: SESSION_DIR },
+      data: { sessionID: "ses_v2_native_link" },
+    });
+    await waitFor("child created", () => sessionCreateCalls.length === 1);
+    expect(sessionCreateCalls[0].parentID).toBe("ses_v2_native_link");
+
+    // The server's session.created for the created child, natively linked.
+    await queueEvent({
+      type: "session.created",
+      location: { directory: SESSION_DIR },
+      data: { sessionID: "v2-test-child", info: { id: "v2-test-child", parentID: "ses_v2_native_link" } },
+    });
+    await waitFor("child linked natively", () => sessionPromptCalls.length >= 1);
+
+    const served = await fetchTool.execute({}, { sessionID: "v2-test-child", agent: "general" });
+    expect(String((served as any).content)).toContain("native-link-work");
+
+    await toolAfterHook!({
+      tool: "thatch_extraction_done",
+      sessionID: "v2-test-child",
+      input: {},
+      status: "completed",
+      result: { content: "[acknowledged]" },
+    });
+
+    // Exactly-once: an explicit-id fetch for the parent now finds nothing
+    // (the ack completed the claim; a duplicate linkage would have left
+    // entries pending or requeued them).
+    const drained = await fetchTool.execute(
+      { session_id: "ses_v2_native_link" },
+      { sessionID: "ses_v2_unrelated", agent: "general" },
+    );
+    expect(String((drained as any).content)).toContain("No queued tool interactions");
+
+    // Negative assertion, house pattern (bounded settle, then expect no
+    // change): a waitFor here would pass on the first poll and guard
+    // nothing. Still exactly one child - the ack did not re-trigger.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sessionCreateCalls.length).toBe(1);
+  });
+
+  test("extraction child never appears in the parentID=null conversation list (server-semantics characterization)", async () => {
+    // Characterization of the mobile/web conversation list against an
+    // emulation of the server contract documented in
+    // docs/plans/extraction-session-visibility.md: create stores
+    // the session with parentID (replacing the passed location), and the
+    // list endpoint with parentID=null returns only root, non-archived
+    // sessions. The adapter's obligation is only the create input - the
+    // test fails if the adapter ever stops sending parentID, because the
+    // emulated list would then surface the child.
+    const sessions = new Map<string, { id: string; parentID: string | null }>();
+    const context = makeContext({
+      create: async (input: any) => {
+        const id = "v2-test-child";
+        sessions.set(id, { id, parentID: input.parentID ?? null });
+        return { id, parentID: input.parentID ?? null };
+      },
+      list: async (input: any) => {
+        if (input.parentID === null) {
+          const roots = [...sessions.values()].filter((s) => s.parentID === null);
+          return { data: roots, cursor: {} };
+        }
+        return { data: [...sessions.values()], cursor: {} };
+      },
+    });
+    cleanup = (await setup(context as any)) as () => Promise<void>;
+
+    await toolAfterHook!({
+      tool: "bash",
+      sessionID: "ses_v2_list_shape",
+      input: { command: "git log" },
+      status: "completed",
+      result: { content: "list-shape-work" },
+    });
+    await queueEvent({
+      type: "session.execution.succeeded",
+      location: { directory: SESSION_DIR },
+      data: { sessionID: "ses_v2_list_shape" },
+    });
+    await waitFor("child created", () => sessionCreateCalls.length === 1);
+
+    // The conversation-list query shape (SESSION_INDEX_PATH):
+    // parentID=null, archived=false.
+    const page = await currentHarness!.context.session.list({ parentID: null, archived: false });
+    // Only the parent appears; the extraction child (parentID set) is
+    // absent by construction. The parent itself was never registered in
+    // the emulation (only created sessions are), so the page is empty -
+    // the load-bearing assertion is the child's absence.
+    const ids = page.data.map((s: { id: string }) => s.id);
+    expect(ids).not.toContain("v2-test-child");
+    expect(sessions.get("v2-test-child")!.parentID).toBe("ses_v2_list_shape");
   });
 });

@@ -19,11 +19,11 @@ const useCase: UseCase = {
     "- An isolated fixture with THATCH_DB_PATH and XDG_CONFIG_HOME set",
   ].join("\n"),
   steps: [
-    "1. Load the v2 adapter. Buffer a real tool interaction for a parent session, then fire its idle: the adapter creates and prompts the extraction child.",
-    "2. Fire the child's idle. Verify the cleanup called session.remove with the child's id (the picker stays clean, `-c` cannot land in the child).",
+    "1. Load the v2 adapter. Buffer a real tool interaction for a parent session, then fire its idle: the adapter creates and prompts the extraction child (as a true subagent child - the create input carries the parent's session id).",
+    "2. Fire the child's idle. Verify the cleanup called session.remove with the child's id (a completed extractor does not linger in the parent's subagent surface or the server's storage).",
   ].join("\n"),
   expected: [
-    "- The extraction child's idle triggers session.remove({sessionID: childID}) - extraction children no longer accumulate in the session picker.",
+    "- The extraction child's idle triggers session.remove({sessionID: childID}) - completed extraction children do not linger in the parent's subagent surface; and the create input carried the parent's session id.",
   ].join("\n"),
 
   async run(ctx: QaContext) {
@@ -72,6 +72,13 @@ const useCase: UseCase = {
           data: { sessionID: "ses-qa-120-parent" },
         });
         if (!(await v2wait("extraction child created", () => harness.calls.create.length === 1))) return false;
+        // The child is a true subagent child: the create input carries
+        // the parent's session id (the QA-tier pin for the visibility
+        // fix - the mobile/web conversation list filters parentID=null).
+        if (harness.calls.create[0].parentID !== "ses-qa-120-parent") {
+          console.log(`  FAIL: session.create should carry the parent's id, got ${JSON.stringify(harness.calls.create[0])}`);
+          return false;
+        }
 
         // The child's idle finishes the extraction child: metrics toast
         // (none - it wrote no memories), claim-scoped buffer completion,

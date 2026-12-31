@@ -41,16 +41,18 @@ export class DeliverySkippedError extends Error {
 
 export interface HostCapabilities {
   /**
-   * Create a session. Returns its id. The host's create API has no
-   * parentID, so an extraction child is a top-level session in the
-   * parent's project directory and only the title carries over; the
-   * runtime records the parent link in its own maps.
+   * Create a session. Returns its id. When parentID is set the child is a
+   * true subagent child of that session: the server replaces the passed
+   * location with the parent's, and the mobile/web conversation list
+   * (parentID=null filter) never shows it. The runtime still records the
+   * parent link in its own maps (the session.created event pumps
+   * asynchronously and must not gate the child's first payload fetch).
    */
-  sessionCreate(input: { title: string }): Promise<{ id: string }>;
+  sessionCreate(input: { title: string; parentID?: string }): Promise<{ id: string }>;
   /**
-   * Delete a session (extraction-child cleanup, so the picker stays clean
-   * and `-c` resume does not land in a child). session.remove on the
-   * promise domain (upstream #52387).
+   * Delete a session (extraction-child cleanup, so a completed extractor
+   * does not linger in the parent's subagent surface or the server's
+   * storage). session.remove on the promise domain (upstream #52387).
    */
   sessionDelete(id: string): Promise<void>;
   /**

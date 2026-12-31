@@ -41,9 +41,11 @@ guarded by a
 tombstone, and a write that matches it is held and surfaced rather than
 saved (see the memory guide's "Deleted memories are guarded").
 
-You see the toast. You do not see the nudge or the child session. The
-extraction runs in the background and does not interrupt your
-conversation.
+You see the toast. You do not see the nudge or the child session in your
+conversation - the child may appear only in the session's subagent
+surface. The extraction runs in the background and does not interrupt
+your conversation. The child is linked to your session as a subagent,
+so the mobile and web conversation lists never show it.
 
 ## Fallback path (Claude Code and Cursor)
 

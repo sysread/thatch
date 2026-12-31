@@ -1328,11 +1328,11 @@ export async function createRuntime(input: {
         }
         // Restart-window leak fix: the child's opencode session row is
         // global and outlives this journal, so an extraction child whose
-        // idle event died with the old process would sit in the session
-        // picker forever (and `-c` can land in it). Finalize through the
-        // host, best-effort. Kindless pre-marker rows are left to the
-        // strand sweep's title-based pass, which never touches
-        // host-created task children.
+        // idle event died with the old process would linger in the
+        // server's storage and the parent's subagent surface. Finalize
+        // through the host, best-effort. Kindless pre-marker rows are
+        // left to the strand sweep's title-based pass, which never
+        // touches host-created task children.
         if (rec?.kind === "extraction") {
           void caps.sessionDelete(row.sessionID).catch((err) =>
             debug("strand-sweep", `restart finalize failed for ${row.sessionID}: ${err}`),
@@ -2073,8 +2073,13 @@ export async function createRuntime(input: {
     const batch = extraction.peek(parentID);
     const promptText = extractionDirectPrompt(batch.length);
 
+    // parentID makes the child a true subagent child: the server
+    // replaces the passed location with the parent's, and the mobile/web
+    // conversation list (parentID=null filter) never shows it - the
+    // visibility fix for the extraction-session-noise report.
     const result = await caps.sessionCreate({
       title: EXTRACTION_CHILD_TITLE,
+      parentID,
     });
     // session.created event fires here, setting childToParent and
     // parentSnapshots (snapshot of the full pending buffer, since we
@@ -2090,10 +2095,18 @@ export async function createRuntime(input: {
     // it can only ever refer to this machinery session, and it ages out
     // with the auto-row TTL.
     db.markChatMachinery(childId, "extraction");
-    // The session API cannot create a CHILD session (no parentID in its
-    // create input), so the adapter returns a top-level session and no
-    // session.created event carries the parent mapping. Set both here
-    // eagerly (idempotent).
+    // The event carries the parent mapping natively (the child was
+    // created with parentID); this eager set is the redundancy
+    // guarantee. Correctness rests on the pump's sequential per-event
+    // await and this call site running in-pump: the child's
+    // session.created event queues behind this block, so the mapping
+    // exists before the pump can act on the child - and before the
+    // child's first payload fetch, which retargets to the parent
+    // through it. childToParent is first-write-wins here (the event
+    // writes the same value); parentSnapshots is not - the event's
+    // unconditional re-set can widen the snapshot with buffer entries
+    // that arrived in between (the pre-existing event-path behavior,
+    // left unchanged).
     if (!childToParent.has(childId)) {
       childToParent.set(childId, parentID);
       parentSnapshots.set(childId, [...extraction.peek(parentID)]);
@@ -2193,9 +2206,9 @@ export async function createRuntime(input: {
       extraction.consume(sessionID);
     } else if (targetID && targetID !== sessionID) {
       // A completion ack for ANOTHER session - the fact-extractor sub-agent
-      // naming its parent. v2 links no parentID on dispatched sessions
-      // (SessionCreateInput has none), so childToParent cannot know this
-      // relationship and the explicit session_id is the only signal that
+      // naming its parent. The runtime may not hold this linkage (an MCP
+      // host has no session event feed to learn it from), so the explicit
+      // session_id is the only signal that
       // the target's accepted entries are accounted for. Completion is
       // scoped to the child's claimed delivery; a no-claim ack is a no-op
       // for the same reason as above - the ack proves nothing was
@@ -2636,9 +2649,11 @@ export async function createRuntime(input: {
         // touch; no host-db consult, no other guards (a live row implies
         // tombstone-free: unregister deletes row + tombstone atomically).
         // Row absent -> keep the machinery-marker and tombstone guards
-        // (extraction children are top-level in the host db - the
-        // parented consult alone would re-admit them) and gate on
-        // parentedness: Task-tool sub-agents must never register, even
+        // (the marker survives a restart that wipes the in-memory maps
+        // and powers the idle path's corpse-row self-heal - the
+        // restart-orphan defense for children whose host rows predate
+        // this process) and gate on parentedness: Task-tool sub-agents
+        // must never register, even
         // when the in-memory childToParent mapping was lost to a restart
         // or raced by the session's first prompt. The consult runs once
         // per prompt for exactly that unregistered population; a null

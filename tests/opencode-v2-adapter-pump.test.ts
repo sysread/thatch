@@ -79,8 +79,8 @@ describe("opencode v2 adapter", () => {
 
     // Only a matching-directory event reaches the runtime, whose idle
     // handler triggers direct extraction through the capabilities. v2's
-    // create has no parentID: a top-level session in the parent's project
-    // directory (the runtime sets the child mapping eagerly).
+    // create passes the parent's id: a true subagent child (the runtime
+    // also sets the child mapping eagerly, before the event pumps).
     await queueEvent({
       type: "session.execution.succeeded",
       location: { directory: SESSION_DIR },

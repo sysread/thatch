@@ -123,10 +123,12 @@ describe("plugin entry", () => {
     await queueEvent(parentIdle("ses_direct1"));
 
     await waitFor("extraction child created", () => sessionCreateCalls.length === 1);
-    // Shape delta vs v1: v2's session API has no parentID - the child is
-    // created TOP-LEVEL in the project directory and the runtime's
-    // childToParent map (set eagerly at creation) carries the link instead.
+    // The child is a TRUE child: the create input carries the parent's
+    // session id (the server's parentID=null conversation list never shows
+    // it) and the worktree directory (which the server replaces with the
+    // parent's location when parentID is present).
     expect(sessionCreateCalls[0].title).toBe("thatch-extraction");
+    expect(sessionCreateCalls[0].parentID).toBe("ses_direct1");
     expect(sessionCreateCalls[0].location).toEqual({ directory: "/tmp/thatch-v2-test-project" });
     await waitFor("extraction child prompted", () => sessionPromptCalls.length === 1);
     expect(sessionPromptCalls[0].text).toContain("thatch-fact-extractor");

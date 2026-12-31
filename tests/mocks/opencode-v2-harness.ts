@@ -55,6 +55,7 @@ export let currentHarness: V2Harness;
 
 export function makeContext(options?: {
   get?: (input: any) => Promise<any>;
+  create?: (input: any) => Promise<any>;
   context?: (input: any) => Promise<any>;
   location?: { directory: string; project: { directory: string; canonical: string } };
   move?: (input: any) => Promise<any>;

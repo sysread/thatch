@@ -952,11 +952,16 @@ function buildCapabilities(
 
   return {
     sessionCreate: async (input) => {
-      // The session API has no parentID: create a TOP-LEVEL session in the
-      // parent's project directory (the runtime sets the child mapping
-      // eagerly - no session.created event carries it). The promise client
-      // returns the created SessionInfo directly.
-      const result = await session.create({ location: { directory: worktree }, title: input.title });
+      // parentID makes the child a true subagent child: the server
+      // replaces the location with the parent's and the mobile/web
+      // conversation list (parentID=null filter) never shows it. Without
+      // a parentID this is a top-level session in the worktree directory.
+      // The promise client returns the created SessionInfo directly.
+      const result = await session.create({
+        parentID: input.parentID,
+        location: { directory: worktree },
+        title: input.title,
+      });
       const id = result?.id;
       // A shape mismatch must fail loudly: the runtime logs it and retries
       // extraction at the next idle. It must not silently corrupt the
@@ -968,11 +973,10 @@ function buildCapabilities(
       return { id };
     },
     // Extraction child cleanup: session.remove on the promise domain
-    // (upstream #52387). Without it the session picker would accumulate
-    // one thatch-extraction entry per extraction, and "continue last
-    // session" (-c) logic that picks the newest top-level session would
-    // land in an extraction child, because the child is top-level and
-    // newer.
+    // (upstream #52387). As a true child the session no longer pollutes
+    // the conversation list or the `-c` newest-root resume target, but a
+    // completed extractor still should not linger in the parent's
+    // subagent surface and the server's storage - delete it at idle.
     sessionDelete: async (id: string) => {
       await session.remove({ sessionID: id });
     },
